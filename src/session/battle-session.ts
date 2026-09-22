@@ -10,13 +10,25 @@ export class BattleSession {
   constructor(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>) {
     this.stateValue = structuredClone(initial); this.cards = cards;
     this.openingEvents = [{ type: 'TurnStarted', turnNumber: initial.turnNumber, activeIndex: initial.activeIndex }];
+    if (this.stateValue.phase === 'TURN_START') this.autoAdvance([]);
   }
   get state(): BattleState { return structuredClone(this.stateValue); }
   submitIntent(combatantIndex: number, intent: Intent): { events: BattleEvent[]; rejection?: RejectReason } {
+    this.autoAdvance([]);
     const rejection = this.validate(combatantIndex, intent);
     if (rejection) return { events: [], rejection };
+    const events: BattleEvent[] = [];
     const result = resolve(this.stateValue, intent, this.cards);
-    this.stateValue = result.state; this.intentLog.push(structuredClone(intent)); return result;
+    this.stateValue = result.state; events.push(...result.events);
+    this.autoAdvance(events);
+    this.intentLog.push(structuredClone(intent)); return { events };
+  }
+  /** Runs automatic phase transitions until the battle rests on a player-facing phase (MAIN or BATTLE_OVER). */
+  private autoAdvance(events: BattleEvent[]): void {
+    while (this.stateValue.phase === 'TURN_START' || this.stateValue.phase === 'TURN_END') {
+      const result = resolve(this.stateValue, null, this.cards);
+      this.stateValue = result.state; events.push(...result.events);
+    }
   }
   getValidActions(combatantIndex: number): ValidAction[] {
     if (this.stateValue.phase !== 'MAIN' || combatantIndex !== this.stateValue.activeIndex) return [];
@@ -28,7 +40,7 @@ export class BattleSession {
   }
   private validate(index: number, intent: Intent): RejectReason | undefined {
     if (this.stateValue.phase === 'BATTLE_OVER') return 'battle_over';
-    if (index !== this.stateValue.activeIndex || !this.stateValue.combatants[index]?.alive) return 'out_of_turn';
+    if (this.stateValue.phase !== 'MAIN' || index !== this.stateValue.activeIndex || !this.stateValue.combatants[index]?.alive) return 'out_of_turn';
     if (intent.kind === 'END_TURN') return undefined;
     const actor = this.stateValue.combatants[index]!; const cardId = actor.hand[intent.cardIndex];
     if (!Number.isInteger(intent.cardIndex) || !cardId) return 'invalid_card_index';

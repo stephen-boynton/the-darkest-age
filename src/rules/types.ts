@@ -10,6 +10,8 @@ export interface CardDefinition {
   colour: string;
   actionCost: number;
   synergyCost: number;
+  /** When true, playing the card sends it to the exhaust pile instead of discard. */
+  exhaust?: boolean;
   action?: Effect[];
   synergy?: SynergyDefinition;
 }

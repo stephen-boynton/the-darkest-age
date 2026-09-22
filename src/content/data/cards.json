@@ -1,7 +1,83 @@
 [
-  { "id": "attack", "name": "Attack", "colour": "red", "actionCost": 1, "synergyCost": 1, "action": [{ "kind": "damage", "amount": 6 }] },
-  { "id": "defend", "name": "Defend", "colour": "blue", "actionCost": 1, "synergyCost": 1, "action": [{ "kind": "defend", "amount": 5 }] },
-  { "id": "ember", "name": "Ember", "colour": "red", "actionCost": 1, "synergyCost": 1, "synergy": { "effect": { "kind": "damage", "amount": 8 }, "expiresAfterTurn": 1 } },
-  { "id": "mend", "name": "Mend", "colour": "green", "actionCost": 1, "synergyCost": 1, "synergy": { "effect": { "kind": "heal", "amount": 5 }, "expiresAfterTurn": 1 } },
-  { "id": "fire_strike", "name": "Fire Strike", "colour": "red", "actionCost": 2, "synergyCost": 2, "action": [{ "kind": "damage", "amount": 12 }] }
+  {
+    "id": "attack",
+    "name": "Attack",
+    "colour": "red",
+    "actionCost": 1,
+    "synergyCost": 1,
+    "action": [
+      {
+        "kind": "damage",
+        "amount": 6
+      }
+    ]
+  },
+  {
+    "id": "defend",
+    "name": "Defend",
+    "colour": "blue",
+    "actionCost": 1,
+    "synergyCost": 1,
+    "action": [
+      {
+        "kind": "defend",
+        "amount": 5
+      }
+    ]
+  },
+  {
+    "id": "ember",
+    "name": "Ember",
+    "colour": "red",
+    "actionCost": 1,
+    "synergyCost": 1,
+    "synergy": {
+      "effect": {
+        "kind": "damage",
+        "amount": 8
+      },
+      "expiresAfterTurn": 1
+    }
+  },
+  {
+    "id": "mend",
+    "name": "Mend",
+    "colour": "green",
+    "actionCost": 1,
+    "synergyCost": 1,
+    "synergy": {
+      "effect": {
+        "kind": "heal",
+        "amount": 5
+      },
+      "expiresAfterTurn": 1
+    }
+  },
+  {
+    "id": "fire_strike",
+    "name": "Fire Strike",
+    "colour": "red",
+    "actionCost": 2,
+    "synergyCost": 2,
+    "action": [
+      {
+        "kind": "damage",
+        "amount": 12
+      }
+    ]
+  },
+  {
+    "id": "second_wind",
+    "name": "Second Wind",
+    "colour": "green",
+    "actionCost": 1,
+    "synergyCost": 1,
+    "exhaust": true,
+    "action": [
+      {
+        "kind": "heal",
+        "amount": 3
+      }
+    ]
+  }
 ]

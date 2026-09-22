@@ -5,7 +5,7 @@ import type { CardDefinition, Controller, Effect, Mode, SynergyDefinition } from
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
 export type RawEffect = { kind: string; amount?: unknown; duration?: unknown };
-export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; action?: RawEffect[]; synergy?: { effect: RawEffect; expiresAfterTurn?: unknown } };
+export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; exhaust?: unknown; action?: RawEffect[]; synergy?: { effect: RawEffect; expiresAfterTurn?: unknown } };
 export type RawContent = {
   cards: RawCard[];
   decks: Record<string, string[]>;
@@ -69,6 +69,7 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
     colour: card.colour,
     actionCost: card.actionCost as number,
     synergyCost: card.synergyCost as number,
+    ...(card.exhaust === true ? { exhaust: true } : {}),
     ...(action ? { action } : {}),
     ...(synergy ? { synergy } : {})
   } as CardDefinition;
