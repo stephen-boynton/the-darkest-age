@@ -1,0 +1,6 @@
+{
+  "player_starter": ["attack", "attack", "attack", "defend", "defend", "ember"],
+  "enemy_starter": ["attack", "attack", "attack", "defend", "defend", "ember"],
+  "coop_skirmish": ["attack", "attack", "defend", "mend", "ember", "ember", "fire_strike"],
+  "shared_skirmish": ["attack", "attack", "defend", "defend", "ember", "fire_strike"]
+}

@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { loadContentCatalog, validateContent, type RawContent } from '../src/content/catalog.js';
+import { cards as tsCards } from '../src/content/data/cards.js';
+import type { BattleEvent, BattleState } from '../src/rules/index.js';
+
+const validContent = (): RawContent => ({
+  cards: [
+    { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] },
+    { id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, synergyCost: 1, action: [{ kind: 'defend', amount: 5 }] }
+  ],
+  decks: { starter: ['attack', 'defend'] },
+  modes: {
+    pve: [{ id: 'player', name: 'Player', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'starter' }],
+    coop: [{ id: 'warden', name: 'Warden', team: 0, controller: 'human', maxHp: 35, energy: 3, deck: 'starter' }],
+    pvp: [{ id: 'north', name: 'North', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'starter' }]
+  }
+});
+
+test('catalog loads shipped content without throwing', () => {
+  const catalog = loadContentCatalog();
+  const ids = new Set(catalog.cards.map(c => c.id));
+  assert.ok(ids.has('attack'));
+  for (const mode of ['pve', 'coop', 'pvp'] as const) {
+    for (const spec of catalog.modeSpecs[mode]) {
+      assert.ok(catalog.decks.has(spec.deck), `${mode} deck ${spec.deck} resolves`);
+      for (const cardId of catalog.decks.get(spec.deck)!) assert.ok(ids.has(cardId));
+    }
+  }
+});
+
+test('shipped card data matches the TypeScript module', () => {
+  const catalog = loadContentCatalog();
+  assert.deepEqual(catalog.cards, tsCards);
+});
+
+test('every mode spec is present for pve, coop and pvp', () => {
+  const catalog = loadContentCatalog();
+  for (const mode of ['pve', 'coop', 'pvp'] as const) assert.ok(catalog.modeSpecs[mode].length > 0);
+  assert.deepEqual(Object.keys(catalog.modeSpecs).sort(), ['coop', 'pve', 'pvp']);
+});
+
+test('valid content passes validation', () => { assert.doesNotThrow(() => validateContent(validContent())); });
+
+test('duplicate card ids fail', () => {
+  const content = validContent();
+  content.cards.push({ ...content.cards[0]!, id: 'attack' });
+  assert.throws(() => validateContent(content), /duplicate card id/i);
+});
+
+test('negative or non-integer costs fail', () => {
+  const content = validContent();
+  content.cards[0]!.actionCost = -1;
+  assert.throws(() => validateContent(content), /cost/i);
+  const content2 = validContent();
+  content2.cards[0]!.synergyCost = 1.5;
+  assert.throws(() => validateContent(content2), /cost/i);
+});
+
+test('missing required card fields fail', () => {
+  for (const field of ['id', 'name', 'colour'] as const) {
+    const content = validContent();
+    delete (content.cards[0] as Record<string, unknown>)[field];
+    assert.throws(() => validateContent(content), new RegExp(field));
+  }
+  const noRow = validContent();
+  delete noRow.cards[0]!.action;
+  assert.throws(() => validateContent(noRow), /neither action nor synergy/i);
+});
+
+test('invalid effect definitions fail', () => {
+  const content = validContent();
+  (content.cards[0]!.action![0] as { kind: string }).kind = 'explode';
+  assert.throws(() => validateContent(content), /effect kind/i);
+  const missingAmount = validContent();
+  delete (missingAmount.cards[0]!.action![0] as Record<string, unknown>).amount;
+  assert.throws(() => validateContent(missingAmount), /amount/i);
+  const negativeAmount = validContent();
+  negativeAmount.cards[0]!.action![0]!.amount = -5;
+  assert.throws(() => validateContent(negativeAmount), /amount/i);
+});
+
+test('decks referencing unknown cards fail', () => {
+  const content = validContent();
+  content.decks.starter = ['attack', 'ghost'];
+  assert.throws(() => validateContent(content), /unknown card/i);
+});
+
+test('empty decks fail', () => {
+  const content = validContent();
+  content.decks.starter = [];
+  assert.throws(() => validateContent(content), /deck .* empty|empty/i);
+});
+
+test('mode specs referencing unknown decks fail', () => {
+  const content = validContent();
+  content.modes.pve[0]!.deck = 'nope';
+  assert.throws(() => validateContent(content), /unknown deck/i);
+});
+
+test('duplicate combatant ids within a mode fail', () => {
+  const content = validContent();
+  content.modes.coop[0] = { ...content.modes.coop[0]!, id: 'dupe' };
+  content.modes.coop.push({ ...content.modes.coop[0]! });
+  assert.throws(() => validateContent(content), /duplicate combatant id/i);
+});
+
+test('non-positive hp or energy fails', () => {
+  const content = validContent();
+  content.modes.pve[0]!.maxHp = 0;
+  assert.throws(() => validateContent(content), /maxHp/i);
+  const content2 = validContent();
+  content2.modes.pve[0]!.energy = -1;
+  assert.throws(() => validateContent(content2), /energy/i);
+});
+
+test('rules structures carry the multi-combatant contract', () => {
+  const state: BattleState = {
+    phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: [null, null],
+    combatants: [{ id: 'a', name: 'A', team: 0, controller: 'human', alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false }]
+  };
+  assert.equal(typeof state.rngState, 'number');
+  assert.equal(state.winnerTeam, null);
+  assert.equal(state.combatants[0]!.alive, true);
+  assert.equal(state.combatants[0]!.team, 0);
+  const events: BattleEvent['type'][] = ['TurnStarted', 'CardPlayed', 'DamageDealt', 'BlockGained', 'CardsDrawn', 'SynergyExpired', 'SynergyFizzled', 'ComboFired', 'BattleEnded'];
+  assert.deepEqual(events.length, 9);
+});

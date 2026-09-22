@@ -1,0 +1,123 @@
+import cardsJson from './data/cards.json' with { type: 'json' };
+import decksJson from './data/decks.json' with { type: 'json' };
+import { modeSpecs, type CombatantSpec } from './modes.js';
+import type { CardDefinition, Controller, Effect, Mode, SynergyDefinition } from '../rules/types.js';
+
+/** Plainly-typed raw content shapes, as they appear in the JSON data files. */
+export type RawEffect = { kind: string; amount?: unknown; duration?: unknown };
+export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; action?: RawEffect[]; synergy?: { effect: RawEffect; expiresAfterTurn?: unknown } };
+export type RawContent = {
+  cards: RawCard[];
+  decks: Record<string, string[]>;
+  modes: Record<Mode, Array<{ id?: string; name?: string; team?: number; controller?: string; maxHp?: number; energy?: number; deck?: string }>>;
+};
+
+export interface ContentCatalog {
+  cards: CardDefinition[];
+  decks: ReadonlyMap<string, readonly string[]>;
+  modeSpecs: Record<Mode, CombatantSpec[]>;
+}
+
+const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam']);
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function requireNumber(value: unknown, what: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) throw new Error(`Invalid ${what}: ${String(value)}`);
+  return value;
+}
+
+function validateEffect(effect: RawEffect, cardId: string): void {
+  if (!isObject(effect) || typeof effect.kind !== 'string' || !EFFECT_KINDS.has(effect.kind)) {
+    throw new Error(`Card ${cardId} has an invalid effect kind: ${isObject(effect) ? String(effect.kind) : 'non-object'}`);
+  }
+  const amount = requireNumber(effect.amount, `${cardId} effect amount`);
+  if (amount < 0) throw new Error(`Card ${cardId} has a negative effect amount`);
+  if (effect.kind === 'poison' || effect.kind === 'strength' || effect.kind === 'frail') {
+    if (requireNumber(effect.duration, `${cardId} effect duration`) < 0) throw new Error(`Card ${cardId} has a negative effect duration`);
+  }
+}
+
+function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
+  if (!isObject(card)) throw new Error('Card entry is not an object');
+  if (typeof card.id !== 'string' || card.id === '') throw new Error('Card is missing id');
+  const cardId = card.id;
+  if (ids.has(cardId)) throw new Error(`Duplicate card id: ${cardId}`);
+  if (typeof card.name !== 'string' || card.name === '') throw new Error(`Card ${cardId} is missing name`);
+  if (typeof card.colour !== 'string' || card.colour === '') throw new Error(`Card ${cardId} is missing colour`);
+  for (const field of ['actionCost', 'synergyCost'] as const) {
+    const cost = requireNumber(card[field], `Card ${cardId} ${field} cost`);
+    if (cost < 0) throw new Error(`Card ${cardId} has a negative ${field} cost`);
+  }
+  const hasAction = Array.isArray(card.action);
+  const hasSynergy = isObject(card.synergy);
+  if (!hasAction && !hasSynergy) throw new Error(`Card ${cardId} has neither action nor synergy`);
+  const action = hasAction ? card.action!.map(effect => { validateEffect(effect, cardId); return effect as unknown as Effect; }) : undefined;
+  let synergy: SynergyDefinition | undefined;
+  if (hasSynergy) {
+    validateEffect(card.synergy!.effect, cardId);
+    const expires = requireNumber(card.synergy!.expiresAfterTurn, `Card ${cardId} expiresAfterTurn`);
+    if (expires < 0) throw new Error(`Card ${cardId} has a negative expiresAfterTurn`);
+    synergy = { effect: card.synergy!.effect as unknown as Effect, expiresAfterTurn: expires };
+  }
+  ids.add(cardId);
+  return {
+    id: cardId,
+    name: card.name,
+    colour: card.colour,
+    actionCost: card.actionCost as number,
+    synergyCost: card.synergyCost as number,
+    ...(action ? { action } : {}),
+    ...(synergy ? { synergy } : {})
+  } as CardDefinition;
+}
+
+function validateCombatantSpec(spec: RawContent['modes'][Mode][number], mode: Mode, seen: Set<string>, decks: ReadonlyMap<string, readonly string[]>): CombatantSpec {
+  if (!isObject(spec)) throw new Error(`Mode ${mode} has a non-object combatant spec`);
+  if (typeof spec.id !== 'string' || spec.id === '') throw new Error(`Mode ${mode} combatant is missing id`);
+  if (seen.has(spec.id)) throw new Error(`Mode ${mode} has duplicate combatant id: ${spec.id}`);
+  seen.add(spec.id);
+  if (typeof spec.name !== 'string' || spec.name === '') throw new Error(`Mode ${mode} combatant ${spec.id} is missing name`);
+  if (typeof spec.team !== 'number' || spec.team < 0) throw new Error(`Mode ${mode} combatant ${spec.id} has an invalid team`);
+  if (spec.controller !== 'human' && spec.controller !== 'ai') throw new Error(`Mode ${mode} combatant ${spec.id} has an invalid controller: ${String(spec.controller)}`);
+  if (typeof spec.maxHp !== 'number' || spec.maxHp <= 0) throw new Error(`Mode ${mode} combatant ${spec.id} has invalid maxHp`);
+  if (typeof spec.energy !== 'number' || spec.energy <= 0) throw new Error(`Mode ${mode} combatant ${spec.id} has invalid energy`);
+  if (typeof spec.deck !== 'string' || !decks.has(spec.deck)) throw new Error(`Mode ${mode} combatant ${spec.id} references unknown deck: ${String(spec.deck)}`);
+  return { id: spec.id, name: spec.name, team: spec.team, controller: spec.controller as Controller, maxHp: spec.maxHp, energy: spec.energy, deck: spec.deck };
+}
+
+/** Validates the full content catalog: cards, decks, and every mode spec. Throws on the first problem. */
+export function validateContent(content: RawContent): { cards: CardDefinition[]; decks: Map<string, readonly string[]>; modeSpecs: Record<Mode, CombatantSpec[]> } {
+  const ids = new Set<string>();
+  const cards = content.cards.map(card => validateCard(card, ids));
+  const decks = new Map<string, readonly string[]>();
+  for (const [deckId, cardIds] of Object.entries(content.decks)) {
+    if (!Array.isArray(cardIds) || cardIds.length === 0) throw new Error(`Deck ${deckId} is empty`);
+    for (const cardId of cardIds) {
+      if (!ids.has(cardId)) throw new Error(`Deck ${deckId} references unknown card: ${cardId}`);
+    }
+    decks.set(deckId, [...cardIds]);
+  }
+  const expectedModes: Mode[] = ['pve', 'coop', 'pvp'];
+  const validatedSpecs = new Map<Mode, CombatantSpec[]>();
+  for (const mode of expectedModes) {
+    const specs = content.modes[mode];
+    if (!Array.isArray(specs) || specs.length === 0) throw new Error(`Mode ${mode} has no combatant specs`);
+    const seen = new Set<string>();
+    validatedSpecs.set(mode, specs.map(spec => validateCombatantSpec(spec, mode, seen, decks)));
+  }
+  const modeSpecs = Object.fromEntries(validatedSpecs) as Record<Mode, CombatantSpec[]>;
+  return { cards, decks, modeSpecs };
+}
+
+let cache: ContentCatalog | undefined;
+
+/** Loads and validates the shipped content once; invalid content fails fast at startup. */
+export function loadContentCatalog(): ContentCatalog {
+  if (cache) return cache;
+  const validated = validateContent({ cards: cardsJson as RawCard[], decks: decksJson, modes: modeSpecs });
+  cache = validated;
+  return validated;
+}
