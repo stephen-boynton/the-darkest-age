@@ -41,6 +41,9 @@ import {
 } from './health.js';
 import { buildStartupBanner, formatStartupFailure } from './startup-diagnostics.js';
 
+/** The LAN-capable default bind (ticket 01). */
+const WILDCARD_BIND = '0.0.0.0';
+
 /** Minimal ws-connection surface the bootstrap needs (ws sockets satisfy it). */
 export interface WsConnection {
   send(data: string): void;
@@ -83,8 +86,12 @@ export interface DevServerDeps {
     writeHead(status: number, headers?: Record<string, string>): void;
     end(body?: string): void;
   }) => void) => HttpServerLike;
-  /** Transport factory; receives the HTTP server to attach to + connection handler. */
-  createWebSocketServer: (options: {
+  /**
+   * Transport factory; receives the HTTP server to attach to + connection
+   * handler. Required in practice — a missing factory fails fast at startup
+   * instead of starting the server without a multiplayer transport.
+   */
+  createWebSocketServer?: (options: {
     httpServer: HttpServerLike;
     onConnection(conn: WsConnection): void;
   }) => unknown;
@@ -134,12 +141,18 @@ export function startDevServer(deps: DevServerDeps): void {
   // listener opens; a failure here never starts the server.
   let endpoint: EndpointConfig;
   try {
+    // LAN advertise discovery (ticket 01's `advertiseHost` injection) applies
+    // only to the LAN-capable default bind: an explicit TDA_BIND_HOST (the
+    // winning override in the documented precedence) always advertises
+    // itself, so the banner never points players at an interface the server
+    // did not bind.
+    const explicitBind = deps.env['TDA_BIND_HOST'] !== undefined;
     const bindOnly = resolveEndpointConfig(deps.env);
-    const advertiseHost =
-      deps.advertiseHost ??
-      (deps.advertiseInterfaces
+    const discovered =
+      !explicitBind && bindOnly.bindHost === WILDCARD_BIND && deps.advertiseInterfaces
         ? pickLanAdvertiseHost(deps.advertiseInterfaces(), bindOnly.bindHost)
-        : bindOnly.bindHost);
+        : undefined;
+    const advertiseHost = deps.advertiseHost ?? discovered ?? bindOnly.bindHost;
     endpoint = advertiseHost === bindOnly.bindHost ? bindOnly : resolveEndpointConfig(deps.env, { advertiseHost });
   } catch (error) {
     deps.err(formatStartupFailure('config', error));
@@ -181,6 +194,9 @@ export function startDevServer(deps: DevServerDeps): void {
   http.listen(endpoint.port, endpoint.bindHost, () => {
     for (const line of buildStartupBanner(endpoint)) deps.out(line);
   });
+  // A synchronous bind failure (possible with injected factories) must stop
+  // the startup flow right here: no runtime init, no transport, no ready.
+  if (exited) return;
 
   // The room runtime owns all lifecycle logic; this bootstrap is a thin
   // adapter that translates ws sockets into the socket-like interface and
@@ -194,6 +210,11 @@ export function startDevServer(deps: DevServerDeps): void {
     deps.err(formatStartupFailure('runtime', error));
   }
 
+  if (!deps.createWebSocketServer) {
+    // Required collaborator: fail fast instead of starting without a
+    // multiplayer transport.
+    throw new Error('createWebSocketServer must be supplied by the entrypoint');
+  }
   deps.createWebSocketServer({
     httpServer: http,
     onConnection: conn => handleWsConnection(runtime, conn)
@@ -206,7 +227,9 @@ export function productionDeps(overrides: Partial<DevServerDeps> = {}): DevServe
     env: process.env,
     createHttpServer: handler =>
       createServer((req, res) => handler({ method: req.method, url: req.url }, res)) as Server as HttpServerLike,
-    createWebSocketServer: () => undefined,
+    createWebSocketServer: () => {
+      throw new Error('createWebSocketServer must be supplied by the entrypoint');
+    },
     createRuntime: () => {
       throw new Error('createRuntime must be supplied by the entrypoint');
     },

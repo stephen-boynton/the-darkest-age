@@ -141,6 +141,25 @@ describe('LAN advertise-host discovery', () => {
     assert.deepEqual(http.servers[0]!.listenCalls, [{ port: 8787, host: '0.0.0.0' }]);
   });
 
+  it('does not override an explicit bind host with the discovered LAN address', () => {
+    const out: string[] = [];
+    const http = fakeHttpServerFactory({ opened: false });
+    startDevServer({
+      env: { TDA_BIND_HOST: '192.168.1.10' },
+      createHttpServer: http.create,
+      createWebSocketServer: fakeWsFactory().create,
+      createRuntime: fakeRuntime,
+      advertiseInterfaces: () => [{ address: '10.0.0.7', internal: false, family: 'IPv4' }],
+      out: line => out.push(line),
+      err: () => {},
+      exit: () => {}
+    });
+    const text = out.join('\n');
+    assert.ok(text.includes('browser URL: http://192.168.1.10:8787'), text);
+    assert.ok(text.includes('ws://192.168.1.10:8787/ws'), text);
+    assert.ok(!text.includes('10.0.0.7'), text);
+  });
+
   it('does not override an explicit client origin with the discovered LAN address', () => {
     const out: string[] = [];
     startDevServer({
@@ -252,6 +271,21 @@ describe('dev server bootstrap (injected factories)', () => {
     assert.ok(/port 8787/i.test(text), text);
     assert.ok(/in use|already/i.test(text), text);
     assert.ok(/choose another port|stop the conflicting process/i.test(text), text);
+  });
+
+  it('fails fast when the transport factory is missing instead of starting without a transport', () => {
+    assert.throws(
+      () =>
+        startDevServer({
+          env: {},
+          createHttpServer: fakeHttpServerFactory({ opened: false }).create,
+          createRuntime: fakeRuntime,
+          out: () => {},
+          err: () => {},
+          exit: () => {}
+        }),
+      /createWebSocketServer must be supplied/
+    );
   });
 
   it('keeps the listener up when the runtime fails to initialize and serves a not-ready health response', () => {
