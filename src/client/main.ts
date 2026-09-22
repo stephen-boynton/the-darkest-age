@@ -86,6 +86,11 @@ const animator = new EventBatchAnimator({
   onLockChange: locked => screen.setLocked(locked)
 });
 
+// Declared before the module top-level `clientConnect()` call below: the
+// assignment inside clientConnect() runs during module evaluation, so this
+// binding must already be initialized (temporal-dead-zone regression).
+let client!: BattleClient;
+
 clientConnect();
 
 function clientConnect(): void {
@@ -113,8 +118,6 @@ function clientConnect(): void {
   });
   client.connect();
 }
-
-let client!: BattleClient;
 
 /** Renders one client-state commit. The view arrives ready-made from the
  *  server: this is pure projection, never battle computation. */
