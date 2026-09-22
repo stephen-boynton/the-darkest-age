@@ -1,6 +1,8 @@
 // Ticket 03: deterministic session lifecycle — active, disconnected within a
-// reconnect window, expired, and terminated — plus stale socket/request races.
-// External behavior only: wire messages, socket closes, and injected clock.
+// reconnect grace period, expired, and terminated — plus stale socket/request
+// races. Runtime-boundary tests use wire messages, socket closes, and an
+// injected clock; registry-seam tests cover explicit termination and the
+// injected identity collaborator.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadContentCatalog } from '../src/content/catalog.js';
@@ -10,7 +12,6 @@ import type { ServerMsg } from '../src/net/protocol.js';
 
 const catalog = loadContentCatalog();
 const WINDOW = 60_000;
-const RECONNECT_WINDOW_MS = 60_000;
 
 class FakeSocket implements RoomSocket {
   readonly sent: ServerMsg[] = [];
@@ -77,7 +78,7 @@ function join(rt: RoomRuntime, socket: FakeSocket, roomId: string, credential: s
 
 test('disconnect preserves the session within the reconnect window', () => {
   const clock = new FakeClock();
-  const rt = runtime(clock, { reconnectWindowMs: RECONNECT_WINDOW_MS });
+  const rt = runtime(clock, { reconnectWindowMs: WINDOW });
   const first = new FakeSocket();
   const { credential } = establish(rt, first);
   rt.disconnect(first);
@@ -90,7 +91,7 @@ test('disconnect preserves the session within the reconnect window', () => {
 
 test('a disconnected session expires at the end of the reconnect window and cannot resume', () => {
   const clock = new FakeClock();
-  const rt = runtime(clock, { reconnectWindowMs: RECONNECT_WINDOW_MS });
+  const rt = runtime(clock, { reconnectWindowMs: WINDOW });
   const first = new FakeSocket();
   const { credential } = establish(rt, first);
   rt.disconnect(first);
@@ -106,7 +107,7 @@ test('a disconnected session expires at the end of the reconnect window and cann
 
 test('resuming inside the window cancels the pending expiry; a later disconnect opens a new window', () => {
   const clock = new FakeClock();
-  const rt = runtime(clock, { reconnectWindowMs: RECONNECT_WINDOW_MS });
+  const rt = runtime(clock, { reconnectWindowMs: WINDOW });
   const first = new FakeSocket();
   const { credential } = establish(rt, first);
   rt.disconnect(first);
@@ -124,6 +125,30 @@ test('resuming inside the window cancels the pending expiry; a later disconnect 
   rt.handleMessage(third, { t: 'session_resume', credential });
   assert.equal(third.last('session_resumed').t, 'session_resumed');
 });
+
+test('the runtime accepts an injected identity collaborator (sessions seam)', () => {
+  const clock = new FakeClock();
+  let counter = 0;
+  const registry = new PlayerSessionRegistry({
+    clock,
+    newPlayerId: () => `player-${++counter}`,
+    newCredential: () => `cred-${String(++counter).padStart(2, '0')}-${'x'.repeat(24)}`,
+    reconnectWindowMs: WINDOW
+  });
+  const rt = new RoomRuntime({ catalog, clock, sessions: registry });
+  const socket = new FakeSocket();
+  const established = establish(rt, socket);
+  assert.equal(established.playerId, 'player-1');
+  assert.match(established.credential, /^cred-02-/);
+  // Disconnect through the runtime flows through the injected registry.
+  rt.disconnect(socket);
+  clock.advance(WINDOW);
+  const probe = new FakeSocket();
+  rt.handleMessage(probe, { t: 'session_resume', credential: established.credential });
+  assert.equal((probe.last('identity_error') as Extract<ServerMsg, { t: 'identity_error' }>).reason, 'session_expired');
+});
+
+// --- registry seam: explicit termination ---
 
 test('terminated sessions cannot resume and report a distinct reason', () => {
   const registry = new PlayerSessionRegistry({ clock: new FakeClock() });
@@ -190,13 +215,13 @@ test('a stale close cannot release a seat that was rebound to a newer socket', (
 
 test('an ended session cannot reclaim its released seat through a stale token', () => {
   const clock = new FakeClock();
-  const rt = runtime(clock, { reconnectWindowMs: RECONNECT_WINDOW_MS });
+  const rt = runtime(clock, { reconnectWindowMs: WINDOW });
   const first = new FakeSocket();
   const { credential } = establish(rt, first);
   join(rt, first, 'expire-seat', credential);
   const joined = first.last('joined') as Extract<ServerMsg, { t: 'joined' }>;
   rt.disconnect(first);
-  clock.advance(RECONNECT_WINDOW_MS);
+  clock.advance(WINDOW);
   // After expiry the seat is released: resume fails, and the stale token
   // cannot reclaim the seat even with the (now invalid) credential.
   const second = new FakeSocket();

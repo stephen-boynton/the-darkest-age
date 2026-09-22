@@ -35,7 +35,7 @@ export interface RoomRuntimeOptions {
   sessionFor?: (mode: Mode, seed: number, catalog: BattleCatalog) => BattleSession;
   /** Session lifetime in milliseconds; sessions never expire when null. */
   sessionLifetimeMs?: number | null;
-  ///** Reconnect grace period for a disconnected session; registry default when unset. */
+  /** Reconnect grace period for a disconnected session; registry default when unset. */
   reconnectWindowMs?: number;
   /** Test-only player-session registry; production uses the default. */
   sessions?: PlayerSessionRegistry;
@@ -238,7 +238,7 @@ export class RoomRuntime {
     // Only an active session may claim or rebind a seat: a disconnected
     // session must come back through the sanctioned resume path first, so
     // the registry socket binding and the seat binding cannot disagree.
-    if (!session || session.state !== 'active') {
+    if (session.state !== 'active') {
       this.send(socket, { t: 'identity_error', reason: 'no_session', message: 'resume your session before joining' });
       return null;
     }
