@@ -1,5 +1,5 @@
-import { resolve, rowAvailable, rowCost } from '../rules/resolve.js';
-import type { BattleEvent, BattleState, CardDefinition, CardRow, Effect, Intent, RejectReason, ValidAction } from '../rules/types.js';
+import { pairingBlocked, resolve, rowAvailable, rowCost } from '../rules/resolve.js';
+import type { BattleEvent, BattleState, CardDefinition, CardRow, Effect, Intent, RejectReason, RulesConfig, ValidAction } from '../rules/types.js';
 
 /** Pure session seam: owns validation, intent history, and rules advancement. */
 export class BattleSession {
@@ -7,8 +7,9 @@ export class BattleSession {
   readonly openingEvents: BattleEvent[];
   private stateValue: BattleState;
   private readonly cards: ReadonlyMap<string, CardDefinition>;
-  constructor(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>) {
-    this.stateValue = structuredClone(initial); this.cards = cards;
+  private readonly config: RulesConfig;
+  constructor(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}) {
+    this.stateValue = structuredClone(initial); this.cards = cards; this.config = config;
     this.openingEvents = [{ type: 'TurnStarted', turnNumber: initial.turnNumber, activeIndex: initial.activeIndex }];
     if (this.stateValue.phase === 'TURN_START') this.autoAdvance([]);
   }
@@ -19,7 +20,7 @@ export class BattleSession {
     const rejection = this.validate(combatantIndex, intent);
     if (rejection) return { events: auto, rejection };
     const events: BattleEvent[] = [...auto];
-    const result = resolve(this.stateValue, intent, this.cards);
+    const result = resolve(this.stateValue, intent, this.cards, this.config);
     this.stateValue = result.state; events.push(...result.events);
     this.autoAdvance(events);
     this.intentLog.push(structuredClone(intent)); return { events };
@@ -27,7 +28,7 @@ export class BattleSession {
   /** Runs automatic phase transitions until the battle rests on a player-facing phase (MAIN or BATTLE_OVER). */
   private autoAdvance(events: BattleEvent[]): void {
     while (this.stateValue.phase === 'TURN_START' || this.stateValue.phase === 'TURN_END') {
-      const result = resolve(this.stateValue, null, this.cards);
+      const result = resolve(this.stateValue, null, this.cards, this.config);
       this.stateValue = result.state; events.push(...result.events);
     }
   }
@@ -45,7 +46,9 @@ export class BattleSession {
       const unavailableReasons: Partial<Record<CardRow, RejectReason>> = {};
       const targetIndices: number[] = [];
       for (const row of ['action', 'synergy'] as const) {
-        const rejection = rowGate(card, row, actor.energy);
+        const rejection = rowGate(card, row, actor.energy)
+          ?? (row === 'synergy' && card && pairingBlocked(state, actor, card, this.config.comboScope ?? 'team')
+            ? 'combo_blocked' : undefined);
         if (rejection) {
           unavailableReasons[row] = rejection;
         } else {
@@ -71,7 +74,9 @@ export class BattleSession {
     if (intent.kind === 'END_TURN') return undefined;
     if (!Number.isInteger(intent.cardIndex) || !actor.hand[intent.cardIndex]) return 'invalid_card_index';
     const card = this.cards.get(actor.hand[intent.cardIndex]!);
-    const rowRejection = rowGate(card, intent.row, actor.energy);
+    const rowRejection = rowGate(card, intent.row, actor.energy)
+      ?? (intent.row === 'synergy' && pairingBlocked(state, actor, card!, this.config.comboScope ?? 'team')
+        ? 'combo_blocked' : undefined);
     if (rowRejection) return rowRejection;
     if (intent.targetIndex !== undefined) {
       const target = Number.isInteger(intent.targetIndex) ? state.combatants[intent.targetIndex] : undefined;

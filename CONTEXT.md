@@ -14,6 +14,7 @@
 - **Editor draft** — the mutable card-editor form state (`CardDraft` in `src/card-editor/src/lib/card-draft.ts`). Converts to/from canonical cards; features the canonical contract cannot express are rejected with actionable validation errors, not dropped.
 - **Content catalog** — the validated in-memory catalog the rules seam receives (`resolve(state, intent, cards)`).
 - **Synergy slot / colour** — synergy staging keys off card `colour`; supported colours are red, blue, green.
+- **Combo pairing** — playing a synergy card while a colour-matching slot is held by another living combatant pairs with it and fires immediately: the held slot's synergy effect executes with the held slot's owner (slot A owner) as source and their first living enemy as target, both slots clear, and a ComboFired event is emitted. `RulesConfig.comboScope` gates pairing: 'team' (default) requires shared teams; 'any' permits cross-team pairing; a scope-blocked pairing surfaces as `combo_blocked` on the synergy row in `getValidActions`.
 - **Slot expiry** — a slot staged on turn T with `expiresAfterTurn` E survives through turn T+E and expires at that turn's boundary (when the turn number next exceeds T+E), emitting `SynergyExpired` and clearing the slot; expiry keys off turn numbers only, so activeIndex wraps from dead combatants cannot mis-time it.
 
 ## ADRs

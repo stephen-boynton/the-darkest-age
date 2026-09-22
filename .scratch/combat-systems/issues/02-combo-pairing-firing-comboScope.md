@@ -4,12 +4,17 @@
 
 **Blocked by:** 01 (synergy slot staging, replacement and expiry).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
-- [ ] Pairing a same-colour synergy card with a held slot fires the combo effect immediately
-- [ ] Combo effect source is the slot A (held slot) owner; target is their first living enemy
-- [ ] Both slots clear after firing and a ComboFired event is emitted
-- [ ] comboScope 'team' blocks cross-team pairing; 'any' allows it
-- [ ] Blocked pairing shows as a synergy-row unavailableReason from getValidActions
-- [ ] Combo plays remain deterministic and replayable (identical event logs)
-- [ ] Tests cover both scopes, colour mismatch, and source/target resolution in multi-combatant states
+- [x] Pairing a same-colour synergy card with a held slot fires the combo effect immediately
+- [x] Combo effect source is the slot A (held slot) owner; target is their first living enemy
+- [x] Both slots clear after firing and a ComboFired event is emitted
+- [x] comboScope 'team' blocks cross-team pairing; 'any' allows it
+- [x] Blocked pairing shows as a synergy-row unavailableReason from getValidActions
+- [x] Combo plays remain deterministic and replayable (identical event logs)
+- [x] Tests cover both scopes, colour mismatch, and source/target resolution in multi-combatant states
+
+## Comments
+
+- Implemented via `RulesConfig.comboScope` (default 'team') threaded through `resolve(..., config)` and `BattleSession(initial, cards, config)`; blocked pairings surface as the new `combo_blocked` RejectReason both in `getValidActions` and session validation. Scope-blocked plays consume nothing (hand, energy, piles untouched). Tests in `test/combo.test.ts` (12) following the existing hand-built fixture patterns; full suite 139/139 green.
+- **Status:** done

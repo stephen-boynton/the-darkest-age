@@ -1,8 +1,8 @@
 import { shuffle } from './rng.js';
-import type { BattleEvent, BattleState, CardDefinition, Combatant, Effect, Intent } from './types.js';
+import type { BattleEvent, BattleState, CardDefinition, Combatant, ComboScope, Effect, Intent, RulesConfig, SynergySlot } from './types.js';
 
 /** Pure rules seam: callers receive a new state and events; the input is never mutated. */
-export function resolve(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>): { state: BattleState; events: BattleEvent[] } {
+export function resolve(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}): { state: BattleState; events: BattleEvent[] } {
   const draft = structuredClone(state); const events: BattleEvent[] = [];
   if (draft.phase === 'BATTLE_OVER') return { state: draft, events };
   if (checkBattleCompletion(draft, events)) return { state: draft, events };
@@ -18,7 +18,11 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
   const actor = draft.combatants[draft.activeIndex]!;
   const cardId = actor.hand[intent.cardIndex];
   const card = Number.isInteger(intent.cardIndex) && cardId ? cards.get(cardId) : undefined;
+  const comboScope = config.comboScope ?? 'team';
   if (!card || !rowAvailable(card, intent.row) || actor.energy < rowCost(card, intent.row)) {
+    return { state: draft, events };
+  }
+  if (intent.row === 'synergy' && pairingBlocked(draft, actor, card, comboScope)) {
     return { state: draft, events };
   }
   actor.hand.splice(intent.cardIndex, 1);
@@ -26,7 +30,11 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
   const destination: 'discard' | 'exhaust' = intent.row === 'synergy' || card.exhaust ? 'exhaust' : 'discard';
   (destination === 'discard' ? actor.discard : actor.exhaust).push(card.id);
   events.push({ type: 'CardPlayed', combatantIndex: draft.activeIndex, cardId: card.id, row: intent.row, destination });
-  if (intent.row === 'synergy') stageSynergySlot(draft, card.id, card.colour, events);
+  if (intent.row === 'synergy') {
+    const held = findPairableSlot(draft, actor, card.colour, comboScope);
+    if (held) fireCombo(draft, held, cards, events);
+    else stageSynergySlot(draft, card.id, card.colour, events);
+  }
   if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, events);
   checkBattleCompletion(draft, events);
   return { state: draft, events };
@@ -44,8 +52,7 @@ export function rowAvailable(card: CardDefinition, row: 'action' | 'synergy'): b
 /**
  * Stages the played card in the actor's synergy slot. Staging while already holding a slot replaces
  * it, emitting SynergyExpired for the old slot before the new one is recorded.
- */
-function stageSynergySlot(state: BattleState, cardId: string, colour: string, events: BattleEvent[]): void {
+ */function stageSynergySlot(state: BattleState, cardId: string, colour: string, events: BattleEvent[]): void {
   const ownerIndex = state.activeIndex;
   const existing = state.synergySlots[ownerIndex];
   if (existing) emitSynergyExpired(existing, events);
@@ -55,6 +62,49 @@ function stageSynergySlot(state: BattleState, cardId: string, colour: string, ev
 /** Emits the slot-cleared event for one staged slot. */
 function emitSynergyExpired(slot: { ownerIndex: number; cardId: string }, events: BattleEvent[]): void {
   events.push({ type: 'SynergyExpired', ownerIndex: slot.ownerIndex, cardId: slot.cardId });
+}
+
+/**
+ * Colour-matching held slot (alive owner other than the actor) that `actor` may pair with under
+ * `scope`, in array order: undefined when no such slot is held.
+ */
+export function findPairableSlot(state: BattleState, actor: Combatant, colour: string, scope: ComboScope): SynergySlot | undefined {
+  for (const slot of state.synergySlots) {
+    if (!slot) continue;
+    const owner = state.combatants[slot.ownerIndex]!;
+    if (owner === actor || !owner.alive || slot.colour !== colour) continue;
+    if (scope === 'team' && owner.team !== actor.team) continue;
+    return slot;
+  }
+  return undefined;
+}
+
+/**
+ * Whether a pairing with this synergy card is blocked by comboScope: a colour-matching slot is held
+ * by a living other combatant, but none of them may pair under the scope. Such plays are shown as
+ * synergy-row unavailableReasons by getValidActions and rejected by resolve without consuming
+ * anything.
+ */
+export function pairingBlocked(state: BattleState, actor: Combatant, card: CardDefinition, scope: ComboScope): boolean {
+  const colourMatch = state.synergySlots.some(slot => {
+    if (!slot) return false;
+    const owner = state.combatants[slot.ownerIndex]!;
+    return owner !== actor && owner.alive && slot.colour === card.colour;
+  });
+  return colourMatch && !findPairableSlot(state, actor, card.colour, scope);
+}
+
+/**
+ * Fires a combo with the held slot: the held slot's synergy effect executes with the slot A owner as
+ * source and their first living enemy as target, the held slot clears, and a ComboFired event is
+ * emitted. The pairing card has already been exhausted by the play.
+ */
+function fireCombo(state: BattleState, held: SynergySlot, cards: ReadonlyMap<string, CardDefinition>, events: BattleEvent[]): void {
+  const owner = state.combatants[held.ownerIndex]!;
+  state.synergySlots[held.ownerIndex] = null;
+  events.push({ type: 'ComboFired', ownerIndex: held.ownerIndex, cardId: held.cardId });
+  const card = cards.get(held.cardId);
+  if (card?.synergy) applyEffects(state, owner, [card.synergy.effect], undefined, events);
 }
 
 /**

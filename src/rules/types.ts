@@ -38,7 +38,10 @@ export interface BattleState {
   combatants: Combatant[]; synergySlots: Array<SynergySlot | null>; winnerTeam: number | null;
 }
 export type Intent = { kind: 'PLAY_CARD'; cardIndex: number; row: CardRow; targetIndex?: number } | { kind: 'END_TURN' };
-export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target';
+export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target' | 'combo_blocked';
+
+/** Rules configuration; absent fields fall back to their defaults (comboScope: 'team'). */
+export interface RulesConfig { comboScope?: ComboScope }
 export interface ValidAction { cardIndex: number; availableRows: CardRow[]; unavailableReasons: Partial<Record<CardRow, RejectReason>>; targetIndices: number[]; }
 
 export type BattleEvent =
