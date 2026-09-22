@@ -49,3 +49,6 @@ export type BattleEvent =
   | { type: 'SynergyFizzled'; ownerIndex: number; cardId: string }
   | { type: 'ComboFired'; ownerIndex: number; cardId: string }
   | { type: 'BattleEnded'; winnerTeam: number };
+
+export interface CombatantSpec { id: string; name: string; team: number; controller: Controller; maxHp: number; energy: number; deck: string; }
+

@@ -1,8 +1,8 @@
 import { shuffle } from './rng.js';
-import type { BattleState, Combatant, Mode } from './types.js';
+import type { BattleState, Combatant, CombatantSpec, Mode } from './types.js';
 
 export interface BattleFactory {
-  modeSpecs: Readonly<Record<Mode, readonly { id: string; name: string; team: number; controller: 'human' | 'ai'; maxHp: number; energy: number; deck: string }[]>>;
+  modeSpecs: Readonly<Record<Mode, readonly CombatantSpec[]>>;
   decks: ReadonlyMap<string, readonly string[]>;
 }
 
