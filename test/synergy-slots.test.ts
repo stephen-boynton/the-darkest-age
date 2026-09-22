@@ -91,10 +91,11 @@ test('a slot with expiresAfterTurn 2 survives one turn longer than a 1-turn slot
   assert.equal(final.state.synergySlots[0], null);
 });
 
-test('expiry timing is unaffected when a combatant dies and activeIndex wraps', () => {
+test('a dead combatant\u2019s staged slot fizzles at the next resolve; wrap arithmetic stays sound', () => {
   // Three combatants; c stages on turn 2 then dies, so the round shortens but turn numbers still
-  // increment on wrap — expiry must follow turn numbers, not index arithmetic. b shares c's team so
-  // c's death does not end the battle.
+  // increment on wrap. Issue 03: once the owner is dead the slot can never pair, so the next
+  // resolve fizzles it regardless of expiry timing — turn numbers must not resurrect or mis-time
+  // it. b shares c's team so c's death does not end the battle.
   const staged = resolve(
     state({
       turnNumber: 2, activeIndex: 2,
@@ -104,21 +105,19 @@ test('expiry timing is unaffected when a combatant dies and activeIndex wraps', 
     { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 0 }, cards);
   assert.deepEqual(staged.state.synergySlots[2], { cardId: 'ember', ownerIndex: 2, colour: 'red', stagedTurn: 2 });
 
-  // c dies before their next turn; a takes turn 3, b takes turn 3, then a wraps to turn 4: the
-  // boundary of turn 3 (stagedTurn 2 + expiresAfterTurn 1) is crossed and the slot expires.
-  let s = endAndAdvance(staged.state).state;
+  const s = endAndAdvance(staged.state).state;
   s.combatants[2]!.alive = false;
   assert.equal(s.activeIndex, 0);
   assert.equal(s.turnNumber, 3);
-  s = endAndAdvance(s).state;
-  assert.equal(s.activeIndex, 1);
-  assert.equal(s.turnNumber, 3);
-  assert.ok(s.synergySlots[2], 'slot survives through turn 3');
-  const final = endAndAdvance(s); // wrap to turn 4: boundary of turn 3 crossed
+  const second = endAndAdvance(s); // b's turn 3: c's dead-owner slot fizzles on the advance
+  assert.equal(second.state.activeIndex, 1);
+  assert.equal(second.state.turnNumber, 3);
+  assert.equal(second.state.synergySlots[2], null);
+  assert.deepEqual(second.events.filter(e => e.type === 'SynergyFizzled' || e.type === 'SynergyExpired'),
+    [{ type: 'SynergyFizzled', ownerIndex: 2, cardId: 'ember' }]);
+  const final = endAndAdvance(second.state); // wrap to turn 4: a's turn
   assert.equal(final.state.turnNumber, 4);
-  assert.equal(final.state.synergySlots[2], null);
-  assert.deepEqual(final.events.filter(e => e.type === 'SynergyExpired'),
-    [{ type: 'SynergyExpired', ownerIndex: 2, cardId: 'ember' }]);
+  assert.ok(!final.events.some(e => e.type === 'SynergyExpired' || e.type === 'SynergyFizzled'));
 });
 
 test('an action-row play does not touch existing synergy slots', () => {

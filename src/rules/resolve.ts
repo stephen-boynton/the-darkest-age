@@ -6,8 +6,9 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
   const draft = structuredClone(state); const events: BattleEvent[] = [];
   if (draft.phase === 'BATTLE_OVER') return { state: draft, events };
   if (checkBattleCompletion(draft, events)) return { state: draft, events };
+  const comboScope = config.comboScope ?? 'team';
 
-  if (intent === null) return { state: advanceAutomatic(draft, events, cards), events };
+  if (intent === null) return { state: advanceAutomatic(draft, events, cards, comboScope), events };
 
   if (intent.kind === 'END_TURN') {
     if (draft.phase === 'MAIN') draft.phase = 'TURN_END';
@@ -15,10 +16,13 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
   }
 
   if (draft.phase !== 'MAIN') return { state: draft, events };
+  // Normalise broken staged combos before evaluating the intent, so blocked-pairing rejections and
+  // hand-built states still clean up dead slots; pairable slots are never fizzled, so this is
+  // idempotent and never removes a slot the intent could pair with.
+  fizzleBrokenCombos(draft, comboScope, events);
   const actor = draft.combatants[draft.activeIndex]!;
   const cardId = actor.hand[intent.cardIndex];
   const card = Number.isInteger(intent.cardIndex) && cardId ? cards.get(cardId) : undefined;
-  const comboScope = config.comboScope ?? 'team';
   if (!card || !rowAvailable(card, intent.row) || actor.energy < rowCost(card, intent.row)) {
     return { state: draft, events };
   }
@@ -39,6 +43,7 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
     } else stageSynergySlot(draft, card.id, card.colour, events);
   }
   if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, events);
+  fizzleBrokenCombos(draft, comboScope, events);
   checkBattleCompletion(draft, events);
   return { state: draft, events };
 }
@@ -115,6 +120,32 @@ function fireCombo(state: BattleState, held: SynergySlot, cards: ReadonlyMap<str
 }
 
 /**
+ * Cleans up staged combos whose pairing condition has stopped holding before pairing: a slot whose
+ * owner is dead, or a slot that is colour-matched with another held slot (any owner, alive or not)
+ * but has no pairable one under `scope`. Slots are evaluated simultaneously against the incoming
+ * slots, so a mutually blocked pair fizzles both of its slots while a slot that still has a valid
+ * partner survives; a slot with no colour match at all (freshly staged, waiting for a partner) is
+ * never fizzled for blocking. Each fizzled slot emits SynergyFizzled and is nulled.
+ */
+function fizzleBrokenCombos(state: BattleState, scope: ComboScope, events: BattleEvent[]): void {
+  const fizzled = state.synergySlots.map((slot, index) => {
+    if (!slot) return false;
+    if (!state.combatants[slot.ownerIndex]!.alive) return true;
+    const matched = state.synergySlots.some((other, otherIndex) =>
+      otherIndex !== index && other && other.ownerIndex !== slot.ownerIndex && other.colour === slot.colour);
+    if (!matched) return false;
+    return !findPairableSlot(state, state.combatants[slot.ownerIndex]!, slot.colour, scope);
+  });
+  state.synergySlots = state.synergySlots.map((slot, index) => {
+    if (slot && fizzled[index]) {
+      events.push({ type: 'SynergyFizzled', ownerIndex: slot.ownerIndex, cardId: slot.cardId });
+      return null;
+    }
+    return slot;
+  });
+}
+
+/**
  * Expires staged slots whose time has run out. A slot staged on turn T with expiresAfterTurn E
  * survives through turn T+E and expires at that turn's boundary, i.e. when the turn number next
  * exceeds T+E. Expiry keys off turn numbers only, so index wraps from dead combatants cannot
@@ -133,7 +164,7 @@ function expireSynergySlots(state: BattleState, cards: ReadonlyMap<string, CardD
 }
 
 /** Advances one automatic phase transition: TURN_START -> MAIN, or TURN_END -> next combatant's TURN_START. */
-function advanceAutomatic(draft: BattleState, events: BattleEvent[], cards: ReadonlyMap<string, CardDefinition>): BattleState {
+function advanceAutomatic(draft: BattleState, events: BattleEvent[], cards: ReadonlyMap<string, CardDefinition>, comboScope: ComboScope): BattleState {
   if (draft.phase === 'TURN_START') {
     draft.phase = 'MAIN';
   } else if (draft.phase === 'TURN_END') {
@@ -146,6 +177,7 @@ function advanceAutomatic(draft: BattleState, events: BattleEvent[], cards: Read
     draft.phase = 'TURN_START';
     events.push({ type: 'TurnStarted', turnNumber: draft.turnNumber, activeIndex: draft.activeIndex });
     tickStatuses(draft, next, events);
+    fizzleBrokenCombos(draft, comboScope, events);
     checkBattleCompletion(draft, events);
   }
   return draft;
