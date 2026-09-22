@@ -100,9 +100,15 @@ test('different seeds shuffle the decks differently while each seed replays iden
 
 // --- Replay coverage of the full feature surface ---
 
-test('replay coverage reaches deck reshuffle, effects, statuses, targeting, death, and completion', () => {
-  const intents = drive(new BattleSession(initialBattle(), cards));
-  const { state, events } = replay(initialBattle(), cards, intents);
+test('replay coverage reaches deck reshuffle, effects, statuses, targeting, death, synergy expiry, and completion', () => {
+  // A slot pre-staged on turn 0 expires at the wrap to turn 2, so the driven game emits SynergyExpired.
+  const withStagedSlot = (): BattleState => {
+    const s = initialBattle();
+    s.synergySlots[0] = { cardId: 'ember', ownerIndex: 0, colour: 'red', stagedTurn: 0 };
+    return s;
+  };
+  const intents = drive(new BattleSession(withStagedSlot(), cards));
+  const { state, events } = replay(withStagedSlot(), cards, intents);
   assert.equal(state.phase, 'BATTLE_OVER');
   assert.ok(state.winnerTeam !== null);
   assert.ok(state.combatants.some(c => !c.alive));
@@ -113,6 +119,7 @@ test('replay coverage reaches deck reshuffle, effects, statuses, targeting, deat
   assert.ok(state.combatants.some(c => Object.keys(c.statuses).length > 0), 'status changes exercised');
   assert.ok(intents.some(i => i.intent.kind === 'PLAY_CARD' && i.intent.targetIndex !== undefined), 'targeting exercised');
   assert.ok(types.has('ActorDied'), 'death exercised');
+  assert.ok(types.has('SynergyExpired'), 'synergy staging/expiry exercised');
   assert.ok(types.has('BattleEnded'), 'battle completion exercised');
   assert.ok(state.combatants[0]!.deck.length < 10 || state.combatants[0]!.discard.length > 0 || state.combatants[0]!.exhaust.length > 0, 'deck flow exercised');
 });

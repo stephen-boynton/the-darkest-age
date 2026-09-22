@@ -14,6 +14,7 @@
 - **Editor draft** — the mutable card-editor form state (`CardDraft` in `src/card-editor/src/lib/card-draft.ts`). Converts to/from canonical cards; features the canonical contract cannot express are rejected with actionable validation errors, not dropped.
 - **Content catalog** — the validated in-memory catalog the rules seam receives (`resolve(state, intent, cards)`).
 - **Synergy slot / colour** — synergy staging keys off card `colour`; supported colours are red, blue, green.
+- **Slot expiry** — a slot staged on turn T with `expiresAfterTurn` E survives through turn T+E and expires at that turn's boundary (when the turn number next exceeds T+E), emitting `SynergyExpired` and clearing the slot; expiry keys off turn numbers only, so activeIndex wraps from dead combatants cannot mis-time it.
 
 ## ADRs
 

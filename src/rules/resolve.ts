@@ -48,10 +48,13 @@ export function rowAvailable(card: CardDefinition, row: 'action' | 'synergy'): b
 function stageSynergySlot(state: BattleState, cardId: string, colour: string, events: BattleEvent[]): void {
   const ownerIndex = state.activeIndex;
   const existing = state.synergySlots[ownerIndex];
-  if (existing) {
-    events.push({ type: 'SynergyExpired', ownerIndex: existing.ownerIndex, cardId: existing.cardId });
-  }
+  if (existing) emitSynergyExpired(existing, events);
   state.synergySlots[ownerIndex] = { cardId, ownerIndex, colour, stagedTurn: state.turnNumber };
+}
+
+/** Emits the slot-cleared event for one staged slot. */
+function emitSynergyExpired(slot: { ownerIndex: number; cardId: string }, events: BattleEvent[]): void {
+  events.push({ type: 'SynergyExpired', ownerIndex: slot.ownerIndex, cardId: slot.cardId });
 }
 
 /**
@@ -65,7 +68,7 @@ function expireSynergySlots(state: BattleState, cards: ReadonlyMap<string, CardD
     if (!slot) return null;
     const expiresAfterTurn = cards.get(slot.cardId)?.synergy?.expiresAfterTurn;
     if (expiresAfterTurn !== undefined && state.turnNumber > slot.stagedTurn + expiresAfterTurn) {
-      events.push({ type: 'SynergyExpired', ownerIndex: slot.ownerIndex, cardId: slot.cardId });
+      emitSynergyExpired(slot, events);
       return null;
     }
     return slot;
