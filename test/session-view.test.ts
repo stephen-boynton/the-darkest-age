@@ -4,8 +4,7 @@
 // other than the drawing combatant, including spectators (viewerIndex -1).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { redactEventsForViewer } from '../src/session/index.js';
-import { replay } from '../src/session/index.js';
+import { redactEventsForViewer, replay, BattleSession } from '../src/session/index.js';
 import type { BattleEvent, BattleState, CardDefinition } from '../src/rules/types.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
@@ -27,13 +26,15 @@ const state = (overrides: Partial<BattleState> = {}): BattleState => ({
 
 const drawn = (combatantIndex: number, cardIds: string[]): BattleEvent =>
   ({ type: 'CardsDrawn', combatantIndex, cardIds, count: cardIds.length });
+const redacted = (combatantIndex: number, count: number): BattleEvent =>
+  ({ type: 'CardsDrawn', combatantIndex, cardIds: null, count });
 
 test('drawing viewer keeps full cardIds, other viewers see cardIds null with count preserved', () => {
   const events = [drawn(0, ['ember', 'defend'])];
   const drawer = redactEventsForViewer(events, 0);
   const opponent = redactEventsForViewer(events, 1);
   assert.deepEqual(drawer, [drawn(0, ['ember', 'defend'])]);
-  assert.deepEqual(opponent, [{ type: 'CardsDrawn', combatantIndex: 0, cardIds: null, count: 2 }]);
+  assert.deepEqual(opponent, [redacted(0, 2)]);
 });
 
 test('redaction is seat-aware: the drawing seat always keeps its own cardIds', () => {
@@ -41,16 +42,13 @@ test('redaction is seat-aware: the drawing seat always keeps its own cardIds', (
   const seat1 = redactEventsForViewer(events, 1);
   assert.deepEqual(seat1[0], drawn(1, ['ember']));
   assert.deepEqual(seat1[1], { type: 'BlockGained', targetId: 'a', amount: 5 });
-  assert.deepEqual(seat1[2], { type: 'CardsDrawn', combatantIndex: 0, cardIds: null, count: 2 });
+  assert.deepEqual(seat1[2], redacted(0, 2));
 });
 
 test('spectator seat (-1) sees every CardsDrawn redacted', () => {
   const events = [drawn(0, ['ember']), drawn(1, ['defend'])];
   const spectator = redactEventsForViewer(events, -1);
-  assert.deepEqual(spectator, [
-    { type: 'CardsDrawn', combatantIndex: 0, cardIds: null, count: 1 },
-    { type: 'CardsDrawn', combatantIndex: 1, cardIds: null, count: 1 }
-  ]);
+  assert.deepEqual(spectator, [redacted(0, 1), redacted(1, 1)]);
 });
 
 test('non-CardsDrawn events pass through unchanged and the input array is not mutated', () => {
@@ -75,5 +73,23 @@ test('replay: redacted per-viewer event views are deterministic and seat-aware',
   // Opponent sees null ids with counts preserved, byte-identical across replays.
   const replayed = replay(initial, cards, intents);
   assert.deepEqual(redactEventsForViewer(replayed.events, 1), second);
-  assert.deepEqual(second.filter(e => e.type === 'CardsDrawn'), [{ type: 'CardsDrawn', combatantIndex: 0, cardIds: null, count: 2 }]);
+  assert.deepEqual(second.filter(e => e.type === 'CardsDrawn'), [redacted(0, 2)]);
+});
+
+test('submitIntent with a viewerIndex returns redacted events for that viewer', () => {
+  const session = new BattleSession(state(), cards);
+  const asDrawer = session.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, 0);
+  assert.ok(asDrawer.events.some(e => e.type === 'CardsDrawn' && e.cardIds !== null));
+  const asOpponent = new BattleSession(state(), cards).submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, 1);
+  assert.ok(asOpponent.events.some(e => e.type === 'CardsDrawn' && e.cardIds === null));
+  assert.ok(asOpponent.events.every(e => e.type !== 'CardsDrawn' || e.count === 2));
+  // No viewerIndex: raw rules events unchanged (default behaviour preserved).
+  const raw = new BattleSession(state(), cards).submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' });
+  assert.ok(raw.events.some(e => e.type === 'CardsDrawn' && e.cardIds !== null));
+});
+
+test('spectator viewer (-1) on submitIntent sees every draw redacted', () => {
+  const session = new BattleSession(state(), cards);
+  const { events } = session.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, -1);
+  assert.deepEqual(events.filter(e => e.type === 'CardsDrawn'), [redacted(0, 2)]);
 });

@@ -9,6 +9,8 @@ import type { BattleEvent, BattleState, CardDefinition, Intent, RejectReason, Ru
  * cardIds array only for the drawing combatant; every other viewer (opponents,
  * other seats, spectators with viewerIndex -1) sees cardIds: null with count
  * preserved. Rules stays seat-agnostic — redaction is a Session concern.
+ * submitIntent and playAiTurn apply this when given a viewerIndex; the raw
+ * rules events (and replay logs) keep the full array.
  */
 export function redactEventsForViewer(events: readonly BattleEvent[], viewerIndex: number): BattleEvent[] {
   return events.map(event => {
@@ -30,29 +32,30 @@ export class BattleSession {
     if (this.stateValue.phase === 'TURN_START') this.autoAdvance([]);
   }
   get state(): BattleState { return structuredClone(this.stateValue); }
-  submitIntent(combatantIndex: number, intent: Intent): { events: BattleEvent[]; rejection?: RejectReason } {
+  submitIntent(combatantIndex: number, intent: Intent, viewerIndex?: number): { events: BattleEvent[]; rejection?: RejectReason } {
     const auto: BattleEvent[] = [];
     this.autoAdvance(auto);
     const rejection = this.validate(combatantIndex, intent);
-    if (rejection) return { events: auto, rejection };
+    if (rejection) return { events: viewerIndex === undefined ? auto : redactEventsForViewer(auto, viewerIndex), rejection };
     const events: BattleEvent[] = [...auto];
     const result = resolve(this.stateValue, intent, this.cards, this.config);
     this.stateValue = result.state; events.push(...result.events);
     this.autoAdvance(events);
-    this.intentLog.push(structuredClone(intent)); return { events };
+    this.intentLog.push(structuredClone(intent));
+    return { events: viewerIndex === undefined ? events : redactEventsForViewer(events, viewerIndex) };
   }
   /**
    * Plays AI combatants' turns by repeatedly choosing intents through
    * chooseEnemyIntent and feeding them back through submitIntent, until control returns to a
    * non-AI combatant or the battle is over.
    */
-  playAiTurn(): { events: BattleEvent[] } {
+  playAiTurn(viewerIndex?: number): { events: BattleEvent[] } {
     const events: BattleEvent[] = [];
     while (this.stateValue.phase === 'MAIN' && !this.stateValue.winnerTeam
       && this.stateValue.combatants[this.stateValue.activeIndex]?.controller === 'ai') {
       const index = this.stateValue.activeIndex;
       const intent = chooseEnemyIntent(this.stateValue, this.cards, this.config);
-      const result = this.submitIntent(index, intent);
+      const result = this.submitIntent(index, intent, viewerIndex);
       events.push(...result.events);
       if (result.rejection !== undefined) throw new Error(`AI intent rejected: ${result.rejection}`);
     }
