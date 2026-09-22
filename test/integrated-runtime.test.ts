@@ -123,14 +123,40 @@ function makeRuntime(clock: FakeClock, seed = 4242): RuntimeFixture {
     catalog: testCatalog,
     clock,
     seed: () => seed,
-    token: () => `token-${++tokenCounter}`,
+    token: () => `token-${++tokenCounter}-0000000000000000`,
     sessionFor: (mode, sessionSeed) => makeInjectedSession(mode, sessionSeed)
   });
   return { runtime, clock };
 }
 
+// Ticket 02: joins carry a session credential. These helpers map room tokens
+// to the owning session's credential so rejoin sockets present the original
+// owner's credential, like a real reconnecting client.
+const runtimeTokens = new WeakMap<RoomRuntime, Map<string, string>>();
+const runtimeSocketCredentials = new WeakMap<RoomRuntime, WeakMap<RoomSocket, string>>();
+
+function establish(runtime: RoomRuntime, socket: FakeSocket): string {
+  const existing = runtimeSocketCredentials.get(runtime)?.get(socket);
+  if (existing) return existing;
+  runtime.handleMessage(socket, { t: 'session_establish' });
+  const reply = socket.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>;
+  let perSocket = runtimeSocketCredentials.get(runtime);
+  if (!perSocket) { perSocket = new WeakMap(); runtimeSocketCredentials.set(runtime, perSocket); }
+  perSocket.set(socket, reply.credential);
+  return reply.credential;
+}
+
 function join(runtime: RoomRuntime, socket: FakeSocket, roomId: string, mode: Mode, token?: string): void {
-  runtime.handleMessage(socket, token === undefined ? { t: 'join', roomId, mode } : { t: 'join', roomId, mode, token });
+  let credential = runtimeSocketCredentials.get(runtime)?.get(socket);
+  if (!credential) credential = establish(runtime, socket);
+  let tokens = runtimeTokens.get(runtime);
+  if (!tokens) { tokens = new Map(); runtimeTokens.set(runtime, tokens); }
+  const useCredential = token ? (tokens.get(token) ?? credential) : credential;
+  runtime.handleMessage(socket, { t: 'join', roomId, mode, token, credential: useCredential });
+  if (!token) {
+    const joined = socket.of('joined').at(-1) as Extract<ServerMsg, { t: 'joined' }> | undefined;
+    if (joined) tokens.set(joined.token, credential);
+  }
 }
 
 /** Submits one intent for a seat. */

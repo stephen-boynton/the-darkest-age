@@ -72,6 +72,11 @@ export class PlayerSessionClient {
     return this.playerId;
   }
 
+  /** The retained opaque session credential for this lifetime, if any. */
+  currentCredential(): string | null {
+    return this.credential;
+  }
+
   /** True while this client lifetime holds a live session credential. */
   hasCredential(): boolean {
     return this.credential !== null;

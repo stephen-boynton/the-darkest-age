@@ -63,6 +63,8 @@ interface Room {
   /** Human combatant indices in specification order; seat i is humanSeats[i]. */
   humanSeats: number[];
   tokens: (string | undefined)[];
+  /** Seat i is owned by the player session with this playerId (ticket 02). */
+  owners: (string | undefined)[];
   sockets: (RoomSocket | undefined)[];
   session?: BattleSession;
   /** Timer guard: the `turnNumber:activeIndex` the armed timer belongs to. */
@@ -140,12 +142,16 @@ export class RoomRuntime {
    * Serialized mutation path: handles a parsed join message. All room state
    * changes (creation, seat assignment, battle start, rebind) happen here.
    */
-  handleJoin(socket: RoomSocket, join: { t: 'join'; roomId: string; mode: Mode; token?: string }): void {
+  handleJoin(socket: RoomSocket, join: { t: 'join'; roomId: string; mode: Mode; token?: string; credential?: string }): void {
+    // Room entry is gated on session validation before any mutation: without
+    // a validated session the socket cannot create, claim, or rebind a seat.
+    const session = this.validateJoinCredential(socket, join.credential);
+    if (!session) return;
     // A socket already seated in this room re-sending its join changes nothing.
     const existing = this.connections.get(socket);
     if (existing && existing.roomId === join.roomId) return;
     if (join.token) {
-      this.rejoin(socket, join.roomId, join.token);
+      this.rejoin(socket, join.roomId, join.token, session);
       return;
     }
     let room = this.rooms.get(join.roomId);
@@ -166,6 +172,9 @@ export class RoomRuntime {
     const token = this.token();
     room.sockets[seatIndex] = socket;
     room.tokens[seatIndex] = token;
+    // Seat ownership binds to the validated session's playerId, not to the
+    // socket or any client-claimed identity.
+    room.owners[seatIndex] = session.playerId;
     this.track(socket, room.id, seat);
     this.send(socket, { t: 'joined', roomId: room.id, you: seat, token });
     if (room.session) {
@@ -190,6 +199,28 @@ export class RoomRuntime {
   }
 
   // --- internals ---
+
+  /**
+   * Room-entry session gate: resolves the active session behind the join's
+   * credential, or sends an explicit identity error and returns null so the
+   * caller mutates nothing. Failures never reveal which seats or rooms exist.
+   */
+  private validateJoinCredential(socket: RoomSocket, credential: string | undefined): PlayerSession | null {
+    if (credential === undefined) {
+      this.send(socket, { t: 'identity_error', reason: 'no_session', message: 'establish a session before joining' });
+      return null;
+    }
+    if (!isValidCredentialShape(credential)) {
+      this.send(socket, { t: 'identity_error', reason: 'invalid_message', message: 'invalid credential shape' });
+      return null;
+    }
+    const session = this.sessions.resolve(credential);
+    if (!session) {
+      this.send(socket, { t: 'identity_error', reason: 'invalid_credential', message: 'unknown session credential' });
+      return null;
+    }
+    return session;
+  }
 
   /** Serialized mutation path: establishes (or idempotently re-returns) the socket's session. */
   private handleSessionEstablish(socket: RoomSocket, message: Extract<ClientMsg, { t: 'session_establish' }>): void {
@@ -333,16 +364,21 @@ export class RoomRuntime {
       mode,
       humanSeats,
       tokens: new Array(humanSeats.length),
+      owners: new Array<string | undefined>(humanSeats.length),
       sockets: new Array<RoomSocket | undefined>(humanSeats.length)
     };
     this.rooms.set(id, room);
     return room;
   }
 
-  private rejoin(socket: RoomSocket, roomId: string, token: string): void {
+  private rejoin(socket: RoomSocket, roomId: string, token: string, session: PlayerSession): void {
     const room = this.rooms.get(roomId);
     const seatIndex = room ? room.tokens.indexOf(token) : -1;
-    if (!room || seatIndex === -1) {
+    // The room reconnect token and the session credential must agree about
+    // seat ownership: the seat's bound playerId must match this session.
+    // A mismatch is the same generic refusal as an unknown token, so a
+    // rejected attempt learns nothing about who owns the seat.
+    if (!room || seatIndex === -1 || room.owners[seatIndex] !== session.playerId) {
       this.send(socket, { t: 'error', message: `Room ${roomId} is not rejoinable with this token` });
       return;
     }

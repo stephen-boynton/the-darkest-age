@@ -95,7 +95,8 @@ let client!: BattleClient;
 // Player session (ticket 01): establish/resume the server-owned identity
 // alongside battle entry. The credential is retained in memory for the
 // current client lifetime; an identity failure returns to identity setup.
-// Binding the session to room seats is ticket 02.
+// The battle join presents that credential so the server binds seats to the
+// session (ticket 02).
 const sessionClient = new PlayerSessionClient({
   serverUrl: 'ws://localhost:8787',
   socketFactory: url => {
@@ -144,7 +145,8 @@ function clientConnect(): void {
         set onclose(handler) { socket.onclose = handler as (ev: unknown) => void; }
       };
     },
-    onStateChange: state => render(state)
+    onStateChange: state => render(state),
+    credential: () => sessionClient.currentCredential()
   });
   client.connect();
 }

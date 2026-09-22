@@ -59,13 +59,44 @@ function deterministicRuntime(clock: FakeClock) {
     catalog,
     clock,
     seed: () => 1000 + ++counter,
-    token: () => `token-${++counter}`
+    token: () => `token-${++counter}-0000000000000000`
   });
   return { runtime, nextCounter: () => counter };
 }
 
+// Ticket 02: joins carry a session credential. These helpers keep the
+// mapping from room token to the owning session's credential, so a rejoin
+// socket presents the original owner's credential like a real client would.
+const runtimeTokens = new WeakMap<RoomRuntime, Map<string, string>>();
+const socketCredentials = new WeakMap<RoomRuntime, WeakMap<RoomSocket, string>>();
+
+function socketCredential(runtime: RoomRuntime, socket: RoomSocket): string | undefined {
+  return socketCredentials.get(runtime)?.get(socket);
+}
+
+function establish(runtime: RoomRuntime, socket: FakeSocket): string {
+  const existing = socketCredential(runtime, socket);
+  if (existing) return existing;
+  runtime.handleMessage(socket, { t: 'session_establish' });
+  const reply = socket.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>;
+  let perSocket = socketCredentials.get(runtime);
+  if (!perSocket) { perSocket = new WeakMap(); socketCredentials.set(runtime, perSocket); }
+  perSocket.set(socket, reply.credential);
+  return reply.credential;
+}
+
 function join(runtime: RoomRuntime, socket: FakeSocket, roomId: string, mode: 'pve' | 'coop' | 'pvp', token?: string): void {
-  runtime.handleJoin(socket, token === undefined ? { t: 'join', roomId, mode } : { t: 'join', roomId, mode, token });
+  let credential = socketCredential(runtime, socket);
+  if (!credential) credential = establish(runtime, socket);
+  const tokens = runtimeTokens.get(runtime) ?? (() => { const m = new Map<string, string>(); runtimeTokens.set(runtime, m); return m; })();
+  // A fresh join mints its token bound to this session; a rejoin reuses the
+  // token's owning credential.
+  const useCredential = token ? (tokens.get(token) ?? credential) : credential;
+  runtime.handleMessage(socket, { t: 'join', roomId, mode, token, credential: useCredential });
+  if (!token) {
+    const joined = socket.of('joined').at(-1) as Extract<ServerMsg, { t: 'joined' }> | undefined;
+    if (joined) tokens.set(joined.token, credential);
+  }
 }
 
 /** Narrows a server message after asserting its discriminant. */
@@ -83,7 +114,7 @@ test('first pve join creates the room, assigns seat 0, and sends joined then an 
   join(runtime, socket, 'room-1', 'pve');
 
   const joined = assertType<Extract<ServerMsg, { t: 'joined' }>>(socket.last('joined'), 'joined');
-  assert.deepEqual(joined, { t: 'joined', roomId: 'room-1', you: 0, token: 'token-1' });
+  assert.deepEqual(joined, { t: 'joined', roomId: 'room-1', you: 0, token: 'token-3-0000000000000000' });
   const update = socket.last('update');
   assert.equal(update.t, 'update');
   assert.ok(Array.isArray(update.events) && update.events.length > 0, 'initial update carries opening events');
@@ -243,7 +274,8 @@ test('handleMessage rejects malformed input with error and mutates nothing', () 
   assert.equal(socket.of('error').length, 2);
   assert.equal(socket.of('joined').length, 0);
   // A valid join afterwards still works.
-  runtime.handleMessage(socket, { t: 'join', roomId: 'good-id', mode: 'pve' });
+  const credential = establish(runtime, socket);
+  runtime.handleMessage(socket, { t: 'join', roomId: 'good-id', mode: 'pve', credential });
   assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(socket.last('joined'), 'joined').you, 0);
 });
 

@@ -93,6 +93,16 @@ export class PlayerSessionRegistry {
   }
 
   /**
+   * Resolves the active session owning a credential, or null. Room entry
+   * validates ownership through this seam; only an active session may claim
+   * or rebind a seat.
+   */
+  resolve(credential: string): PlayerSession | null {
+    const session = this.sessions.get(credential);
+    return session ?? null;
+  }
+
+  /**
    * Resumes the session owning this credential: rebinds it to the given
    * socket (socket replacement, never duplication) and marks it active.
    * Idempotent for repeated resumes of the same credential.

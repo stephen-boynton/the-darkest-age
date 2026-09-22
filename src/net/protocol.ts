@@ -1,6 +1,6 @@
 import type { Intent, Mode } from '../rules/types.js';
 export type ClientMsg =
-  | { t: 'join'; roomId: string; mode: Mode; token?: string }
+  | { t: 'join'; roomId: string; mode: Mode; token?: string; credential?: string }
   | { t: 'intent'; seq: number; intent: Intent }
   | { t: 'session_establish'; displayName?: string }
   | { t: 'session_resume'; credential: string };
@@ -12,7 +12,7 @@ export type ServerMsg =
   | { t: 'error'; message: string }
   | { t: 'session_established'; playerId: string; credential: string }
   | { t: 'session_resumed'; playerId: string }
-  | { t: 'identity_error'; reason: 'invalid_message' | 'invalid_credential' | 'session_expired'; message: string };
+  | { t: 'identity_error'; reason: 'invalid_message' | 'invalid_credential' | 'session_expired' | 'no_session'; message: string };
 /** Shared wire-level room-id grammar; the client validates the same URL config. */
 export const roomPattern = /^[\w-]{1,32}$/;
 export const validModes: readonly Mode[] = ['pve', 'coop', 'pvp'];

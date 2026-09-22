@@ -72,7 +72,8 @@ function makeHarness(): Harness {
       sockets.push(socket);
       return socket;
     },
-    onStateChange: state => states.push(state)
+    onStateChange: state => states.push(state),
+    credential: () => 'cred-0000000000000000000000'
   });
   return {
     client,
@@ -150,7 +151,7 @@ test('the received seat token is persisted per room and sent on reconnect join',
   const again = h.reconnect();
   // The reconnect join itself must carry the persisted seat token.
   const reconnectJoins = joins(again);
-  assert.deepEqual(reconnectJoins, [{ t: 'join', roomId: 'room-1', mode: 'pve', token: 'tok-abc' }]);
+  assert.deepEqual(reconnectJoins, [{ t: 'join', roomId: 'room-1', mode: 'pve', token: 'tok-abc', credential: 'cred-0000000000000000000000' }]);
   receive(again, { t: 'joined', roomId: 'room-1', you: 0, token: 'tok-abc' });
   assert.equal(lastState(h).status, 'joined');
 });

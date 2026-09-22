@@ -4,12 +4,12 @@
 
 **Blocked by:** 01: Establish and resume a server-owned player session.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Room entry and seat-affecting operations require successful session validation before mutation.
-- [ ] The existing Room and seat-assignment semantics remain authoritative; identity/session handling does not create a second battle state or call the Rules layer directly.
-- [ ] A session credential cannot claim another player's Room seat, assignment, or battle update, and rejected attempts do not reveal protected state.
-- [ ] A valid reconnect rebinds the established session to its existing seat and replaces the old socket rather than creating a second socket binding or seat.
-- [ ] A successful reconnect restores the same authoritative per-seat snapshot and permitted actions as before disconnect.
-- [ ] The session credential and existing Room reconnect behavior cannot disagree about seat ownership.
-- [ ] Integration tests establish a session, enter the existing Room flow, disconnect, resume, and verify the restored authoritative view through the public runtime boundary.
+- [x] Room entry and seat-affecting operations require successful session validation before mutation.
+- [x] The existing Room and seat-assignment semantics remain authoritative; identity/session handling does not create a second battle state or call the Rules layer directly.
+- [x] A session credential cannot claim another player's Room seat, assignment, or battle update, and rejected attempts do not reveal protected state.
+- [x] A valid reconnect rebinds the established session to its existing seat and replaces the old socket rather than creating a second socket binding or seat.
+- [x] A successful reconnect restores the same authoritative per-seat snapshot and permitted actions as before disconnect.
+- [x] The session credential and existing Room reconnect behavior cannot disagree about seat ownership.
+- [x] Integration tests establish a session, enter the existing Room flow, disconnect, resume, and verify the restored authoritative view through the public runtime boundary.

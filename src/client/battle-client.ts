@@ -82,6 +82,13 @@ export interface BattleClientOptions {
   storage: TokenStorage;
   clock: ClientClock;
   socketFactory: ClientSocketFactory;
+  /**
+   * The current in-memory session credential (ticket 02): the join presents
+   * it so the server validates session ownership before mutating any seat.
+   * Null before establishment — the join is then refused with an identity
+   * error rather than mutating room state.
+   */
+  credential: () => string | null;
   onStateChange: (state: BattleClientState) => void;
 }
 
@@ -144,7 +151,8 @@ export class BattleClient {
     this.socket = socket;
     socket.onopen = () => {
       const token = this.options.storage.getItem(TOKEN_KEY_PREFIX + this.config.roomId) ?? undefined;
-      socket.send(JSON.stringify({ t: 'join', roomId: this.config.roomId, mode: this.config.mode, token }));
+      const credential = this.options.credential() ?? undefined;
+      socket.send(JSON.stringify({ t: 'join', roomId: this.config.roomId, mode: this.config.mode, token, credential }));
     };
     socket.onmessage = event => this.onMessage(event.data);
     socket.onclose = () => {
@@ -213,6 +221,10 @@ export class BattleClient {
         break;
       }
       case 'error':
+        this.setState({ status: 'error', message: message.message });
+        break;
+      case 'identity_error':
+        // Seat-claim failures surface as connection errors, never as state.
         this.setState({ status: 'error', message: message.message });
         break;
     }
