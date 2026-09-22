@@ -4,6 +4,19 @@ import { defaultComboScope } from '../rules/types.js';
 import { computeValidActions } from '../rules/valid-actions.js';
 import type { BattleEvent, BattleState, CardDefinition, Intent, RejectReason, RulesConfig, ValidAction } from '../rules/types.js';
 
+/**
+ * Produces the per-viewer event view for a seat: CardsDrawn keeps the full
+ * cardIds array only for the drawing combatant; every other viewer (opponents,
+ * other seats, spectators with viewerIndex -1) sees cardIds: null with count
+ * preserved. Rules stays seat-agnostic — redaction is a Session concern.
+ */
+export function redactEventsForViewer(events: readonly BattleEvent[], viewerIndex: number): BattleEvent[] {
+  return events.map(event => {
+    if (event.type !== 'CardsDrawn' || event.combatantIndex === viewerIndex) return event;
+    return { ...event, cardIds: null };
+  });
+}
+
 /** Pure session seam: owns validation, intent history, and rules advancement. */
 export class BattleSession {
   readonly intentLog: Intent[] = [];

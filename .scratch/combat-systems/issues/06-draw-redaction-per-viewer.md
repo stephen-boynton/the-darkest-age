@@ -6,8 +6,8 @@
 
 **Status:** ready-for-agent
 
-- [ ] Drawing viewer's CardsDrawn event contains the full cardIds array and count
-- [ ] Every non-drawing viewer sees cardIds: null with count preserved
-- [ ] Rules layer CardsDrawn schema unchanged (cardIds: string[] | null plus count)
-- [ ] Spectator seat (-1) also receives redacted events
-- [ ] Replay/seeded tests confirm redaction is deterministic and seat-aware
+- [x] Drawing viewer's CardsDrawn event contains the full cardIds array and count
+- [x] Every non-drawing viewer sees cardIds: null with count preserved
+- [x] Rules layer CardsDrawn schema unchanged (cardIds: string[] | null plus count)
+- [x] Spectator seat (-1) also receives redacted events
+- [x] Replay/seeded tests confirm redaction is deterministic and seat-aware
