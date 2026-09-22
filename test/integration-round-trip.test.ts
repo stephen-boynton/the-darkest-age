@@ -100,7 +100,12 @@ test('editor-saved card and deck resolve through the validated catalog, a mode s
 
 		// 3. A runtime mode specification resolves the deck into a battle.
 		const battle = createBattle('pve', 7, catalog);
-		assert.ok(battle.combatants[0]!.deck.includes('storm_banner'), 'mode spec draws from the editor-saved deck');
+		// The card may already be in the starting hand (createBattle deals one from the shuffled deck),
+		// so it's the combatant's deck+hand together that must resolve from the editor-saved deck.
+		assert.ok(
+			battle.combatants[0]!.deck.includes('storm_banner') || battle.combatants[0]!.hand.includes('storm_banner'),
+			'mode spec draws from the editor-saved deck',
+		);
 
 		// The rules engine plays the editor-saved card from that deck. The drawn
 		// hand is simulated by staging the card directly — draw timing is

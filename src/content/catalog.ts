@@ -113,12 +113,42 @@ export function validateContent(content: RawContent): { cards: CardDefinition[];
   return { cards, decks, modeSpecs };
 }
 
-let cache: ContentCatalog | undefined;
+/** The injectable collaborator `loadContentCatalog` caches into — see its own doc comment. */
+export class ContentCatalogCache {
+  private value: ContentCatalog | undefined;
 
-/** Loads and validates the shipped content once; invalid content fails fast at startup. */
-export function loadContentCatalog(): ContentCatalog {
-  if (cache) return cache;
+  get(): ContentCatalog | undefined {
+    return this.value;
+  }
+
+  set(catalog: ContentCatalog): ContentCatalog {
+    this.value = catalog;
+    return catalog;
+  }
+
+  clear(): void {
+    this.value = undefined;
+  }
+}
+
+const defaultCache = new ContentCatalogCache();
+
+/**
+ * Loads and validates the shipped content once; invalid content fails fast at
+ * startup. `cache` is injectable (defaulting to the shared module instance)
+ * so every call site keeps its existing zero-argument call while a test can
+ * still substitute its own cache instance instead of reaching for the
+ * process-wide default.
+ */
+export function loadContentCatalog(cache: ContentCatalogCache = defaultCache): ContentCatalog {
+  const cached = cache.get();
+  if (cached) return cached;
   const validated = validateContent({ cards: cardsJson as RawCard[], decks: decksJson, modes: modeSpecs });
-  cache = Object.freeze({ cards: Object.freeze(validated.cards), decks: validated.decks, modeSpecs: Object.fromEntries(Object.entries(validated.modeSpecs).map(([mode, specs]) => [mode, Object.freeze(specs)])) as Record<Mode, readonly CombatantSpec[]> });
-  return cache;
+  const catalog = Object.freeze({ cards: Object.freeze(validated.cards), decks: validated.decks, modeSpecs: Object.fromEntries(Object.entries(validated.modeSpecs).map(([mode, specs]) => [mode, Object.freeze(specs)])) as Record<Mode, readonly CombatantSpec[]> });
+  return cache.set(catalog);
+}
+
+/** Test-only: clears the cached catalog so the next loadContentCatalog() call re-validates. */
+export function resetContentCatalogForTests(cache: ContentCatalogCache = defaultCache): void {
+  cache.clear();
 }

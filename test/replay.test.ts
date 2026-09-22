@@ -50,6 +50,14 @@ function drive(session: BattleSession): RecordedIntent[] {
 
 const initialBattle = (): BattleState => {
   const state = createBattle('pvp', 42, catalog);
+  // createBattle now deals a starting hand off the shuffled deck's end; undo that split (deck ++
+  // reverse(hand) reconstructs the pre-deal shuffled order, since drawCards pops from the end) before
+  // overriding the hand with this scenario's hand-picked cards, so the driven playthrough still draws
+  // through the same shuffled pool it always did.
+  for (const combatant of state.combatants) {
+    combatant.deck = [...combatant.deck, ...[...combatant.hand].reverse()];
+    combatant.hand = [];
+  }
   state.combatants[0]!.hand = ['heavy', 'venom', 'scout', 'ward', 'ember'];
   state.combatants[1]!.hand = ['scout', 'attack', 'defend', 'heavy', 'ember'];
   return state;

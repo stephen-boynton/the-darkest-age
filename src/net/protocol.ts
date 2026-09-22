@@ -70,8 +70,12 @@ export function parseClientMsg(input: unknown): ClientMsg {
   const value = input as Record<string, unknown>;
   const sessionMsg = parseSessionMsg(value);
   if (sessionMsg) return sessionMsg;
-  if (value.t === 'join' && typeof value.roomId === 'string' && roomPattern.test(value.roomId) && (value.mode === 'pve' || value.mode === 'coop' || value.mode === 'pvp')) return value as ClientMsg;
+  if (value.t === 'join' && typeof value.roomId === 'string' && roomPattern.test(value.roomId) && (value.mode === 'pve' || value.mode === 'coop' || value.mode === 'pvp')) {
+    if (!hasOnlyKeys(value, ['t', 'roomId', 'mode', 'token', 'credential'])) throw new Error('unknown field in join');
+    return value as ClientMsg;
+  }
   if (value.t === 'intent' && typeof value.seq === 'number' && Number.isInteger(value.seq) && value.seq > 0) {
+    if (!hasOnlyKeys(value, ['t', 'seq', 'intent'])) throw new Error('unknown field in intent');
     parseIntent(value.intent);
     return value as ClientMsg;
   }

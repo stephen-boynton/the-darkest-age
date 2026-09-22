@@ -17,15 +17,23 @@ test('shipped content defines the Ember and Mend synergy cards and the coop_skir
   assert.ok(catalog.modeSpecs.coop.every(spec => catalog.decks.has(spec.deck)));
 });
 
-/** Removes each wanted card from the combatant's shuffled deck and places it in their hand. */
+/**
+ * Replaces the combatant's dealt starting hand with exactly the wanted cards, drawn from whichever of
+ * their own hand/deck currently holds each one (createBattle deals a starting hand, so a wanted card
+ * may already be in hand rather than the deck).
+ */
 function dealHand(state: BattleState, index: number, wanted: string[]): void {
   const combatant = state.combatants[index]!;
+  const pool = [...combatant.hand, ...combatant.deck];
+  combatant.hand = [];
+  combatant.deck = [];
   for (const cardId of wanted) {
-    const at = combatant.deck.indexOf(cardId);
+    const at = pool.indexOf(cardId);
     assert.ok(at >= 0, `${combatant.id} deck lacks ${cardId}`);
-    combatant.deck.splice(at, 1);
+    pool.splice(at, 1);
     combatant.hand.push(cardId);
   }
+  combatant.deck = pool;
 }
 
 /** Steps one intent, then auto-advances TURN_START/TURN_END phases exactly as BattleSession does. */

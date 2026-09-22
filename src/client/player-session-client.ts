@@ -1,18 +1,19 @@
 /**
- * Player session client (ticket 01). Establishes a server-owned player
- * session, receives an opaque playerId and a separate opaque session
- * credential, and retains that credential for the current client lifetime
- * only (in memory, never web storage). On reconnect within the same lifetime
- * it resumes the existing session; on any identity/session failure it drops
- * the credential and returns the caller to identity setup.
+ * Player session client (ticket 01; rewired onto the shared socket channel in
+ * design-sweep ticket 02). Establishes a server-owned player session,
+ * receives an opaque playerId and a separate opaque session credential, and
+ * retains that credential for the current client lifetime only (in memory,
+ * never web storage). On reconnect within the same lifetime it resumes the
+ * existing session; on any identity/session failure it drops the credential
+ * and returns the caller to identity setup.
  *
  * Presentation-only: this module never interprets battle state, never
  * implements rules logic, and trusts the server's identity responses as the
  * sole authority on session ownership.
  */
-import type { ClientSocket, ClientSocketFactory } from './battle-client.js';
 import type { ServerMsg } from '../net/protocol.js';
-import { classifyEndpointFailure, type ConnectionFailureKind, type HttpProbeResult } from './connection-diagnostics.js';
+import { type ConnectionFailureKind, type HttpProbeResult } from './connection-diagnostics.js';
+import { SocketChannel, cappedBackoffPolicy, DEFAULT_RECONNECT_BASE_MS, DEFAULT_RECONNECT_MAX_MS, type ClientClock, type ClientSocketFactory } from './socket-channel.js';
 
 /** Client-visible player session lifecycle. */
 export type PlayerSessionState =
@@ -43,11 +44,15 @@ export interface PlayerSessionClientOptions {
    * ws-endpoint-unavailable (transport clearly failed; cause unknown).
    */
   httpProbe?: () => Promise<HttpProbeResult>;
+  /** Injectable timer source for deterministic reconnect tests; browsers default to real timers. */
+  clock?: ClientClock;
 }
+
+const realClock: ClientClock = { schedule: (fn, delayMs) => { setTimeout(fn, delayMs); } };
 
 export class PlayerSessionClient {
   private readonly options: PlayerSessionClientOptions;
-  private socket: ClientSocket | null = null;
+  private readonly channel: SocketChannel<ServerMsg>;
   /**
    * The opaque session credential, retained for the current client lifetime
    * only. Dropped on any identity failure so a fresh establishment starts
@@ -55,10 +60,31 @@ export class PlayerSessionClient {
    */
   private credential: string | null = null;
   private playerId: string | null = null;
-  private stopped = false;
 
   constructor(options: PlayerSessionClientOptions) {
     this.options = options;
+    this.channel = new SocketChannel<ServerMsg>({
+      socketFactory: options.socketFactory,
+      clock: options.clock ?? realClock,
+      joinUrl: () => options.serverUrl,
+      serverUrl: options.serverUrl,
+      ...(options.httpProbe ? { httpProbe: options.httpProbe } : {}),
+      // Design-sweep ticket 02: a session-socket drop used to strand the
+      // player in identity setup on a transient blip. It now retries with the
+      // same capped backoff BattleClient uses, re-sending whichever handshake
+      // fits current state on every reconnect open.
+      reconnectPolicy: cappedBackoffPolicy(DEFAULT_RECONNECT_BASE_MS, DEFAULT_RECONNECT_MAX_MS),
+      onConnecting: () => this.setState({ status: 'connecting' }),
+      onOpen: socket => {
+        const request = this.credential
+          ? { t: 'session_resume', credential: this.credential }
+          : { t: 'session_establish' };
+        socket.send(JSON.stringify(request));
+      },
+      onMessage: message => this.onMessage(message),
+      onParseError: () => this.fail('invalid_message', 'unparseable server message'),
+      onUnreachable: ({ kind, message }) => this.setState({ status: 'connection-failed', kind, message })
+    });
   }
 
   /**
@@ -68,21 +94,18 @@ export class PlayerSessionClient {
    * return to a clean establishment.
    */
   connect(): void {
-    this.stopped = false;
-    this.open();
+    this.channel.connect();
   }
 
   /** Establishes a fresh session regardless of any retained credential. */
   establish(): void {
     this.credential = null;
     this.playerId = null;
-    this.stopped = false;
-    this.open();
+    this.channel.connect();
   }
 
   stop(): void {
-    this.stopped = true;
-    this.socket?.close();
+    this.channel.stop();
   }
 
   /** The authoritative playerId from the last successful establishment/resume. */
@@ -100,48 +123,20 @@ export class PlayerSessionClient {
     return this.credential !== null;
   }
 
-  private open(): void {
-    this.setState({ status: 'connecting' });
-    const socket = this.options.socketFactory(this.options.serverUrl);
-    this.socket = socket;
-    let heardFromServer = false;
-    let reportedFailure = false;
-    socket.onopen = () => {
-      const request = this.credential
-        ? { t: 'session_resume', credential: this.credential }
-        : { t: 'session_establish' };
-      socket.send(JSON.stringify(request));
-    };
-    socket.onmessage = event => { heardFromServer = true; this.onMessage(event.data); };
-    socket.onclose = () => {
-      this.socket = null;
-      if (this.stopped) return;
-      if (heardFromServer || reportedFailure) return;
-      reportedFailure = true;
-      void classifyEndpointFailure(this.options.httpProbe, this.options.serverUrl).then(({ kind, message }) =>
-        this.setState({ status: 'connection-failed', kind, message })
-      );
-    };
-  }
-
   /** Routes one authoritative identity message into client state. */
-  private onMessage(data: string): void {
-    let message: ServerMsg;
-    try {
-      message = JSON.parse(data) as ServerMsg;
-    } catch {
-      this.fail('invalid_message', 'unparseable server message');
-      return;
-    }
+  private onMessage(message: ServerMsg): void {
     switch (message.t) {
       case 'session_established': {
-        // Server-issued identity: retain the credential for this lifetime.
+        // Server-issued identity: backoff and failure-report dedup restart
+        // from scratch, and the credential is retained for this lifetime.
+        this.channel.confirmHealthy();
         this.credential = message.credential;
         this.playerId = message.playerId;
         this.setState({ status: 'established', playerId: message.playerId });
         break;
       }
       case 'session_resumed': {
+        this.channel.confirmHealthy();
         this.playerId = message.playerId;
         this.setState({ status: 'established', playerId: message.playerId });
         break;

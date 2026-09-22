@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadContentCatalog, validateContent, type RawContent } from '../src/content/catalog.js';
+import { ContentCatalogCache, loadContentCatalog, resetContentCatalogForTests, validateContent, type RawContent } from '../src/content/catalog.js';
 import { cards as tsCards } from '../src/content/data/cards.js';
 import type { BattleEvent, BattleState } from '../src/rules/index.js';
 
@@ -38,6 +38,23 @@ test('every mode spec is present for pve, coop and pvp', () => {
   const catalog = loadContentCatalog();
   for (const mode of ['pve', 'coop', 'pvp'] as const) assert.ok(catalog.modeSpecs[mode].length > 0);
   assert.deepEqual(Object.keys(catalog.modeSpecs).sort(), ['coop', 'pve', 'pvp']);
+});
+
+test('resetContentCatalogForTests forces the next load to re-validate', () => {
+  const first = loadContentCatalog();
+  resetContentCatalogForTests();
+  const second = loadContentCatalog();
+  assert.notEqual(first, second);
+  assert.deepEqual(first, second);
+});
+
+test('loadContentCatalog accepts an injected cache instead of the shared default', () => {
+  const cache = new ContentCatalogCache();
+  assert.equal(cache.get(), undefined);
+  const injected = loadContentCatalog(cache);
+  assert.equal(cache.get(), injected);
+  // The shared default cache is untouched by a call using an injected instance.
+  assert.notEqual(loadContentCatalog(), undefined);
 });
 
 test('valid content passes validation', () => { assert.doesNotThrow(() => validateContent(validContent())); });

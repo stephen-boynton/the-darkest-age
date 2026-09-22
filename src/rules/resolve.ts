@@ -321,7 +321,7 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
 }
 
 /** Draws from the deck, reshuffling the discard pile into the deck (chaining the battle rng) when it runs out. */
-function drawCards(state: BattleState, actor: Combatant, amount: number, events: BattleEvent[]): void {
+export function drawCards(state: BattleState, actor: Combatant, amount: number, events: BattleEvent[]): void {
   const drawn: string[] = [];
   for (let i = 0; i < amount; i++) {
     if (actor.deck.length === 0) {

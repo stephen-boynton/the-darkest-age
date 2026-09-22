@@ -13,33 +13,23 @@
 import type { Intent, Mode } from '../rules/types.js';
 import type { BattleView } from '../session/battle-session.js';
 import { roomPattern, validModes, type ServerMsg } from '../net/protocol.js';
-import { classifyEndpointFailure, describeFailure, type ConnectionFailureKind, type HttpProbeResult } from './connection-diagnostics.js';
+import { describeFailure, type ConnectionFailureKind, type HttpProbeResult } from './connection-diagnostics.js';
+import { SocketChannel, cappedBackoffPolicy, DEFAULT_RECONNECT_BASE_MS, DEFAULT_RECONNECT_MAX_MS, type ClientClock, type ClientSocket, type ClientSocketFactory } from './socket-channel.js';
 
 // Type-only imports: the client consumes session/rules *types* for rendering
 // and intent shapes, never the resolver or session implementation. Enforced by
 // the boundary test in test/battle-client.test.ts and ARCHITECTURE.md.
+
+// The socket/clock/factory surfaces now live in socket-channel.ts; re-exported
+// here so existing consumers (src/client/main.ts, player-session-client.ts)
+// keep importing them from battle-client.js unchanged.
+export type { ClientClock, ClientSocket, ClientSocketFactory };
 
 /** Web storage surface used to persist seat tokens per room. */
 export interface TokenStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
 }
-
-/** Injectable timer source so reconnect backoff is deterministic in tests. */
-export interface ClientClock {
-  schedule(fn: () => void, delayMs: number): void;
-}
-
-/** The minimal socket surface the client drives; the browser maps WebSocket onto this. */
-export interface ClientSocket {
-  send(data: string): void;
-  close(): void;
-  onopen: ((ev?: unknown) => void) | null;
-  onmessage: ((ev: { data: string }) => void) | null;
-  onclose: ((ev?: unknown) => void) | null;
-}
-
-export type ClientSocketFactory = (url: string) => ClientSocket;
 
 /** Validated URL configuration: which server, room, and mode to join. */
 export interface ClientConfig { serverUrl: string; roomId: string; mode: Mode }
@@ -120,38 +110,44 @@ export interface BattleClientOptions {
   onStateChange: (state: BattleClientState) => void;
 }
 
-const RECONNECT_BASE_MS = 500;
-const RECONNECT_MAX_MS = 8000;
-
 export class BattleClient {
   private readonly options: BattleClientOptions;
   private readonly config: ClientConfig;
   private state: BattleClientState = { status: 'connecting' };
-  private socket: ClientSocket | null = null;
+  private readonly channel: SocketChannel<ServerMsg>;
   /** Monotonically increasing intent sequence number for this client. */
   private nextSeq = 0;
-  /** Fresh snapshot expectation: reconnect attempts count for backoff. */
-  private reconnectAttempt = 0;
-  private reconnectPending = false;
   private presentationLocked = false;
-  private stopped = false;
-  /** One endpoint-failure diagnostic per transport outage (ticket 05). */
-  private reportedFailure = false;
 
   constructor(options: BattleClientOptions) {
     this.options = options;
     this.config = options.config;
+    this.channel = new SocketChannel<ServerMsg>({
+      socketFactory: options.socketFactory,
+      clock: options.clock,
+      joinUrl: () => this.joinUrl(),
+      serverUrl: this.config.serverUrl,
+      ...(options.httpProbe ? { httpProbe: options.httpProbe } : {}),
+      reconnectPolicy: cappedBackoffPolicy(DEFAULT_RECONNECT_BASE_MS, DEFAULT_RECONNECT_MAX_MS),
+      onConnecting: () => this.setState({ status: 'connecting' }),
+      onOpen: socket => {
+        const token = this.options.storage.getItem(TOKEN_KEY_PREFIX + this.config.roomId) ?? undefined;
+        const credential = this.options.credential() ?? undefined;
+        socket.send(JSON.stringify({ t: 'join', roomId: this.config.roomId, mode: this.config.mode, token, credential }));
+      },
+      onMessage: message => this.onMessage(message),
+      onParseError: () => this.setState({ status: 'error', message: 'unparseable server message' }),
+      onUnreachable: ({ kind, message }) => this.setState({ status: 'unreachable', kind, message })
+    });
   }
 
   connect(): void {
-    this.stopped = false;
-    this.open();
+    this.channel.connect();
   }
 
   /** Stops the reconnect loop (e.g. on page unload). */
   stop(): void {
-    this.stopped = true;
-    this.socket?.close();
+    this.channel.stop();
   }
 
   setPresentationLocked(locked: boolean): void {
@@ -167,70 +163,25 @@ export class BattleClient {
     if (this.presentationLocked) return false;
     if (this.state.status !== 'active') return false;
     // No live socket (e.g. mid-disconnect): refuse rather than silently drop.
-    if (!this.socket) return false;
+    if (!this.channel.connected) return false;
     const seq = ++this.nextSeq;
-    this.socket?.send(JSON.stringify({ t: 'intent', seq, intent }));
+    this.channel.send(JSON.stringify({ t: 'intent', seq, intent }));
     return true;
   }
 
   // --- internals ---
-
-  private open(): void {
-    this.setState({ status: 'connecting' });
-    const socket = this.options.socketFactory(this.joinUrl());
-    this.socket = socket;
-    let heardFromServer = false;
-    socket.onopen = () => {
-      const token = this.options.storage.getItem(TOKEN_KEY_PREFIX + this.config.roomId) ?? undefined;
-      const credential = this.options.credential() ?? undefined;
-      socket.send(JSON.stringify({ t: 'join', roomId: this.config.roomId, mode: this.config.mode, token, credential }));
-    };
-    socket.onmessage = event => { heardFromServer = true; this.onMessage(event.data); };
-    socket.onclose = () => {
-      this.socket = null;
-      if (this.stopped) return;
-      if (!heardFromServer && !this.reportedFailure) {
-        this.reportedFailure = true;
-        void classifyEndpointFailure(this.options.httpProbe, this.config.serverUrl).then(({ kind, message }) =>
-          this.setState({ status: 'unreachable', kind, message })
-        );
-      }
-      this.scheduleReconnect();
-    };
-  }
 
   private joinUrl(): string {
     const base = this.config.serverUrl.replace(/\/$/, '');
     return `${base}/room/${this.config.roomId}`;
   }
 
-  /** Capped exponential backoff: 500ms doubling, clamped to 8s. */
-  private scheduleReconnect(): void {
-    if (this.reconnectPending) return;
-    this.reconnectPending = true;
-    const delay = Math.min(RECONNECT_BASE_MS * 2 ** this.reconnectAttempt, RECONNECT_MAX_MS);
-    this.reconnectAttempt++;
-    this.options.clock.schedule(() => {
-      this.reconnectPending = false;
-      if (this.stopped) return;
-      this.open();
-    }, delay);
-  }
-
   /** Routes one authoritative server message into client state. */
-  private onMessage(data: string): void {
-    let message: ServerMsg;
-    try {
-      message = JSON.parse(data) as ServerMsg;
-    } catch {
-      this.setState({ status: 'error', message: 'unparseable server message' });
-      return;
-    }
+  private onMessage(message: ServerMsg): void {
     switch (message.t) {
       case 'joined': {
-        // The server confirmed our identity: backoff restarts from scratch.
-        this.reconnectAttempt = 0;
-        this.reportedFailure = false;
+        // The server confirmed our identity: backoff and failure-report dedup restart from scratch.
+        this.channel.confirmHealthy();
         this.options.storage.setItem(TOKEN_KEY_PREFIX + this.config.roomId, message.token);
         this.setState({ status: 'joined', seat: message.you });
         break;
