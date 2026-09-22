@@ -5,6 +5,7 @@ import type { BattleEvent, BattleState, CardDefinition, Combatant, Effect, Inten
 export function resolve(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>): { state: BattleState; events: BattleEvent[] } {
   const draft = structuredClone(state); const events: BattleEvent[] = [];
   if (draft.phase === 'BATTLE_OVER') return { state: draft, events };
+  if (checkBattleCompletion(draft, events)) return { state: draft, events };
 
   if (intent === null) return { state: advanceAutomatic(draft, events), events };
 
@@ -26,6 +27,7 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
   (destination === 'discard' ? actor.discard : actor.exhaust).push(card.id);
   events.push({ type: 'CardPlayed', combatantIndex: draft.activeIndex, cardId: card.id, row: intent.row, destination });
   if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, events);
+  checkBattleCompletion(draft, events);
   return { state: draft, events };
 }
 
@@ -62,14 +64,53 @@ function nextLivingIndex(state: BattleState): number {
   return state.activeIndex;
 }
 
+/** Living combatants hostile to `actor`, in array order. */
+export function livingEnemies(state: BattleState, actor: Combatant): Combatant[] {
+  return state.combatants.filter(c => c.alive && c.team !== actor.team);
+}
+/** Living combatants allied with `actor`, in array order, including the actor itself. */
+export function livingAllies(state: BattleState, actor: Combatant): Combatant[] {
+  return state.combatants.filter(c => c.alive && c.team === actor.team);
+}
+
+/** Enemy-targeted effects use an explicit living enemy when given, else the first living enemy; else none. */
+function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: number | undefined): Combatant | undefined {
+  if (targetIndex !== undefined) {
+    const target = state.combatants[targetIndex];
+    return target && target.alive && target.team !== actor.team ? target : undefined;
+  }
+  return livingEnemies(state, actor)[0];
+}
+
+/** Transitions a combatant to dead exactly once, emitting ActorDied on the transition. */
+function die(state: BattleState, combatant: Combatant, events: BattleEvent[]): void {
+  if (!combatant.alive) return;
+  combatant.alive = false;
+  combatant.hp = Math.max(0, combatant.hp);
+  events.push({ type: 'ActorDied', combatantIndex: state.combatants.indexOf(combatant) });
+}
+
+/** Ends the battle when fewer than two teams remain living; emits BattleEnded at most once. */
+export function checkBattleCompletion(state: BattleState, events: BattleEvent[]): boolean {
+  if (state.phase === 'BATTLE_OVER') return false;
+  const livingTeams = new Set(state.combatants.filter(c => c.alive).map(c => c.team));
+  if (livingTeams.size >= 2) return false;
+  const winnerTeam = livingTeams.size === 1 ? livingTeams.values().next().value! : -1;
+  state.phase = 'BATTLE_OVER';
+  state.winnerTeam = winnerTeam;
+  events.push({ type: 'BattleEnded', winnerTeam });
+  return true;
+}
+
 function applyEffects(state: BattleState, actor: Combatant, effects: readonly Effect[], targetIndex: number | undefined, events: BattleEvent[]): void {
   for (const effect of effects) {
     switch (effect.kind) {
       case 'damage': {
-        const target = targetIndex !== undefined ? state.combatants[targetIndex] : undefined;
-        if (!target || !target.alive) break;
+        const target = resolveEnemyTarget(state, actor, targetIndex);
+        if (!target) break;
         target.hp -= effect.amount;
-        events.push({ type: 'DamageDealt', sourceIndex: state.combatants.indexOf(actor), targetIndex: targetIndex!, amount: effect.amount, blocked: 0 });
+        events.push({ type: 'DamageDealt', sourceIndex: state.combatants.indexOf(actor), targetIndex: state.combatants.indexOf(target), amount: effect.amount, blocked: 0 });
+        if (target.hp <= 0) die(state, target, events);
         break;
       }
       case 'defend':
@@ -85,9 +126,9 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
       case 'poison':
       case 'strength':
       case 'frail': {
-        // Poison targets enemies; default targeting is resolved by the targeting issue — no-op without an explicit target.
-        const target = effect.kind === 'poison' ? (targetIndex !== undefined ? state.combatants[targetIndex] : undefined) : actor;
-        if (!target || (target !== actor && !target.alive)) break;
+        // Poison targets enemies (defaulting to the first living enemy); self-buffs land on the actor.
+        const target = effect.kind === 'poison' ? resolveEnemyTarget(state, actor, targetIndex) : actor;
+        if (!target) break;
         const existing = target.statuses[effect.kind];
         target.statuses[effect.kind] = existing
           ? { amount: existing.amount + effect.amount, duration: Math.max(existing.duration, effect.duration) }

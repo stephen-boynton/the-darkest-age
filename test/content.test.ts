@@ -134,6 +134,7 @@ test('rules structures carry the multi-combatant contract', () => {
       case 'SynergyExpired': return event.cardId;
       case 'SynergyFizzled': return event.cardId;
       case 'ComboFired': return event.cardId;
+      case 'ActorDied': return `died ${event.combatantIndex}`;
       case 'BattleEnded': return `team ${event.winnerTeam}`;
     }
   };

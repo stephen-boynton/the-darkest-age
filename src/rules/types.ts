@@ -50,7 +50,8 @@ export type BattleEvent =
   | { type: 'SynergyExpired'; ownerIndex: number; cardId: string }
   | { type: 'SynergyFizzled'; ownerIndex: number; cardId: string }
   | { type: 'ComboFired'; ownerIndex: number; cardId: string }
-  | { type: 'BattleEnded'; winnerTeam: number };
+  | { type: 'ActorDied'; combatantIndex: number }
+  | { type: 'BattleEnded'; /** The sole surviving team, or -1 when all teams were eliminated simultaneously. */ winnerTeam: number };
 
 export interface CombatantSpec { id: string; name: string; team: number; controller: Controller; maxHp: number; energy: number; deck: string; }
 

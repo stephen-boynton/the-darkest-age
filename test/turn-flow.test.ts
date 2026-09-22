@@ -80,15 +80,15 @@ test('playing an action card spends energy, leaves the hand, and lands in discar
 });
 
 test('defend grants block and heal restores hp without exceeding maxHp', () => {
-  const s = state({ combatants: [combatant('a', 0, { hp: 17, hand: ['defend'] })] });
+  const s = state({ combatants: [combatant('a', 0, { hp: 17, hand: ['defend'] }), combatant('b', 1)] });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, cards);
   assert.equal(result.state.combatants[0]!.block, 5);
-  const heal = resolve(state({ combatants: [combatant('a', 0, { hp: 19, hand: ['second_wind'] })] }), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, cards);
+  const heal = resolve(state({ combatants: [combatant('a', 0, { hp: 19, hand: ['second_wind'] }), combatant('b', 1)] }), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, cards);
   assert.equal(heal.state.combatants[0]!.hp, 20);
 });
 
 test('playing an exhausting card moves it to exhaust instead of discard', () => {
-  const s = state({ combatants: [combatant('a', 0, { hand: ['second_wind'] })] });
+  const s = state({ combatants: [combatant('a', 0, { hand: ['second_wind'] }), combatant('b', 1)] });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, cards);
   assert.deepEqual(result.state.combatants[0]!.discard, []);
   assert.deepEqual(result.state.combatants[0]!.exhaust, ['second_wind']);
@@ -96,13 +96,13 @@ test('playing an exhausting card moves it to exhaust instead of discard', () => 
 });
 
 test('playing a synergy card exhausts it', () => {
-  const s = state({ combatants: [combatant('a', 0, { hand: ['ember'] })] });
+  const s = state({ combatants: [combatant('a', 0, { hand: ['ember'] }), combatant('b', 1)] });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 1 }, cards);
   assert.deepEqual(result.state.combatants[0]!.exhaust, ['ember']);
 });
 
 test('drawing cards moves them from deck to hand and emits CardsDrawn', () => {
-  const s = state({ combatants: [combatant('a', 0, { hand: ['scout'], deck: ['attack', 'defend', 'ember'] })] });
+  const s = state({ combatants: [combatant('a', 0, { hand: ['scout'], deck: ['attack', 'defend', 'ember'] }), combatant('b', 1)] });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, cards);
   const actor = result.state.combatants[0]!;
   assert.deepEqual(actor.hand, ['ember', 'defend']);
@@ -111,21 +111,21 @@ test('drawing cards moves them from deck to hand and emits CardsDrawn', () => {
 });
 
 test('drawing from an empty deck reshuffles the discard pile using the battle rng', () => {
-  const s = state({ combatants: [combatant('a', 0, { hand: ['scout'], deck: [], discard: ['attack', 'defend', 'ember', 'attack'] })] });
+  const s = state({ combatants: [combatant('a', 0, { hand: ['scout'], deck: [], discard: ['attack', 'defend', 'ember', 'attack'] }), combatant('b', 1)] });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, cards);
   const actor = result.state.combatants[0]!;
   assert.equal(actor.hand.length, 2);
   assert.equal(actor.deck.length, 3);
   assert.deepEqual(actor.discard, []);
   assert.notEqual(result.state.rngState, 7);
-  const again = resolve(state({ combatants: [combatant('a', 0, { hand: ['scout'], deck: [], discard: ['attack', 'defend', 'ember', 'attack'] })] }), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, cards);
+  const again = resolve(state({ combatants: [combatant('a', 0, { hand: ['scout'], deck: [], discard: ['attack', 'defend', 'ember', 'attack'] }), combatant('b', 1)] }), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, cards);
   assert.deepEqual(again.state.combatants[0]!.hand, result.state.combatants[0]!.hand);
 });
 
 test('drawing with nothing to draw stops cleanly', () => {
   const fleeting: [string, CardDefinition] = card('eager', { action: [{ kind: 'draw', amount: 2 }], exhaust: true });
   const local = new Map(cards); local.set(...fleeting);
-  const result = resolve(state({ combatants: [combatant('a', 0, { hand: ['eager'], deck: [], discard: [] })] }), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, local);
+  const result = resolve(state({ combatants: [combatant('a', 0, { hand: ['eager'], deck: [], discard: [] }), combatant('b', 1)] }), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, local);
   assert.deepEqual(result.state.combatants[0]!.hand, []);
   assert.deepEqual(result.events.filter(e => e.type === 'CardsDrawn'), [{ type: 'CardsDrawn', combatantIndex: 0, cardIds: [], count: 0 }]);
 });
@@ -140,14 +140,14 @@ test('status effects land in the combatant status record', () => {
 });
 
 test('invalid play card leaves the state unchanged', () => {
-  const s = state({ combatants: [combatant('a', 0, { energy: 0, hand: ['attack'] })] });
+  const s = state({ combatants: [combatant('a', 0, { energy: 0, hand: ['attack'] }), combatant('b', 1)] });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, cards);
   assert.deepEqual(result.state, s);
   assert.deepEqual(result.events, []);
 });
 
 test('resolve never mutates the input state', () => {
-  const s = state({ combatants: [combatant('a', 0, { hand: ['attack'] })] });
+  const s = state({ combatants: [combatant('a', 0, { hand: ['attack'] }), combatant('b', 1)] });
   resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, cards);
   resolve(s, { kind: 'END_TURN' }, cards);
   assert.deepEqual(s.combatants[0]!.hand, ['attack']);
@@ -155,7 +155,7 @@ test('resolve never mutates the input state', () => {
 });
 test('playing a card outside MAIN leaves the state unchanged', () => {
   for (const phase of ['TURN_START', 'TURN_END'] as const) {
-    const s = state({ phase, combatants: [combatant('a', 0, { hand: ['attack'] })] });
+    const s = state({ phase, combatants: [combatant('a', 0, { hand: ['attack'] }), combatant('b', 1)] });
     const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, cards);
     assert.deepEqual(result.state, s);
     assert.deepEqual(result.events, []);
@@ -165,7 +165,7 @@ test('playing a card outside MAIN leaves the state unchanged', () => {
 test('poison without a target is a no-op, not self-poison', () => {
   const poisoner: [string, CardDefinition] = card('venom', { action: [{ kind: 'poison', amount: 2, duration: 3 }] });
   const local = new Map(cards); local.set(...poisoner);
-  const s = state({ combatants: [combatant('a', 0, { hand: ['venom'] })] });
+  const s = state({ combatants: [combatant('a', 0, { hand: ['venom'] }), combatant('b', 1)] });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, local);
   assert.deepEqual(result.state.combatants[0]!.statuses, {});
 });

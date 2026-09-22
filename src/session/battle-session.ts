@@ -34,9 +34,13 @@ export class BattleSession {
   getValidActions(combatantIndex: number): ValidAction[] {
     if (this.stateValue.phase !== 'MAIN' || combatantIndex !== this.stateValue.activeIndex) return [];
     const actor = this.stateValue.combatants[combatantIndex]!;
+    const livingEnemyIndices = this.stateValue.combatants
+      .map((c, i) => (c.alive && c.team !== actor.team ? i : -1)).filter(i => i >= 0);
+    const enemyTargets = (card: CardDefinition | undefined): number[] =>
+      card?.action?.some(e => e.kind === 'damage' || e.kind === 'poison') ? livingEnemyIndices : [];
     return actor.hand.map((cardId, cardIndex) => {
       const card = this.cards.get(cardId); const availableRows = card && actor.energy >= card.actionCost ? ['action' as const] : [];
-      return { cardIndex, availableRows, unavailableReasons: availableRows.length ? {} : { action: 'insufficient_resource' as const }, targetIndices: [] };
+      return { cardIndex, availableRows, unavailableReasons: availableRows.length ? {} : { action: 'insufficient_resource' as const }, targetIndices: availableRows.length ? enemyTargets(card) : [] };
     });
   }
   private validate(index: number, intent: Intent): RejectReason | undefined {
