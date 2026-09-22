@@ -52,7 +52,11 @@ const modes = validModes;
  * served page origin, selecting `ws` or `wss` to match the page protocol so
  * hostname, port, and scheme stay consistent with how the page was loaded.
  * The override value must agree with the server's advertised WebSocket
- * endpoint (see `resolveEndpointConfig`, ticket 01).
+ * endpoint (see `resolveEndpointConfig`, ticket 01). The derived default is
+ * path-agnostic: the current server accepts the WebSocket handshake on any
+ * path, so the derivation carries no path; if the server ever enforces
+ * ticket 01's `/ws` path, both the derivation and the documented override
+ * must grow it together.
  */
 export function deriveServerUrl(search: string, pageOrigin: string): string {
   const override = new URLSearchParams(search).get('server');

@@ -6,7 +6,7 @@
  * event-batch animator (ticket 05) drives presentation locking and ordered
  * event playback; committed board state changes only when a batch finishes.
  */
-import { readClientConfig, deriveServerUrl, BattleClient, type BattleClientState } from './battle-client.js';
+import { readClientConfig, deriveServerUrl, BattleClient, type BattleClientState, type ClientSocket } from './battle-client.js';
 import { PlayerSessionClient, type PlayerSessionState } from './player-session-client.js';
 import { EventBatchAnimator } from './event-batch-animator.js';
 import { createBattleScreen } from './battle-screen.js';
@@ -102,19 +102,7 @@ const sessionClient = new PlayerSessionClient({
   // client resolve the WebSocket endpoint from the served page origin (or
   // the ?server override), never a hardcoded localhost.
   serverUrl: deriveServerUrl(window.location.search, window.location.origin),
-  socketFactory: url => {
-    const socket = new WebSocket(url);
-    return {
-      send: data => socket.send(data),
-      close: () => socket.close(),
-      get onopen() { return socket.onopen as ((ev?: unknown) => void) | null; },
-      set onopen(handler) { socket.onopen = handler as (ev: unknown) => void; },
-      get onmessage() { return socket.onmessage as ((ev: { data: string }) => void) | null; },
-      set onmessage(handler) { socket.onmessage = handler as (ev: unknown) => void; },
-      get onclose() { return socket.onclose as ((ev?: unknown) => void) | null; },
-      set onclose(handler) { socket.onclose = handler as (ev: unknown) => void; }
-    };
-  },
+  socketFactory: createWebSocketAdapter,
   onStateChange: state => renderSession(state)
 });
 sessionClient.establish();
@@ -132,6 +120,23 @@ function renderSession(state: PlayerSessionState): void {
   }
 }
 
+/** Maps the browser WebSocket onto the ClientSocket surface the clients drive.
+ *  Every handler property forwards so client handlers fire in the browser,
+ *  not just in tests. Shared by the session and battle clients. */
+function createWebSocketAdapter(url: string): ClientSocket {
+  const socket = new WebSocket(url);
+  return {
+    send: data => socket.send(data),
+    close: () => socket.close(),
+    get onopen() { return socket.onopen as ((ev?: unknown) => void) | null; },
+    set onopen(handler) { socket.onopen = handler as (ev: unknown) => void; },
+    get onmessage() { return socket.onmessage as ((ev: { data: string }) => void) | null; },
+    set onmessage(handler) { socket.onmessage = handler as (ev: { data: string }) => void; },
+    get onclose() { return socket.onclose as ((ev?: unknown) => void) | null; },
+    set onclose(handler) { socket.onclose = handler as (ev: unknown) => void; }
+  };
+}
+
 clientConnect();
 
 function clientConnect(): void {
@@ -140,21 +145,7 @@ function clientConnect(): void {
     config,
     storage: window.localStorage,
     clock: { schedule: (fn, delayMs) => window.setTimeout(fn, delayMs) },
-    socketFactory: url => {
-      // The adapter forwards every handler property to the real WebSocket, so
-      // BattleClient's handlers fire in the browser, not just in tests.
-      const socket = new WebSocket(url);
-      return {
-        send: data => socket.send(data),
-        close: () => socket.close(),
-        get onopen() { return socket.onopen as ((ev?: unknown) => void) | null; },
-        set onopen(handler) { socket.onopen = handler as (ev: unknown) => void; },
-        get onmessage() { return socket.onmessage as ((ev: { data: string }) => void) | null; },
-        set onmessage(handler) { socket.onmessage = handler as (ev: { data: string }) => void; },
-        get onclose() { return socket.onclose as ((ev?: unknown) => void) | null; },
-        set onclose(handler) { socket.onclose = handler as (ev: unknown) => void; }
-      };
-    },
+    socketFactory: createWebSocketAdapter,
     onStateChange: state => render(state),
     credential: () => sessionClient.currentCredential()
   });
