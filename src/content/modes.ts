@@ -1,5 +1,4 @@
-import type { Controller, Mode } from '../rules/types.js';
-import type { CombatantSpec } from '../rules/types.js';
+import type { CombatantSpec, Mode } from '../rules/types.js';
 export type { CombatantSpec };
 export const modeSpecs: Record<Mode, CombatantSpec[]> = {
   pve: [{ id: 'player', name: 'Player', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'player_starter' }, { id: 'enemy', name: 'Enemy', team: 1, controller: 'ai', maxHp: 40, energy: 3, deck: 'enemy_starter' }],
