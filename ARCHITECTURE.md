@@ -153,7 +153,8 @@ The current bootstrap provides:
 
 - Node HTTP server
 - WebSocket server
-- Endpoint configuration seam (`src/server/endpoint-config.ts`): one pure, injectable resolver turning environment/CLI-style input into the effective LAN endpoint contract (bind host, port, protocol, browser origin, WebSocket endpoint). Precedence is documented and deterministic: `TDA_WS_URL` (explicit ws endpoint override) > `TDA_CLIENT_ORIGIN` (split-deployment browser origin override) > `TDA_BIND_HOST` (explicit bind host) > `TDA_LOOPBACK_ONLY=1` (loopback bind `127.0.0.1`) > `TDA_PORT`/`PORT` > defaults. Defaults: bind `0.0.0.0` (LAN-capable), port `8787`, plain `http` development contract, ws endpoint at `/ws`. Invalid ports, malformed hosts/origins/ws endpoints, ws-port disagreement, and protocol mismatches (`ws://` against an https page, `wss://` against plain http) fail with actionable `EndpointConfigError` messages before any listener opens. Validation wiring into the listener and startup diagnostics is LAN-playtest tickets 02/03.
+- Endpoint configuration seam (`src/server/endpoint-config.ts`): one pure, injectable resolver turning environment/CLI-style input into the effective LAN endpoint contract (bind host, port, protocol, browser origin, WebSocket endpoint). Precedence is documented and deterministic: `TDA_WS_URL` (explicit ws endpoint override) > `TDA_CLIENT_ORIGIN` (split-deployment browser origin override) > `TDA_BIND_HOST` (explicit bind host) > `TDA_LOOPBACK_ONLY=1` (loopback bind `127.0.0.1`) > `TDA_PORT`/`PORT` > defaults. Defaults: bind `0.0.0.0` (LAN-capable), port `8787`, plain `http` development contract, ws endpoint at `/ws`. Invalid ports, malformed hosts/origins/ws endpoints, ws-port disagreement, and protocol mismatches (`ws://` against an https page, `wss://` against plain http) fail with actionable `EndpointConfigError` messages before any listener opens. Startup diagnostics (ticket 03) report the effective bind, not merely the requested value.
+- Health/readiness seam (`src/server/health.ts`): `GET /health` and `GET /healthz` (HEAD also accepted) answer with a stable JSON shape — `{ service, ready, endpoint?, reason? }` — at content type `application/json; charset=utf-8`. Ready is HTTP 200; not-ready is HTTP 503 with a `reason` (e.g. the runtime has not initialized). The body carries the effective development contract metadata from the endpoint-config seam only; it never exposes room contents, player identity, credentials, reconnect tokens, battle views, seeds, deck order, or hidden information, so the response is safe to view on a shared LAN. Other methods and paths are left to normal routing.
 - `PORT` environment variable support, defaulting to `8787`
 - 4 KB WebSocket payload limit
 
@@ -161,6 +162,7 @@ Current files:
 
 - `src/server/index.ts`
 - `src/server/endpoint-config.ts` — pure endpoint configuration seam (LAN playtest ticket 01)
+- `src/server/health.ts` — pure health/readiness response construction and request routing (LAN playtest ticket 02)
 
 The following server infrastructure remains to be implemented:
 
@@ -232,6 +234,7 @@ Current tests are in `test/` (Node test runner) and cover, among others:
 - `test/art-catalog.test.ts` — art-family identifier contract (ADR 0002)
 - `test/art-serving.test.ts` — asset-serving boundary: path-safety, not-found behaviour, duplicate resolution, dev/prod parity (ADR 0003)
 - `test/endpoint-config.test.ts` — pure endpoint configuration seam: defaults, explicit LAN host/port, loopback override, split client/server override, malformed values, invalid ports, protocol mismatch (LAN playtest ticket 01)
+- `test/health.test.ts` — health/readiness seam: request routing, ready/not-ready shapes, 200/503 status and content type, safe fields only, and absence of room/session/battle data (LAN playtest ticket 02)
 - `test/card-art.test.ts` — client art-resolution seam: server metadata → contract URLs, card-back fallbacks (ticket 05)
 - `test/card-view.test.ts` — accessible card/hand views under jsdom: authored art, fallbacks, image-error degradation, hover/emblem variants (ticket 05)
 - `test/battle-screen.test.ts` — battle screen presentation under jsdom: turn header, combatant panels, synergy strip, hand costs/reasons, targeting and tap-to-cancel, end turn, event floats, animation locking (ticket 06)
