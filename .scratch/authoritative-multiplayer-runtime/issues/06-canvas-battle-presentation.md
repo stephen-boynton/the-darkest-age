@@ -4,7 +4,7 @@
 
 **Blocked by:** 04: Build the client connection and intent loop; 05: Add the event-batch animator
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The full-window canvas is rendered at device-pixel-ratio resolution and shows the turn number, active combatant, and remaining turn time.
 - [ ] Enemy and ally panels show names, HP, block, energy, statuses, and deck/discard counts; the local seat is visibly distinguished.

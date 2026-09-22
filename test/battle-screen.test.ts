@@ -1,0 +1,287 @@
+// Ticket 06: full canvas battle presentation — headless DOM component tests
+// for the battle screen (turn header, combatant panels, synergy strip, hand,
+// targeting, end turn, event feedback, animation locking, art fallback).
+//
+// The screen is a pure presentation component over server-provided views: the
+// document is injected (jsdom) so tests run under node:test, and every intent
+// leaves through one injected callback. No rules resolver, no sockets, no
+// invented battle state.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { loadContentCatalog } from '../src/content/catalog.js';
+import { createBattleScreen, type BattleScreen } from '../src/client/battle-screen.js';
+import type { BattleView, PublicCombatantView, OwnCombatantView } from '../src/session/battle-session.js';
+import type { ValidAction, Intent } from '../src/rules/types.js';
+import type { PlayedEvent } from '../src/client/event-batch-animator.js';
+
+const doc = new JSDOM().window.document;
+const catalog = loadContentCatalog();
+const cards = new Map(catalog.cards.map(card => [card.id, card]));
+
+function combatant(overrides: Partial<PublicCombatantView> & { id: string; name: string }): PublicCombatantView {
+	return {
+		team: 0, controller: 'human', alive: true,
+		hp: 30, maxHp: 30, energy: 3, maxEnergy: 3, block: 0,
+		hand: null, deckCount: 10, handCount: 5, discard: [], exhaust: [],
+		statuses: {}, defended: false,
+		...overrides
+	} as PublicCombatantView;
+}
+
+function makeView(seat: number, overrides: Partial<BattleView> = {}): BattleView {
+	return {
+		phase: 'MAIN', turnNumber: 2, activeIndex: seat, winnerTeam: null,
+		synergySlots: [null, null],
+		combatants: [
+			combatant({ id: 'hero', name: 'Hero', team: 0, controller: 'human' }),
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, controller: 'ai' })
+		],
+		...overrides
+	};
+}
+
+function ownHand(handIds: string[]): OwnCombatantView {
+	const view = makeView(0);
+	return { ...view.combatants[0]!, hand: handIds } as OwnCombatantView;
+}
+
+interface Harness {
+	screen: BattleScreen;
+	root: HTMLElement;
+	intents: Intent[];
+}
+
+function makeScreen(view: BattleView, validActions: ValidAction[] = []): Harness {
+	const intents: Intent[] = [];
+	const screen = createBattleScreen({
+		doc, cards,
+		onIntent: intent => intents.push(intent)
+	});
+	screen.commit(view, validActions, 45_000, 0);
+	return { screen, root: screen.root, intents };
+}
+
+// --- turn header ---
+
+test('header shows turn number, active combatant name, and remaining turn time', () => {
+	const { root } = makeScreen(makeView(0), []);
+	const header = root.querySelector('[data-role="turn-header"]')!;
+	assert.match(header.textContent ?? '', /Turn 2/);
+	assert.match(header.textContent ?? '', /Hero/);
+	assert.match(header.textContent ?? '', /45/);
+});
+
+// --- combatant panels ---
+
+test('combatant panels show name, hp, block, energy, statuses, and deck/discard counts', () => {
+	const view = makeView(0, {
+		combatants: [
+			combatant({ id: 'hero', name: 'Hero', hp: 22, block: 4, energy: 2, deckCount: 7, discard: ['a', 'b'], statuses: { poison: { amount: 3, duration: 2, activated: false } } }),
+			combatant({ id: 'goblin', name: 'Goblin', hp: 15, deckCount: 8, discard: ['x'] })
+		]
+	});
+	const { root } = makeScreen(view);
+	const hero = root.querySelector('[data-combatant-id="hero"]') as HTMLElement;
+	assert.match(hero.textContent ?? '', /Hero/);
+	assert.match(hero.textContent ?? '', /22\s*\/\s*30/);
+	assert.match(hero.textContent ?? '', /block 4/);
+	assert.match(hero.textContent ?? '', /poison/);
+	const goblin = root.querySelector('[data-combatant-id="goblin"]') as HTMLElement;
+	assert.match(goblin.textContent ?? '', /deck 8/);
+	assert.match(goblin.textContent ?? '', /discard 1/);
+});
+
+test('the local seat is visibly distinguished', () => {
+	const { root } = makeScreen(makeView(0));
+	const hero = root.querySelector('[data-combatant-id="hero"]') as HTMLElement;
+	assert.equal(hero.dataset.own, 'true');
+	const goblin = root.querySelector('[data-combatant-id="goblin"]') as HTMLElement;
+	assert.notEqual(goblin.dataset.own, 'true');
+});
+
+// --- synergy strip ---
+
+test('synergy strip shows each staged slot owner, card, colour, and expiry turn', () => {
+	const view = makeView(0, {
+		synergySlots: [
+			{ cardId: 'ember', ownerIndex: 0, colour: 'red', stagedTurn: 2 },
+			null
+		]
+	});
+	const { root } = makeScreen(view);
+	const strip = root.querySelector('[data-role="synergy-strip"]')!;
+	const slots = Array.from(strip.querySelectorAll('[data-role="synergy-slot"]')) as HTMLElement[];
+	const slot = slots.find(el => el.dataset.empty !== 'true')!;
+	assert.match(slot.textContent ?? '', /Hero/);
+	assert.match(slot.textContent ?? '', new RegExp(cards.get('ember')!.name));
+	assert.equal(slot.dataset.colour, 'red');
+	// kindle's synergy expiresAfterTurn is added to stagedTurn for expiry.
+	assert.match(slot.textContent ?? '', new RegExp(`turn ${2 + (cards.get('ember')!.synergy!.expiresAfterTurn)}`));
+});
+
+// --- hand ---
+
+function viewWithHand(handIds: string[], seat = 0): BattleView {
+	return {
+		...makeView(seat),
+		combatants: [
+			{ ...ownHand(handIds), energy: 9 },
+			makeView(0).combatants[1]!
+		]
+	} as BattleView;
+}
+
+test('hand rows show card name, action and synergy costs, and effect summaries', () => {
+	const card = catalog.cards.find(c => c.action)!;
+	const { root } = makeScreen(viewWithHand([card.id]));
+	const row = root.querySelector(`[data-card-index="0"]`)!;
+	assert.match(row.textContent ?? '', new RegExp(card.name));
+	assert.match(row.textContent ?? '', /Play action \(1\)/);
+	assert.match(row.textContent ?? '', /Stage synergy \(1\)/);
+	assert.ok(row.textContent!.length > card.name.length, 'row carries effect summary text');
+});
+
+test('unavailable rows are disabled with their server-provided reason', () => {
+	const { root } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
+		{ cardIndex: 0, availableRows: [], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: [] }
+	]);
+	const actionButton = root.querySelector<HTMLButtonElement>('[data-row="action"]')!;
+	assert.equal(actionButton.disabled, true);
+	assert.equal(actionButton.dataset.reason, 'insufficient_resource');
+});
+
+// --- targeting ---
+
+const targetingCardIndex = () => {
+	// Any card whose action targets enemies with more than one living enemy.
+	const card = catalog.cards.find(c => (c.action ?? []).some(e => e.kind === 'damage'))!;
+	return catalog.cards.indexOf(card);
+};
+
+function targetingSetup(): Harness {
+	const cardIndex = targetingCardIndex();
+	const cardId = catalog.cards[cardIndex]!.id;
+	const view = makeView(0, {
+		combatants: [
+			{ ...ownHand([cardId]), energy: 9 } as OwnCombatantView,
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, controller: 'ai' }),
+			combatant({ id: 'orc', name: 'Orc', team: 1, controller: 'ai' })
+		]
+	});
+	const actions: ValidAction[] = [
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1, 2] }
+	];
+	return makeScreen(view, actions);
+}
+
+test('selecting a card with multiple living enemy targets enters targeting mode', () => {
+	const { screen, root } = targetingSetup();
+	const cardButton = root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!;
+	cardButton.click();
+	assert.equal(screen.isTargeting(), true);
+	assert.equal(root.querySelector('[data-role="targeting-hint"]') !== null, true);
+});
+
+test('choosing a target in targeting mode submits the intent and leaves targeting', () => {
+	const { screen, root, intents } = targetingSetup();
+	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	root.querySelector('[data-combatant-id="orc"]')!.dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
+	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }]);
+	assert.equal(screen.isTargeting(), false);
+});
+
+test('tapping elsewhere cancels targeting without submitting an intent', () => {
+	const { screen, root, intents } = targetingSetup();
+	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	assert.equal(screen.isTargeting(), true);
+	screen.cancelTargeting();
+	assert.equal(screen.isTargeting(), false);
+	assert.deepEqual(intents, []);
+});
+
+test('a single valid target submits directly without targeting mode', () => {
+	const cardIndex = targetingCardIndex();
+	const cardId = catalog.cards[cardIndex]!.id;
+	const view = makeView(0, {
+		combatants: [
+			{ ...ownHand([cardId]), energy: 9 } as OwnCombatantView,
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, controller: 'ai' })
+		]
+	});
+	const { root, intents } = makeScreen(view, [
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1] }
+	]);
+	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }]);
+});
+
+// --- end turn ---
+
+test('end-turn control submits the authoritative end-turn intent for the active player', () => {
+	const { root, intents } = makeScreen(makeView(0));
+	const button = root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!;
+	assert.equal(button.disabled, false);
+	button.click();
+	assert.deepEqual(intents, [{ kind: 'END_TURN' }]);
+});
+
+test('end turn is disabled when it is not this seat\'s turn', () => {
+	const { root, intents } = makeScreen(makeView(0, { activeIndex: 1 }));
+	const button = root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!;
+	assert.equal(button.disabled, true);
+	button.click();
+	assert.deepEqual(intents, []);
+});
+
+// --- event feedback ---
+
+test('event playback renders recent events and floating damage numbers', () => {
+	const { screen, root } = makeScreen(makeView(0));
+	const played: PlayedEvent = {
+		event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 },
+		index: 0, batchIndex: 3
+	};
+	screen.showEvent(played);
+	const log = root.querySelector('[data-role="event-log"]')!;
+	assert.match(log.textContent ?? '', /DamageDealt/);
+	const float = (root.querySelector('[data-combatant-id="hero"]') as HTMLElement).querySelector('[data-role="float"]')!;
+	assert.match(float.textContent ?? '', /7/);
+});
+
+test('floating feedback is cleared when a new view commits', () => {
+	const { screen, root } = makeScreen(makeView(0));
+	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 0 }, index: 0, batchIndex: 0 });
+	screen.commit(makeView(0), [], null, 0);
+	assert.equal(root.querySelector('[data-role="float"]'), null);
+});
+
+// --- animation locking ---
+
+test('input is ignored while the presentation is animation-locked', () => {
+	const { screen, root, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1] }
+	]);
+	screen.setLocked(true);
+	root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.click();
+	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	assert.deepEqual(intents, []);
+	assert.equal(root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.disabled, true);
+	screen.setLocked(false);
+	root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.click();
+	assert.deepEqual(intents, [{ kind: 'END_TURN' }]);
+});
+
+// --- art fallback ---
+
+test('hand cards keep the existing art-serving boundary with fallback behavior', () => {
+	const { root } = makeScreen(viewWithHand([catalog.cards[0]!.id]));
+	const cardButton = root.querySelector('button.game-card') as HTMLButtonElement;
+	assert.ok(cardButton, 'hand renders the card-view seam');
+	// Cards.json carries no art metadata yet, so the card back renders from the start.
+	assert.equal(cardButton.dataset.art, 'fallback');
+	const img = cardButton.querySelector('img')!;
+	img.dispatchEvent(new doc.defaultView!.Event('error'));
+	// Runtime failure degrades to the card back exactly once (card-view seam).
+	assert.equal(cardButton.dataset.art, 'fallback');
+});
