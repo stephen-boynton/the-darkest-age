@@ -1,7 +1,8 @@
-import { pairingBlocked, resolve, rowAvailable, rowCost } from '../rules/resolve.js';
+import { pairingBlocked, resolve, rowGate } from '../rules/resolve.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
+import { defaultComboScope } from '../rules/types.js';
 import { computeValidActions } from '../rules/valid-actions.js';
-import type { BattleEvent, BattleState, CardDefinition, CardRow, Intent, RejectReason, RulesConfig, ValidAction } from '../rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, Intent, RejectReason, RulesConfig, ValidAction } from '../rules/types.js';
 
 /** Pure session seam: owns validation, intent history, and rules advancement. */
 export class BattleSession {
@@ -57,7 +58,7 @@ export class BattleSession {
     const actor = state.combatants[combatantIndex];
     if (state.phase !== 'MAIN' || !actor || !actor.alive || actor.controller !== 'human'
       || combatantIndex !== state.activeIndex) return [];
-    return computeValidActions(state, this.cards, this.config.comboScope ?? 'team', combatantIndex);
+    return computeValidActions(state, this.cards, defaultComboScope(this.config), combatantIndex);
   }
   private validate(index: number, intent: Intent): RejectReason | undefined {
     const state = this.stateValue;
@@ -69,7 +70,7 @@ export class BattleSession {
     if (!Number.isInteger(intent.cardIndex) || !actor.hand[intent.cardIndex]) return 'invalid_card_index';
     const card = this.cards.get(actor.hand[intent.cardIndex]!);
     const rowRejection = rowGate(card, intent.row, actor.energy)
-      ?? (intent.row === 'synergy' && pairingBlocked(state, actor, card!, this.config.comboScope ?? 'team')
+      ?? (intent.row === 'synergy' && pairingBlocked(state, actor, card!, defaultComboScope(this.config))
         ? 'combo_blocked' : undefined);
     if (rowRejection) return rowRejection;
     if (intent.targetIndex !== undefined) {
@@ -78,10 +79,4 @@ export class BattleSession {
     }
     return undefined;
   }
-}
-
-/** Governing condition for playing `card` in `row` with `energy`: undefined when playable, else the rejection reason. */
-function rowGate(card: CardDefinition | undefined, row: CardRow, energy: number): RejectReason | undefined {
-  if (!card || !rowAvailable(card, row)) return 'row_unavailable';
-  return energy < rowCost(card, row) ? 'insufficient_resource' : undefined;
 }

@@ -1,12 +1,13 @@
 import { shuffle } from './rng.js';
-import type { BattleEvent, BattleState, CardDefinition, Combatant, ComboScope, Effect, Intent, RulesConfig, SynergySlot } from './types.js';
+import { defaultComboScope } from './types.js';
+import type { BattleEvent, BattleState, CardDefinition, CardRow, Combatant, ComboScope, Effect, Intent, RejectReason, RulesConfig, SynergySlot } from './types.js';
 
 /** Pure rules seam: callers receive a new state and events; the input is never mutated. */
 export function resolve(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}): { state: BattleState; events: BattleEvent[] } {
   const draft = structuredClone(state); const events: BattleEvent[] = [];
   if (draft.phase === 'BATTLE_OVER') return { state: draft, events };
   if (checkBattleCompletion(draft, events)) return { state: draft, events };
-  const comboScope = config.comboScope ?? 'team';
+  const comboScope = defaultComboScope(config);
 
   if (intent === null) return { state: advanceAutomatic(draft, events, cards, comboScope), events };
 
@@ -55,6 +56,11 @@ export function rowCost(card: CardDefinition, row: 'action' | 'synergy'): number
 /** Whether the card defines the given row's play. */
 export function rowAvailable(card: CardDefinition, row: 'action' | 'synergy'): boolean {
   return row === 'action' ? card.action !== undefined : card.synergy !== undefined;
+}
+/** Governing condition for playing `card` in `row` with `energy`: undefined when playable, else the rejection reason. */
+export function rowGate(card: CardDefinition | undefined, row: CardRow, energy: number): RejectReason | undefined {
+  if (!card || !rowAvailable(card, row)) return 'row_unavailable';
+  return energy < rowCost(card, row) ? 'insufficient_resource' : undefined;
 }
 
 /**

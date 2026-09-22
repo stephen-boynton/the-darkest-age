@@ -71,6 +71,9 @@ Rules currently defines:
 - Fisher-Yates shuffle
 - Initial card validation
 - Initial action resolution and turn advancement
+- Seeded battle construction from mode specifications
+- Per-card valid-action discovery (shared by human validation and the AI policy)
+- The deterministic enemy AI policy (`chooseEnemyIntent`)
 
 Current files:
 
@@ -78,6 +81,9 @@ Current files:
 - `src/rules/rng.ts`
 - `src/rules/content.ts`
 - `src/rules/resolve.ts`
+- `src/rules/battle.ts`
+- `src/rules/valid-actions.ts`
+- `src/rules/enemy-policy.ts`
 - `src/rules/index.ts`
 
 Rules must not use `Math.random`, wall-clock time, or timers. Randomness must come from `BattleState.rngState` and deterministic helpers.
@@ -96,11 +102,11 @@ Session is a pure orchestration module around the rules seam. It is responsible 
 - Rules advancement through `resolve()`
 - Valid-action discovery
 - Opening events
+- AI turns (chosen intents fed back through `submitIntent`)
 
 The session is the intended future home for:
 
 - Automatic phase advancement
-- AI turns
 - Turn-loop guards
 - Battle completion handling
 - Per-seat battle views

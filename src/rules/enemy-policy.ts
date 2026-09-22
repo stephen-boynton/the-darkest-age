@@ -1,5 +1,6 @@
 import { findPairableSlot, livingEnemies } from './resolve.js';
 import { computeValidActions } from './valid-actions.js';
+import { defaultComboScope } from './types.js';
 import type { BattleState, CardDefinition, Intent, RulesConfig } from './types.js';
 
 /**
@@ -9,7 +10,7 @@ import type { BattleState, CardDefinition, Intent, RulesConfig } from './types.j
  * card with a valid target, end turn. Deterministic: same seed and state produce the same intent.
  */
 export function chooseEnemyIntent(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}): Intent {
-  const comboScope = config.comboScope ?? 'team';
+  const comboScope = defaultComboScope(config);
   const actor = state.combatants[state.activeIndex]!;
   const actions = computeValidActions(state, cards, comboScope, state.activeIndex);
   for (const available of actions) {
@@ -25,14 +26,14 @@ export function chooseEnemyIntent(state: BattleState, cards: ReadonlyMap<string,
   }
   for (const available of actions) {
     if (available.availableRows.includes('action')) {
-      return { kind: 'PLAY_CARD', cardIndex: available.cardIndex, row: 'action', ...enemyTarget(state, actor, available.targetIndices) };    }
+      return { kind: 'PLAY_CARD', cardIndex: available.cardIndex, row: 'action', ...enemyTarget(state, actor, available.targetIndices.length > 0) };    }
   }
   return { kind: 'END_TURN' };
 }
 
 /** Explicit target index of the actor's first living enemy when the play targets enemies. */
-function enemyTarget(state: BattleState, actor: BattleState['combatants'][number], targetIndices: readonly number[]): { targetIndex?: number } {
-  if (targetIndices.length === 0) return {};
+function enemyTarget(state: BattleState, actor: BattleState['combatants'][number], targetsEnemies: boolean): { targetIndex?: number } {
+  if (!targetsEnemies) return {};
   const first = livingEnemies(state, actor)[0];
   return { targetIndex: state.combatants.indexOf(first!) };
 }

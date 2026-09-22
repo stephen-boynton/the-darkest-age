@@ -1,4 +1,4 @@
-import { pairingBlocked, rowAvailable, rowCost } from './resolve.js';
+import { pairingBlocked, rowGate } from './resolve.js';
 import type { BattleState, CardDefinition, CardRow, ComboScope, Effect, RejectReason, ValidAction } from './types.js';
 
 /**
@@ -35,10 +35,4 @@ export function computeValidActions(state: BattleState, cards: ReadonlyMap<strin
     }
     return { cardIndex, availableRows, unavailableReasons, targetIndices };
   });
-}
-
-/** Governing condition for playing `card` in `row` with `energy`: undefined when playable, else the rejection reason. */
-function rowGate(card: CardDefinition | undefined, row: CardRow, energy: number): RejectReason | undefined {
-  if (!card || !rowAvailable(card, row)) return 'row_unavailable';
-  return energy < rowCost(card, row) ? 'insufficient_resource' : undefined;
 }

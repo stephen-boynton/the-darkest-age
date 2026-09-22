@@ -42,6 +42,10 @@ export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' 
 
 /** Rules configuration; absent fields fall back to their defaults (comboScope: 'team'). */
 export interface RulesConfig { comboScope?: ComboScope }
+/** Resolves a config's comboScope to its default ('team'). */
+export function defaultComboScope(config: RulesConfig | undefined): ComboScope {
+  return config?.comboScope ?? 'team';
+}
 export interface ValidAction { cardIndex: number; availableRows: CardRow[]; unavailableReasons: Partial<Record<CardRow, RejectReason>>; targetIndices: number[]; }
 
 export type BattleEvent =
