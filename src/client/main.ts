@@ -118,8 +118,15 @@ sessionClient.establish();
 
 function renderSession(state: PlayerSessionState): void {
   // Identity state shares the status line only when it needs player action;
-  // established sessions continue silently into the battle flow.
-  if (state.status === 'identity-error') statusLine.textContent = `Identity error (${state.reason}): ${state.message}`;
+  // established sessions continue silently into the battle flow. The
+  // recovery hint names the path (ticket 04): identity failures return to
+  // identity setup, never touching Room or battle error handling.
+  if (state.status === 'identity-error') {
+    statusLine.textContent =
+      state.recovery === 'establish'
+        ? `Identity error (${state.reason}): ${state.message} — establishing a new session`
+        : `Identity error (${state.reason}): ${state.message}`;
+  }
 }
 
 clientConnect();

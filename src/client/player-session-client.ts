@@ -18,7 +18,15 @@ export type PlayerSessionState =
   | { status: 'idle' }
   | { status: 'connecting' }
   | { status: 'established'; playerId: string }
-  | { status: 'identity-error'; reason: string; message: string };
+  | { status: 'identity-error'; reason: string; message: string; recovery: RecoveryPath };
+
+/**
+ * Recovery path for an identity failure (ticket 04): distinct from Room or
+ * battle failures, which the battle client handles with its own error state.
+ * Every identity failure returns the player to identity setup — a fresh
+ * establishment — because the server tombstones ended sessions explicitly.
+ */
+export type RecoveryPath = 'establish';
 
 export interface PlayerSessionClientOptions {
   /** WebSocket endpoint of the authoritative server. */
@@ -135,7 +143,7 @@ export class PlayerSessionClient {
   private fail(reason: string, messageText: string): void {
     this.credential = null;
     this.playerId = null;
-    this.setState({ status: 'identity-error', reason, message: messageText });
+    this.setState({ status: 'identity-error', reason, message: messageText, recovery: 'establish' });
   }
 
   private setState(state: PlayerSessionState): void {

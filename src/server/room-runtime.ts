@@ -4,7 +4,7 @@ import { parseClientMsg, type ClientMsg } from '../net/protocol.js';
 import { createBattleSession } from '../session/index.js';
 import { BattleSession, redactEventsForViewer } from '../session/battle-session.js';
 import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions.js';
-import type { PlayerSession } from './player-sessions.js';
+import type { PlayerSession, OwnershipSignal } from './player-sessions.js';
 import type { BattleCatalog } from '../session/index.js';
 import type { BattleFactory } from '../rules/battle.js';
 import type { BattleEvent, CardDefinition, Intent, Mode } from '../rules/types.js';
@@ -39,6 +39,8 @@ export interface RoomRuntimeOptions {
   reconnectWindowMs?: number;
   /** Test-only player-session registry; production uses the default. */
   sessions?: PlayerSessionRegistry;
+  /** Safe structured ownership-signal sink; outcome metadata only (ticket 04). */
+  onSignal?: (signal: OwnershipSignal) => void;
 }
 
 const REPLACEMENT_CLOSE_CODE = 4000;
@@ -89,6 +91,7 @@ export class RoomRuntime {
   private readonly catalog: RoomRuntimeOptions['catalog'];
   private readonly sessionFor: (mode: Mode, seed: number, catalog: BattleCatalog) => BattleSession;
   private readonly sessions: PlayerSessionRegistry;
+  private readonly onSignal: (signal: OwnershipSignal) => void;
   private readonly cards: ReadonlyMap<string, CardDefinition>;
 
   constructor(options: RoomRuntimeOptions) {
@@ -97,6 +100,7 @@ export class RoomRuntime {
     this.seed = options.seed ?? (() => randomInt(0, 2 ** 31));
     this.token = options.token ?? (() => randomUUID());
     this.sessionFor = options.sessionFor ?? ((mode, seedValue, cat) => createBattleSession(mode, seedValue, cat, this.cards));
+    this.onSignal = options.onSignal ?? (() => undefined);
     this.sessions = options.sessions ?? new PlayerSessionRegistry({
       clock: this.clock,
       newPlayerId: this.token,
@@ -106,6 +110,7 @@ export class RoomRuntime {
       // or termination, its owned Room state is released right here — seats
       // it owned cannot be reclaimed, and empty rooms arm idle disposal.
       onLifecycleEnd: session => this.releaseSessionSeats(session.playerId),
+      onSignal: signal => this.onSignal(signal),
       ...(options.reconnectWindowMs !== undefined ? { reconnectWindowMs: options.reconnectWindowMs } : {})
     });
     this.cards = new Map(options.catalog.cards.map(card => [card.id, card]));
@@ -220,6 +225,11 @@ export class RoomRuntime {
    * Room-entry session gate: resolves the active session behind the join's
    * credential, or sends an explicit identity error and returns null so the
    * caller mutates nothing. Failures never reveal which seats or rooms exist.
+   *
+   * This is the single ownership boundary (ticket 04): Room entry and the
+   * future lobby, queue, match-assignment, and battle handoffs must all pass
+   * through session validation here — no competing player identity is
+   * introduced anywhere else.
    */
   private validateJoinCredential(socket: RoomSocket, credential: string | undefined): PlayerSession | null {
     if (credential === undefined) {
@@ -403,6 +413,10 @@ export class RoomRuntime {
     // A mismatch is the same generic refusal as an unknown token, so a
     // rejected attempt learns nothing about who owns the seat.
     if (!room || seatIndex === -1 || room.owners[seatIndex] !== session.playerId) {
+      // Ownership conflict (ticket 04): a valid session tried a reconnect
+      // token that does not bind to its playerId. Safe signal: outcomes only,
+      // no token, credential, or the owning player's identity.
+      this.onSignal({ event: 'ownership_conflict', outcome: 'rejected', roomId });
       this.send(socket, { t: 'error', message: `Room ${roomId} is not rejoinable with this token` });
       return;
     }
@@ -486,7 +500,7 @@ export class RoomRuntime {
    */
   private releaseSessionSeats(playerId: string): void {
     for (const room of this.rooms.values()) {
-      let released = false;
+      let released = 0;
       for (const [seatIndex, owner] of room.owners.entries()) {
         if (owner !== playerId) continue;
         const socket = room.sockets[seatIndex];
@@ -499,9 +513,21 @@ export class RoomRuntime {
         room.owners[seatIndex] = undefined;
         room.tokens[seatIndex] = undefined;
         room.credentials[seatIndex] = undefined;
-        released = true;
+        released += 1;
       }
-      if (released && room.sockets.every(s => s === undefined)) {
+      if (released > 0) {
+        // Cleanup outcome (ticket 04): names the handoff points explicitly —
+        // Room seats release now; queue detachment happens when a queue
+        // exists. Not an implicit map deletion.
+        this.onSignal({
+          event: 'room_seats_released',
+          outcome: 'ok',
+          roomId: room.id,
+          seats: released,
+          handoffs: ['room_seat_release', 'queue_detach']
+        });
+      }
+      if (released > 0 && room.sockets.every(s => s === undefined)) {
         this.clock.setTimeout(() => this.disposeIfIdle(room.id), DISPOSAL_MS);
       }
     }
@@ -517,5 +543,8 @@ export class RoomRuntime {
       if (credential !== undefined) this.sessions.terminate(credential);
     }
     this.rooms.delete(roomId);
+    // Observable restart semantics (ticket 04): a disposed room is
+    // process-local loss. No durability or cross-process recovery is implied.
+    this.onSignal({ event: 'room_disposed', outcome: 'ok', roomId, handoffs: ['room_seat_release'] });
   }
 }

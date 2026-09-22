@@ -37,6 +37,41 @@ export type ResumeResult =
   | { ok: true; session: PlayerSession }
   | { ok: false; reason: IdentityFailureReason; message: string };
 
+/** Lifecycle events observable at the public ownership boundary. */
+export type OwnershipSignalEvent =
+  | 'session_established'
+  | 'session_resumed'
+  | 'socket_replaced'
+  | 'session_disconnected'
+  | 'session_expired'
+  | 'session_terminated'
+  | 'rejected_credential'
+  | 'ownership_conflict'
+  | 'room_seats_released'
+  | 'room_disposed';
+
+/**
+ * Safe structured signal for operators: outcome metadata only. A signal never
+ * carries the session credential, displayName, or any other secret — the
+ * opaque playerId identifies the session without enabling impersonation.
+ * `handoffs` names the explicit cleanup points (Room-seat release today, queue
+ * detachment when a queue exists) instead of implying implicit map deletion.
+ */
+export interface OwnershipSignal {
+  event: OwnershipSignalEvent;
+  outcome: 'ok' | 'rejected';
+  /** Opaque playerId; absent for rejected unknown credentials. */
+  playerId?: string;
+  /** For rejected_credential: which identity check refused, never the input. */
+  reason?: IdentityFailureReason | 'invalid_shape';
+  /** Cleanup handoff points this outcome releases through. */
+  handoffs?: readonly ('room_seat_release' | 'queue_detach')[];
+  /** For room-scoped signals: the room id (client-chosen, not secret). */
+  roomId?: string;
+  /** Number of Room seats released by this cleanup outcome. */
+  seats?: number;
+}
+
 export interface PlayerSessionRegistryOptions {
   clock?: Clock;
   /** Injectable opaque playerId generator (deterministic in tests). */
@@ -53,6 +88,12 @@ export interface PlayerSessionRegistryOptions {
    * invoked for a disconnect — that state stays owned within the grace period.
    */
   onLifecycleEnd?: (session: PlayerSession, reason: SessionEndReason) => void;
+  /**
+   * Safe structured signal sink (ticket 04): establishment, resume, socket
+   * replacement, disconnect, expiry, termination, and rejected credential
+   * use. Receives outcome metadata only — see OwnershipSignal.
+   */
+  onSignal?: (signal: OwnershipSignal) => void;
 }
 
 /** True when the credential is well-formed (shared wire grammar, protocol layer). */
@@ -79,6 +120,7 @@ export class PlayerSessionRegistry {
   private readonly sessionLifetimeMs: number | null;
   private readonly reconnectWindowMs: number;
   private readonly onLifecycleEnd: (session: PlayerSession, reason: SessionEndReason) => void;
+  private readonly onSignal: (signal: OwnershipSignal) => void;
 
   constructor(options: PlayerSessionRegistryOptions = {}) {
     this.clock = options.clock ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), now: () => performance.now() };
@@ -87,6 +129,7 @@ export class PlayerSessionRegistry {
     this.sessionLifetimeMs = options.sessionLifetimeMs ?? null;
     this.reconnectWindowMs = options.reconnectWindowMs ?? PlayerSessionRegistry.DEFAULT_RECONNECT_WINDOW_MS;
     this.onLifecycleEnd = options.onLifecycleEnd ?? (() => undefined);
+    this.onSignal = options.onSignal ?? (() => undefined);
   }
 
   /**
@@ -112,6 +155,7 @@ export class PlayerSessionRegistry {
     this.sessions.set(session.credential, session);
     this.socketCredentials.set(socket, session.credential);
     this.armExpiry(session.credential);
+    this.emit({ event: 'session_established', outcome: 'ok', playerId: session.playerId });
     return session;
   }
 
@@ -122,7 +166,23 @@ export class PlayerSessionRegistry {
    */
   resolve(credential: string): PlayerSession | null {
     const session = this.sessions.get(credential);
-    return session ?? null;
+    if (!session) {
+      // Rejected credential use at the ownership seam (ticket 04): outcome
+      // metadata only — the tombstone reason or a shape refusal, never the
+      // credential itself.
+      const ended = this.ended.get(credential);
+      this.emit({
+        event: 'rejected_credential',
+        outcome: 'rejected',
+        reason: ended === 'expired'
+          ? 'session_expired'
+          : ended === 'terminated'
+            ? 'session_terminated'
+            : 'invalid_credential'
+      });
+      return null;
+    }
+    return session;
   }
 
   /**
@@ -135,6 +195,14 @@ export class PlayerSessionRegistry {
     const session = this.sessions.get(credential);
     if (!session) {
       const ended = this.ended.get(credential);
+      const reason = ended === 'expired'
+        ? 'session_expired'
+        : ended === 'terminated'
+          ? 'session_terminated'
+          : 'invalid_credential';
+      // Rejected credential use at the resume seam (ticket 04): outcome
+      // metadata only, never the credential itself.
+      this.emit({ event: 'rejected_credential', outcome: 'rejected', reason });
       return ended === 'expired'
         ? { ok: false, reason: 'session_expired', message: 'this session has expired; establish a new one' }
         : ended === 'terminated'
@@ -142,12 +210,17 @@ export class PlayerSessionRegistry {
           : { ok: false, reason: 'invalid_credential', message: 'unknown session credential' };
     }
     // Socket replacement: the previous binding loses ownership.
+    let replaced = false;
     for (const [boundSocket, boundCredential] of this.socketCredentials) {
-      if (boundCredential === credential && boundSocket !== socket) this.socketCredentials.delete(boundSocket);
+      if (boundCredential === credential && boundSocket !== socket) {
+        this.socketCredentials.delete(boundSocket);
+        replaced = true;
+      }
     }
     this.socketCredentials.set(socket, credential);
     session.state = 'active';
     session.epoch += 1;
+    this.emit({ event: replaced ? 'socket_replaced' : 'session_resumed', outcome: 'ok', playerId: session.playerId });
     return { ok: true, session };
   }
 
@@ -168,6 +241,7 @@ export class PlayerSessionRegistry {
     const session = this.sessions.get(credential);
     if (!session) return;
     session.state = 'disconnected';
+    this.emit({ event: 'session_disconnected', outcome: 'ok', playerId: session.playerId });
     const grace = this.reconnectWindowMs;
     const epoch = session.epoch;
     this.clock.setTimeout(() => {
@@ -197,7 +271,16 @@ export class PlayerSessionRegistry {
       if (boundCredential === session.credential) this.socketCredentials.delete(boundSocket);
     }
     this.ended.set(session.credential, reason);
+    // Cleanup outcome names its handoff points explicitly (ticket 04): Room
+    // seats release now via onLifecycleEnd; queue detachment follows when a
+    // queue exists. Never an implicit map deletion.
     this.onLifecycleEnd(session, reason);
+    this.emit({
+      event: reason === 'expired' ? 'session_expired' : 'session_terminated',
+      outcome: 'ok',
+      playerId: session.playerId,
+      handoffs: ['room_seat_release', 'queue_detach']
+    });
   }
 
   private armExpiry(credential: string): void {
@@ -208,5 +291,9 @@ export class PlayerSessionRegistry {
       if (!session) return;
       this.endSession(session, 'expired');
     }, lifetime);
+  }
+
+  private emit(signal: OwnershipSignal): void {
+    this.onSignal(signal);
   }
 }

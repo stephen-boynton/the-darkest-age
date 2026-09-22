@@ -120,6 +120,18 @@ test('a first-connect identity failure also lands in identity setup without a cr
   assert.equal(h.client.hasCredential(), false);
 });
 
+test('an identity failure caused by termination also presents the establishment recovery path', async () => {
+  const h = harness();
+  h.client.establish();
+  h.sockets[0]!.onopen?.();
+  h.sockets[0]!.onmessage?.({ data: JSON.stringify({ t: 'identity_error', reason: 'session_terminated', message: 'session terminated' }) });
+  await h.waitFor(s => s.status === 'identity-error');
+  const failed = h.states.at(-1) as Extract<PlayerSessionState, { status: 'identity-error' }>;
+  assert.equal(failed.reason, 'session_terminated');
+  assert.equal(failed.recovery, 'establish');
+  assert.equal(h.client.hasCredential(), false);
+});
+
 test('an unexpected server message during setup does not establish a session', async () => {
   const h = harness();
   h.client.establish();
