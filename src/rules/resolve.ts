@@ -7,7 +7,7 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
   if (draft.phase === 'BATTLE_OVER') return { state: draft, events };
   if (checkBattleCompletion(draft, events)) return { state: draft, events };
 
-  if (intent === null) return { state: advanceAutomatic(draft, events), events };
+  if (intent === null) return { state: advanceAutomatic(draft, events, cards), events };
 
   if (intent.kind === 'END_TURN') {
     if (draft.phase === 'MAIN') draft.phase = 'TURN_END';
@@ -26,6 +26,7 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
   const destination: 'discard' | 'exhaust' = intent.row === 'synergy' || card.exhaust ? 'exhaust' : 'discard';
   (destination === 'discard' ? actor.discard : actor.exhaust).push(card.id);
   events.push({ type: 'CardPlayed', combatantIndex: draft.activeIndex, cardId: card.id, row: intent.row, destination });
+  if (intent.row === 'synergy') stageSynergySlot(draft, card.id, card.colour, events);
   if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, events);
   checkBattleCompletion(draft, events);
   return { state: draft, events };
@@ -40,14 +41,46 @@ export function rowAvailable(card: CardDefinition, row: 'action' | 'synergy'): b
   return row === 'action' ? card.action !== undefined : card.synergy !== undefined;
 }
 
+/**
+ * Stages the played card in the actor's synergy slot. Staging while already holding a slot replaces
+ * it, emitting SynergyExpired for the old slot before the new one is recorded.
+ */
+function stageSynergySlot(state: BattleState, cardId: string, colour: string, events: BattleEvent[]): void {
+  const ownerIndex = state.activeIndex;
+  const existing = state.synergySlots[ownerIndex];
+  if (existing) {
+    events.push({ type: 'SynergyExpired', ownerIndex: existing.ownerIndex, cardId: existing.cardId });
+  }
+  state.synergySlots[ownerIndex] = { cardId, ownerIndex, colour, stagedTurn: state.turnNumber };
+}
+
+/**
+ * Expires staged slots whose time has run out. A slot staged on turn T with expiresAfterTurn E
+ * survives through turn T+E and expires at that turn's boundary, i.e. when the turn number next
+ * exceeds T+E. Expiry keys off turn numbers only, so index wraps from dead combatants cannot
+ * mis-time it. Emitted before the new turn's TurnStarted event.
+ */
+function expireSynergySlots(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, events: BattleEvent[]): void {
+  state.synergySlots = state.synergySlots.map(slot => {
+    if (!slot) return null;
+    const expiresAfterTurn = cards.get(slot.cardId)?.synergy?.expiresAfterTurn;
+    if (expiresAfterTurn !== undefined && state.turnNumber > slot.stagedTurn + expiresAfterTurn) {
+      events.push({ type: 'SynergyExpired', ownerIndex: slot.ownerIndex, cardId: slot.cardId });
+      return null;
+    }
+    return slot;
+  });
+}
+
 /** Advances one automatic phase transition: TURN_START -> MAIN, or TURN_END -> next combatant's TURN_START. */
-function advanceAutomatic(draft: BattleState, events: BattleEvent[]): BattleState {
+function advanceAutomatic(draft: BattleState, events: BattleEvent[], cards: ReadonlyMap<string, CardDefinition>): BattleState {
   if (draft.phase === 'TURN_START') {
     draft.phase = 'MAIN';
   } else if (draft.phase === 'TURN_END') {
     const previous = draft.activeIndex;
     draft.activeIndex = nextLivingIndex(draft);
     if (draft.activeIndex <= previous) draft.turnNumber++;
+    expireSynergySlots(draft, cards, events);
     const next = draft.combatants[draft.activeIndex]!;
     next.energy = next.maxEnergy;
     draft.phase = 'TURN_START';
