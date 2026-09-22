@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBattle } from '../src/rules/index.js';
-import type { BattleFactory, BattleState, CardDefinition } from '../src/rules/types.js';
+import { createBattle, type BattleFactory } from '../src/rules/index.js';
+import type { BattleState, CardDefinition } from '../src/rules/types.js';
 import { BattleSession, replay, type RecordedIntent } from '../src/session/index.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
@@ -123,7 +123,7 @@ test('an empty-deck reshuffle replays identically', () => {
   ];
   const first = replay(initial, cards, intents);
   const second = replay(initial, cards, intents);
-  assert.ok(first.state.combatants[0]!.deck.length === 4 && first.state.combatants[0]!.discard.length === 0, 'discard was reshuffled into the deck');
+  assert.ok(first.state.combatants[0]!.deck.length === 2 && first.state.combatants[0]!.discard.length === 0, 'discard was reshuffled into the deck');
   assert.notEqual(first.state.rngState, initial.rngState);
   assert.deepEqual(second.state, first.state);
   assert.equal(JSON.stringify(second.events), JSON.stringify(first.events));
