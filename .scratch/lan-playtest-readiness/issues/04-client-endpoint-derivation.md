@@ -6,8 +6,12 @@
 
 **Status:** ready-for-agent
 
-- [ ] WebSocket endpoint is derived from the served page origin by default — hostnames, ports, and `ws`/`wss` selection stay consistent with the page protocol.
-- [ ] An explicit, documented override exists for split client/server development; no application-code or source edit is needed to point the client at the host's LAN address.
-- [ ] The hardcoded localhost WebSocket assumption is removed from both the session client and the battle client entry paths.
-- [ ] Room-entry configuration (room id, mode, reconnect tokens) is preserved unchanged through the new derivation.
-- [ ] Endpoint resolution is testable without a real LAN or browser: tests cover current-origin derivation, explicit override, and correct `ws`/`wss` scheme selection.
+- [x] WebSocket endpoint is derived from the served page origin by default — hostnames, ports, and `ws`/`wss` selection stay consistent with the page protocol.
+- [x] An explicit, documented override exists for split client/server development; no application-code or source edit is needed to point the client at the host's LAN address.
+- [x] The hardcoded localhost WebSocket assumption is removed from both the session client and the battle client entry paths.
+- [x] Room-entry configuration (room id, mode, reconnect tokens) is preserved unchanged through the new derivation.
+- [x] Endpoint resolution is testable without a real LAN or browser: tests cover current-origin derivation, explicit override, and correct `ws`/`wss` scheme selection.
+
+## Comments
+
+- Added pure `deriveServerUrl(search, pageOrigin)` to `src/client/battle-client.ts`: `?server=` override wins verbatim; otherwise the endpoint is derived from the page origin with `https`→`wss` scheme matching. `readClientConfig` now takes the page origin explicitly and uses this derivation. `src/client/main.ts` passes `window.location.origin` to both the player-session client and the battle client — both hardcoded `ws://localhost:8787` instances removed. Room/mode/token handling untouched; tests updated (origin now a required arg) plus two new `deriveServerUrl` tests. SPEC.md documents the derivation and the `?server=` override, aligned with ticket 01's `TDA_WS_URL`/`resolveEndpointConfig` contract. `pnpm test` 351 green, typecheck clean.

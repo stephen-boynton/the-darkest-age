@@ -6,7 +6,7 @@
  * event-batch animator (ticket 05) drives presentation locking and ordered
  * event playback; committed board state changes only when a batch finishes.
  */
-import { readClientConfig, BattleClient, type BattleClientState } from './battle-client.js';
+import { readClientConfig, deriveServerUrl, BattleClient, type BattleClientState } from './battle-client.js';
 import { PlayerSessionClient, type PlayerSessionState } from './player-session-client.js';
 import { EventBatchAnimator } from './event-batch-animator.js';
 import { createBattleScreen } from './battle-screen.js';
@@ -98,7 +98,10 @@ let client!: BattleClient;
 // The battle join presents that credential so the server binds seats to the
 // session (ticket 02).
 const sessionClient = new PlayerSessionClient({
-  serverUrl: 'ws://localhost:8787',
+  // One derivation (ticket 04): both the session client and the battle
+  // client resolve the WebSocket endpoint from the served page origin (or
+  // the ?server override), never a hardcoded localhost.
+  serverUrl: deriveServerUrl(window.location.search, window.location.origin),
   socketFactory: url => {
     const socket = new WebSocket(url);
     return {
@@ -132,7 +135,7 @@ function renderSession(state: PlayerSessionState): void {
 clientConnect();
 
 function clientConnect(): void {
-  const config = readClientConfig(window.location.search);
+  const config = readClientConfig(window.location.search, window.location.origin);
   client = new BattleClient({
     config,
     storage: window.localStorage,

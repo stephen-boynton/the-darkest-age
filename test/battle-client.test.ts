@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { readClientConfig, BattleClient, TOKEN_KEY_PREFIX } from '../src/client/battle-client.js';
+import { readClientConfig, deriveServerUrl, BattleClient, TOKEN_KEY_PREFIX } from '../src/client/battle-client.js';
 import type { BattleClientState } from '../src/client/battle-client.js';
 import type { ServerMsg } from '../src/net/protocol.js';
 import type { BattleView } from '../src/session/battle-session.js';
@@ -112,17 +112,28 @@ function lastState(h: Harness): BattleClientState {
 // --- 1. URL configuration ---
 
 test('readClientConfig parses room, mode, and server URL from the query string', () => {
-  const config = readClientConfig('?server=ws%3A%2F%2Fexample%3A9000&room=demo-1&mode=coop');
+  const config = readClientConfig('?server=ws%3A%2F%2Fexample%3A9000&room=demo-1&mode=coop', 'http://localhost:5173');
   assert.deepEqual(config, { serverUrl: 'ws://example:9000', roomId: 'demo-1', mode: 'coop' });
 });
 
+test('deriveServerUrl defaults to the page origin with a protocol-matched scheme', () => {
+  assert.equal(deriveServerUrl('?room=demo-1&mode=coop', 'http://192.168.1.10:5173'), 'ws://192.168.1.10:5173');
+  assert.equal(deriveServerUrl('?room=demo-1&mode=coop', 'https://games.example.com'), 'wss://games.example.com');
+  assert.equal(deriveServerUrl('', 'http://localhost:5173'), 'ws://localhost:5173');
+});
+
+test('deriveServerUrl honours the documented ?server override verbatim', () => {
+  assert.equal(deriveServerUrl('?server=ws%3A%2F%2Fhost%3A8787&room=x&mode=pve', 'http://other:1'), 'ws://host:8787');
+  assert.equal(deriveServerUrl('?server=wss%3A%2F%2Fhost%3A8787', 'https://other:5173'), 'wss://host:8787');
+});
+
 test('readClientConfig rejects an invalid mode or missing room', () => {
-  assert.throws(() => readClientConfig('?room=r&mode=solo'), /mode/);
-  assert.throws(() => readClientConfig('?mode=pve'), /room/);
+  assert.throws(() => readClientConfig('?room=r&mode=solo', 'http://localhost:5173'), /mode/);
+  assert.throws(() => readClientConfig('?mode=pve', 'http://localhost:5173'), /room/);
 });
 
 test('readClientConfig rejects room ids that violate the protocol pattern', () => {
-  assert.throws(() => readClientConfig('?room=this%20room%20is%20far%20too%20long%20for%20the%20wire&mode=pve'), /room/);
+  assert.throws(() => readClientConfig('?room=this%20room%20is%20far%20too%20long%20for%20the%20wire&mode=pve', 'http://localhost:5173'), /room/);
 });
 
 test('a fresh client connects to the configured room without a token', () => {

@@ -45,15 +45,31 @@ export interface ClientConfig { serverUrl: string; roomId: string; mode: Mode }
 
 const modes = validModes;
 
-/** Reads room, mode, and server URL from a query string (browser: location.search). */
-export function readClientConfig(search: string): ClientConfig {
+/**
+ * Resolves the multiplayer WebSocket endpoint (LAN playtest ticket 04):
+ * the documented `?server=` query override wins verbatim (split
+ * client/server development); otherwise the endpoint is derived from the
+ * served page origin, selecting `ws` or `wss` to match the page protocol so
+ * hostname, port, and scheme stay consistent with how the page was loaded.
+ * The override value must agree with the server's advertised WebSocket
+ * endpoint (see `resolveEndpointConfig`, ticket 01).
+ */
+export function deriveServerUrl(search: string, pageOrigin: string): string {
+  const override = new URLSearchParams(search).get('server');
+  if (override) return override;
+  const page = new URL(pageOrigin);
+  const scheme = page.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${scheme}//${page.host}`;
+}
+
+/** Reads room, mode, and server URL from a query string and page origin (browser: location.search / location.origin). */
+export function readClientConfig(search: string, pageOrigin: string): ClientConfig {
   const params = new URLSearchParams(search);
   const roomId = params.get('room') ?? '';
   if (!roomPattern.test(roomId)) throw new Error('room must match the protocol room pattern');
   const mode = params.get('mode') as Mode | null;
   if (!mode || !modes.includes(mode)) throw new Error('mode must be pve, coop, or pvp');
-  const serverUrl = params.get('server') ?? 'ws://localhost:8787';
-  return { serverUrl, roomId, mode };
+  return { serverUrl: deriveServerUrl(search, pageOrigin), roomId, mode };
 }
 
 export const TOKEN_KEY_PREFIX = 'darkest-age:token:';
