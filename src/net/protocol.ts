@@ -17,8 +17,13 @@ export type ServerMsg =
 export const roomPattern = /^[\w-]{1,32}$/;
 export const validModes: readonly Mode[] = ['pve', 'coop', 'pvp'];
 const intentRows = new Set(['action', 'synergy']);
-/** Opaque session-credential wire grammar; must match the server validator. */
-const credentialPattern = /^[A-Za-z0-9_-]{16,128}$/;
+/** Opaque session-credential wire grammar; the single shared validator. */
+export const credentialPattern = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** True when the credential is well-formed per the wire grammar. */
+export function isValidCredentialShape(credential: string): boolean {
+  return credentialPattern.test(credential);
+}
 
 /** Allow-list check: identity messages reject unknown fields outright. */
 function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {

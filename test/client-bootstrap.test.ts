@@ -54,11 +54,14 @@ test('client bootstrap evaluates and connects the battle client', async () => {
 	// Module evaluation IS the bug site: a TDZ ReferenceError rejects here.
 	await import('../src/client/main.js');
 
-	// The bootstrap built its screen and started exactly one connection.
-	assert.equal(sockets.length, 1);
-	const socket = sockets.at(0);
-	assert.ok(socket, 'the battle client should have opened a socket');
+	// The bootstrap built its screen and started exactly two connections: the
+	// player session (ticket 01) and the battle room client.
+	assert.equal(sockets.length, 2);
+	const socket = sockets.find(s => /testroom1/.test(s.url));
+	assert.ok(socket, 'the battle client should have opened a room socket');
 	assert.match(socket.url, /testroom1/);
+	const sessionSocket = sockets.find(s => !/testroom1/.test(s.url));
+	assert.ok(sessionSocket, 'the session client should have opened a session socket');
 	const statusLine = dom.window.document.getElementById('connection-status');
 	assert.ok(statusLine, 'status line should exist');
 	assert.equal(statusLine.textContent, 'Connecting…');

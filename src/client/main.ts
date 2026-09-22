@@ -7,6 +7,7 @@
  * event playback; committed board state changes only when a batch finishes.
  */
 import { readClientConfig, BattleClient, type BattleClientState } from './battle-client.js';
+import { PlayerSessionClient, type PlayerSessionState } from './player-session-client.js';
 import { EventBatchAnimator } from './event-batch-animator.js';
 import { createBattleScreen } from './battle-screen.js';
 import { loadContentCatalog } from '../content/catalog.js';
@@ -90,6 +91,35 @@ const animator = new EventBatchAnimator({
 // assignment inside clientConnect() runs during module evaluation, so this
 // binding must already be initialized (temporal-dead-zone regression).
 let client!: BattleClient;
+
+// Player session (ticket 01): establish/resume the server-owned identity
+// alongside battle entry. The credential is retained in memory for the
+// current client lifetime; an identity failure returns to identity setup.
+// Binding the session to room seats is ticket 02.
+const sessionClient = new PlayerSessionClient({
+  serverUrl: 'ws://localhost:8787',
+  socketFactory: url => {
+    const socket = new WebSocket(url);
+    return {
+      send: data => socket.send(data),
+      close: () => socket.close(),
+      get onopen() { return socket.onopen as ((ev?: unknown) => void) | null; },
+      set onopen(handler) { socket.onopen = handler as (ev: unknown) => void; },
+      get onmessage() { return socket.onmessage as ((ev: { data: string }) => void) | null; },
+      set onmessage(handler) { socket.onmessage = handler as (ev: unknown) => void; },
+      get onclose() { return socket.onclose as ((ev?: unknown) => void) | null; },
+      set onclose(handler) { socket.onclose = handler as (ev: unknown) => void; }
+    };
+  },
+  onStateChange: state => renderSession(state)
+});
+sessionClient.establish();
+
+function renderSession(state: PlayerSessionState): void {
+  // Identity state shares the status line only when it needs player action;
+  // established sessions continue silently into the battle flow.
+  if (state.status === 'identity-error') statusLine.textContent = `Identity error (${state.reason}): ${state.message}`;
+}
 
 clientConnect();
 

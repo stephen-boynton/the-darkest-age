@@ -41,10 +41,8 @@ export interface PlayerSessionRegistryOptions {
   sessionLifetimeMs?: number | null;
 }
 
-/** True when the credential is well-formed. Wire grammar: opaque token. */
-export function isValidCredentialShape(credential: string): boolean {
-  return /^[A-Za-z0-9_-]{16,128}$/.test(credential);
-}
+/** True when the credential is well-formed (shared wire grammar, protocol layer). */
+export { isValidCredentialShape } from '../net/protocol.js';
 
 /**
  * Owns every player identity/session on this server process. Establish binds

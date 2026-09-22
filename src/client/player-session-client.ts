@@ -29,7 +29,6 @@ export interface PlayerSessionClientOptions {
 
 export class PlayerSessionClient {
   private readonly options: PlayerSessionClientOptions;
-  private state: PlayerSessionState = { status: 'idle' };
   private socket: ClientSocket | null = null;
   /**
    * The opaque session credential, retained for the current client lifetime
@@ -135,7 +134,6 @@ export class PlayerSessionClient {
   }
 
   private setState(state: PlayerSessionState): void {
-    this.state = state;
     this.options.onStateChange(state);
   }
 }
