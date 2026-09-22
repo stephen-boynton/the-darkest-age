@@ -86,13 +86,13 @@ test('every rejection reason fires for its governing condition', () => {
   assert.equal(s1.state.phase, 'BATTLE_OVER');
   assert.equal(s1.submitIntent(0, { kind: 'END_TURN' }).rejection, 'battle_over');
 
-  // out_of_turn (inactive combatant, non-human controller)
+  // out_of_turn (inactive combatant); an active AI combatant's own submission is accepted (ticket 05)
   const inactive = new BattleSession(base(), cards);
   assert.equal(inactive.submitIntent(1, { kind: 'END_TURN' }).rejection, 'out_of_turn');
   const aiSession = new BattleSession(state([
     combatant('ai', 0, { controller: 'ai', hand: ['attack'] }), combatant('b', 1)
   ]), cards);
-  assert.equal(aiSession.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }).rejection, 'out_of_turn');
+  assert.equal(aiSession.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }).rejection, undefined);
 
   // invalid_card_index
   const s2 = new BattleSession(base(), cards);

@@ -1,5 +1,7 @@
 import { pairingBlocked, resolve, rowAvailable, rowCost } from '../rules/resolve.js';
-import type { BattleEvent, BattleState, CardDefinition, CardRow, Effect, Intent, RejectReason, RulesConfig, ValidAction } from '../rules/types.js';
+import { chooseEnemyIntent } from '../rules/enemy-policy.js';
+import { computeValidActions } from '../rules/valid-actions.js';
+import type { BattleEvent, BattleState, CardDefinition, CardRow, Intent, RejectReason, RulesConfig, ValidAction } from '../rules/types.js';
 
 /** Pure session seam: owns validation, intent history, and rules advancement. */
 export class BattleSession {
@@ -25,6 +27,23 @@ export class BattleSession {
     this.autoAdvance(events);
     this.intentLog.push(structuredClone(intent)); return { events };
   }
+  /**
+   * Plays AI combatants' turns by repeatedly choosing intents through
+   * chooseEnemyIntent and feeding them back through submitIntent, until control returns to a
+   * non-AI combatant or the battle is over.
+   */
+  playAiTurn(): { events: BattleEvent[] } {
+    const events: BattleEvent[] = [];
+    while (this.stateValue.phase === 'MAIN' && !this.stateValue.winnerTeam
+      && this.stateValue.combatants[this.stateValue.activeIndex]?.controller === 'ai') {
+      const index = this.stateValue.activeIndex;
+      const intent = chooseEnemyIntent(this.stateValue, this.cards, this.config);
+      const result = this.submitIntent(index, intent);
+      events.push(...result.events);
+      if (result.rejection !== undefined) throw new Error(`AI intent rejected: ${result.rejection}`);
+    }
+    return { events };
+  }
   /** Runs automatic phase transitions until the battle rests on a player-facing phase (MAIN or BATTLE_OVER). */
   private autoAdvance(events: BattleEvent[]): void {
     while (this.stateValue.phase === 'TURN_START' || this.stateValue.phase === 'TURN_END') {
@@ -38,39 +57,14 @@ export class BattleSession {
     const actor = state.combatants[combatantIndex];
     if (state.phase !== 'MAIN' || !actor || !actor.alive || actor.controller !== 'human'
       || combatantIndex !== state.activeIndex) return [];
-    const enemyIndices = state.combatants
-      .map((c, i) => (c.alive && c.team !== actor.team ? i : -1)).filter(i => i >= 0);
-    return actor.hand.map((cardId, cardIndex) => {
-      const card = this.cards.get(cardId);
-      const availableRows: CardRow[] = [];
-      const unavailableReasons: Partial<Record<CardRow, RejectReason>> = {};
-      const targetIndices: number[] = [];
-      for (const row of ['action', 'synergy'] as const) {
-        const rejection = rowGate(card, row, actor.energy)
-          ?? (row === 'synergy' && card && pairingBlocked(state, actor, card, this.config.comboScope ?? 'team')
-            ? 'combo_blocked' : undefined);
-        if (rejection) {
-          unavailableReasons[row] = rejection;
-        } else {
-          const playCard = card as CardDefinition;
-          availableRows.push(row);
-          const targetsEnemies = row === 'action'
-            ? (playCard.action as readonly Effect[]).some(e => e.kind === 'damage' || e.kind === 'poison')
-            : playCard.synergy !== undefined && (playCard.synergy.effect.kind === 'damage' || playCard.synergy.effect.kind === 'poison');
-          if (targetsEnemies && targetIndices.length === 0) {
-            targetIndices.push(...enemyIndices);
-          }
-        }
-      }
-      return { cardIndex, availableRows, unavailableReasons, targetIndices };
-    });
+    return computeValidActions(state, this.cards, this.config.comboScope ?? 'team', combatantIndex);
   }
   private validate(index: number, intent: Intent): RejectReason | undefined {
     const state = this.stateValue;
     const actor = state.combatants[index];
     if (state.phase === 'BATTLE_OVER') return 'battle_over';
     if (state.phase !== 'MAIN' || index !== state.activeIndex
-      || !actor || !actor.alive || actor.controller !== 'human') return 'out_of_turn';
+      || !actor || !actor.alive || (actor.controller !== 'human' && actor.controller !== 'ai')) return 'out_of_turn';
     if (intent.kind === 'END_TURN') return undefined;
     if (!Number.isInteger(intent.cardIndex) || !actor.hand[intent.cardIndex]) return 'invalid_card_index';
     const card = this.cards.get(actor.hand[intent.cardIndex]!);

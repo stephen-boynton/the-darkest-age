@@ -4,12 +4,12 @@
 
 **Blocked by:** 02 (combo pairing, firing and comboScope).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] AI intent pass order is exactly: close combo, open slot, action card, end turn
-- [ ] AI targeting uses livingEnemies/livingAllies helpers shared with human validation
-- [ ] chooseEnemyIntent is a pure function of state (no randomness, no time)
-- [ ] Session layer plays AI turns by feeding chosen intents through submitIntent
-- [ ] A full AI vs player battle completes without human input for the AI side
-- [ ] Running the same seeded battle twice yields identical event logs
-- [ ] Each returned intent passes validation (no IntentRejected for AI plays)
+- [x] AI intent pass order is exactly: close combo, open slot, action card, end turn
+- [x] AI targeting uses livingEnemies/livingAllies helpers shared with human validation
+- [x] chooseEnemyIntent is a pure function of state (no randomness, no time)
+- [x] Session layer plays AI turns by feeding chosen intents through submitIntent
+- [x] A full AI vs player battle completes without human input for the AI side
+- [x] Running the same seeded battle twice yields identical event logs
+- [x] Each returned intent passes validation (no IntentRejected for AI plays)
