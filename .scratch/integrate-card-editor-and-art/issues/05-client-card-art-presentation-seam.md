@@ -6,10 +6,10 @@ Demoable end to end: play a session — cards in hand show their authored art, a
 
 **Blocked by:** 01 (canonical card round trip), 02 (canonical deck round trip), 04 (asset-serving boundary).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Client renders cards from server-provided metadata and resolved art identifiers/URLs only
-- [ ] Cards in hand and other card views display their authored art
-- [ ] Cards without art metadata render the defined fallback/card-back treatment; no broken image URLs
-- [ ] Visual art integration does not alter rules behavior or client-accessible data
-- [ ] Client component tests assert accessible behavior and resolved URLs for: valid selected asset, no art metadata, unavailable asset, card-back fallback, and hover/emblem variants
+- [x] Client renders cards from server-provided metadata and resolved art identifiers/URLs only
+- [x] Cards in hand and other card views display their authored art
+- [x] Cards without art metadata render the defined fallback/card-back treatment; no broken image URLs
+- [x] Visual art integration does not alter rules behavior or client-accessible data
+- [x] Client component tests assert accessible behavior and resolved URLs for: valid selected asset, no art metadata, unavailable asset, card-back fallback, and hover/emblem variants
