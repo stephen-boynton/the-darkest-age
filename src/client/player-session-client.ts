@@ -12,13 +12,15 @@
  */
 import type { ClientSocket, ClientSocketFactory } from './battle-client.js';
 import type { ServerMsg } from '../net/protocol.js';
+import { classifyHttpProbe, describeFailure, hostOf, type ConnectionFailureKind, type HttpProbeResult } from './connection-diagnostics.js';
 
 /** Client-visible player session lifecycle. */
 export type PlayerSessionState =
   | { status: 'idle' }
   | { status: 'connecting' }
   | { status: 'established'; playerId: string }
-  | { status: 'identity-error'; reason: string; message: string; recovery: RecoveryPath };
+  | { status: 'identity-error'; reason: string; message: string; recovery: RecoveryPath }
+  | { status: 'connection-failed'; kind: ConnectionFailureKind; message: string };
 
 /**
  * Recovery path for an identity failure (ticket 04): distinct from Room or
@@ -33,6 +35,14 @@ export interface PlayerSessionClientOptions {
   serverUrl: string;
   socketFactory: ClientSocketFactory;
   onStateChange: (state: PlayerSessionState) => void;
+  /**
+   * Optional HTTP health probe (ticket 05): when the socket closes before
+   * any server message arrives, the probe classifies why — server
+   * unavailable, wrong HTTP service at the address, or WebSocket-only
+   * failure. Without a probe the failure is classified as
+   * ws-endpoint-unavailable (transport clearly failed; cause unknown).
+   */
+  httpProbe?: () => Promise<HttpProbeResult>;
 }
 
 export class PlayerSessionClient {
@@ -94,16 +104,36 @@ export class PlayerSessionClient {
     this.setState({ status: 'connecting' });
     const socket = this.options.socketFactory(this.options.serverUrl);
     this.socket = socket;
+    let heardFromServer = false;
+    let reportedFailure = false;
     socket.onopen = () => {
       const request = this.credential
         ? { t: 'session_resume', credential: this.credential }
         : { t: 'session_establish' };
       socket.send(JSON.stringify(request));
     };
-    socket.onmessage = event => this.onMessage(event.data);
+    socket.onmessage = event => { heardFromServer = true; this.onMessage(event.data); };
     socket.onclose = () => {
       this.socket = null;
+      if (this.stopped) return;
+      if (heardFromServer || reportedFailure) return;
+      reportedFailure = true;
+      void this.reportEndpointFailure();
     };
+  }
+
+  /**
+   * The transport died before the server said anything: probe the game's
+   * HTTP health endpoint (ticket 02) to classify why, and surface an
+   * actionable player-readable diagnostic. No identity mutation is sent
+   * before transport readiness, so session state stays untouched.
+   */
+  private async reportEndpointFailure(): Promise<void> {
+    const address = hostOf(this.options.serverUrl);
+    const kind = this.options.httpProbe
+      ? classifyHttpProbe(await this.options.httpProbe())
+      : 'ws-endpoint-unavailable';
+    this.setState({ status: 'connection-failed', kind, message: describeFailure(kind, address) });
   }
 
   /** Routes one authoritative identity message into client state. */

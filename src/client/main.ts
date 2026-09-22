@@ -8,6 +8,7 @@
  */
 import { readClientConfig, deriveServerUrl, BattleClient, type BattleClientState, type ClientSocket } from './battle-client.js';
 import { PlayerSessionClient, type PlayerSessionState } from './player-session-client.js';
+import { healthUrlFor, probeGameHealth } from './connection-diagnostics.js';
 import { EventBatchAnimator } from './event-batch-animator.js';
 import { createBattleScreen } from './battle-screen.js';
 import { loadContentCatalog } from '../content/catalog.js';
@@ -103,6 +104,10 @@ const sessionClient = new PlayerSessionClient({
   // the ?server override), never a hardcoded localhost.
   serverUrl: deriveServerUrl(window.location.search, window.location.origin),
   socketFactory: createWebSocketAdapter,
+  // Ticket 05: classify transport failures by probing the server's HTTP
+  // health endpoint (ticket 02) — server unavailable vs not-the-game vs
+  // WebSocket-only — and surface actionable, internals-free messages.
+  httpProbe: makeHttpProbe(deriveServerUrl(window.location.search, window.location.origin)),
   onStateChange: state => renderSession(state)
 });
 sessionClient.establish();
@@ -118,6 +123,8 @@ function renderSession(state: PlayerSessionState): void {
         ? `Identity error (${state.reason}): ${state.message} — establishing a new session`
         : `Identity error (${state.reason}): ${state.message}`;
   }
+  // Ticket 05: endpoint failures show the classified, actionable message.
+  if (state.status === 'connection-failed') statusLine.textContent = state.message;
 }
 
 /** Maps the browser WebSocket onto the ClientSocket surface the clients drive.
@@ -137,6 +144,21 @@ function createWebSocketAdapter(url: string): ClientSocket {
   };
 }
 
+/** Builds the HTTP health probe (ticket 05) for one server endpoint.
+ *  The probe result classifies endpoint failures for the connection
+ *  diagnostics; it carries no server internals, only reachability. */
+function makeHttpProbe(serverUrl: string): () => Promise<{ reachable: boolean; gameHealth: boolean }> {
+  const healthUrl = healthUrlFor(serverUrl);
+  return () =>
+    probeGameHealth(
+      async url => {
+        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        return { status: res.status, body: await res.text() };
+      },
+      healthUrl
+    );
+}
+
 clientConnect();
 
 function clientConnect(): void {
@@ -146,6 +168,7 @@ function clientConnect(): void {
     storage: window.localStorage,
     clock: { schedule: (fn, delayMs) => window.setTimeout(fn, delayMs) },
     socketFactory: createWebSocketAdapter,
+    httpProbe: makeHttpProbe(config.serverUrl),
     onStateChange: state => render(state),
     credential: () => sessionClient.currentCredential()
   });
@@ -186,5 +209,6 @@ function describe(state: BattleClientState): string {
     case 'waiting': return `Waiting for players (${state.seats.filled}/${state.seats.needed})`;
     case 'active': return state.view.winnerTeam !== null ? 'Battle over' : `Turn ${state.view.turnNumber}`;
     case 'error': return `Error: ${state.message}`;
+    case 'unreachable': return state.message;
   }
 }

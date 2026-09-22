@@ -13,6 +13,7 @@
 import type { Intent, Mode } from '../rules/types.js';
 import type { BattleView } from '../session/battle-session.js';
 import { roomPattern, validModes, type ServerMsg } from '../net/protocol.js';
+import { classifyHttpProbe, describeFailure, hostOf, type ConnectionFailureKind, type HttpProbeResult } from './connection-diagnostics.js';
 
 // Type-only imports: the client consumes session/rules *types* for rendering
 // and intent shapes, never the resolver or session implementation. Enforced by
@@ -94,7 +95,8 @@ export type BattleClientState =
       turnMsRemaining: number | null;
       lastRejection: string | null;
     }
-  | { status: 'error'; message: string };
+  | { status: 'error'; message: string }
+  | { status: 'unreachable'; kind: ConnectionFailureKind; message: string };
 
 export interface BattleClientOptions {
   /** Which server, room, and mode to join — the validated URL configuration. */
@@ -109,6 +111,12 @@ export interface BattleClientOptions {
    * error rather than mutating room state.
    */
   credential: () => string | null;
+  /**
+   * Optional HTTP health probe (ticket 05): when the socket closes before
+   * any server message arrives, the probe classifies the endpoint failure
+   * (server unavailable / not the game's HTTP page / WebSocket-only).
+   */
+  httpProbe?: () => Promise<HttpProbeResult>;
   onStateChange: (state: BattleClientState) => void;
 }
 
@@ -127,6 +135,8 @@ export class BattleClient {
   private reconnectPending = false;
   private presentationLocked = false;
   private stopped = false;
+  /** One endpoint-failure diagnostic per transport outage (ticket 05). */
+  private reportedFailure = false;
 
   constructor(options: BattleClientOptions) {
     this.options = options;
@@ -169,17 +179,37 @@ export class BattleClient {
     this.setState({ status: 'connecting' });
     const socket = this.options.socketFactory(this.joinUrl());
     this.socket = socket;
+    let heardFromServer = false;
     socket.onopen = () => {
       const token = this.options.storage.getItem(TOKEN_KEY_PREFIX + this.config.roomId) ?? undefined;
       const credential = this.options.credential() ?? undefined;
       socket.send(JSON.stringify({ t: 'join', roomId: this.config.roomId, mode: this.config.mode, token, credential }));
     };
-    socket.onmessage = event => this.onMessage(event.data);
+    socket.onmessage = event => { heardFromServer = true; this.onMessage(event.data); };
     socket.onclose = () => {
       this.socket = null;
       if (this.stopped) return;
+      if (!heardFromServer && !this.reportedFailure) {
+        this.reportedFailure = true;
+        void this.reportEndpointFailure();
+      }
       this.scheduleReconnect();
     };
+  }
+
+  /**
+   * The endpoint failed before any server message arrived: classify why via
+   * the HTTP health probe and surface an actionable diagnostic. No join or
+   * intent was ever sent (mutations only fire after onopen), so room and
+   * battle state stay untouched; the reconnect loop keeps running so a
+   * corrected address recovers without duplicating seats.
+   */
+  private async reportEndpointFailure(): Promise<void> {
+    const address = hostOf(this.config.serverUrl);
+    const kind = this.options.httpProbe
+      ? classifyHttpProbe(await this.options.httpProbe())
+      : 'ws-endpoint-unavailable';
+    this.setState({ status: 'unreachable', kind, message: describeFailure(kind, address) });
   }
 
   private joinUrl(): string {
@@ -213,6 +243,7 @@ export class BattleClient {
       case 'joined': {
         // The server confirmed our identity: backoff restarts from scratch.
         this.reconnectAttempt = 0;
+        this.reportedFailure = false;
         this.options.storage.setItem(TOKEN_KEY_PREFIX + this.config.roomId, message.token);
         this.setState({ status: 'joined', seat: message.you });
         break;
