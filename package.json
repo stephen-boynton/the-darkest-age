@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "dev": "concurrently 'pnpm dev:client' 'pnpm dev:server'",
     "dev:server": "tsx src/server/index.ts",
-    "dev:client": "vite"
+    "dev:client": "vite",
+    "dev:lan": "concurrently 'pnpm dev:server' 'pnpm dev:client -- --host'"
   },
   "dependencies": {
     "vite": "^8.3.0",

@@ -244,6 +244,7 @@ Current tests are in `test/` (Node test runner) and cover, among others:
 - `test/card-art.test.ts` — client art-resolution seam: server metadata → contract URLs, card-back fallbacks (ticket 05)
 - `test/card-view.test.ts` — accessible card/hand views under jsdom: authored art, fallbacks, image-error degradation, hover/emblem variants (ticket 05)
 - `test/battle-screen.test.ts` — battle screen presentation under jsdom: turn header, combatant panels, synergy strip, hand costs/reasons, targeting and tap-to-cancel, end turn, event floats, animation locking (ticket 06)
+- `test/dev-scripts.test.ts` — pins the documented `pnpm dev:lan` script shape: server + LAN-exposed dev client (LAN playtest ticket 07)
 - `test/integration-round-trip.test.ts` — repository-level integration proof (ADR 0004): editor save → validated catalog → mode-spec deck resolution → rules engine play, plus the client art reference against real `src/art/` files and the editor-only dependency bundle boundary
 
 - Seeded RNG repeatability
@@ -288,6 +289,8 @@ pnpm lint                         # ESLint
 pnpm dev                          # dev server + dev client together
 pnpm dev:server                   # Start the WebSocket server
 pnpm dev:client                   # Start the Vite client
+pnpm dev:lan                      # LAN playtest stack: server + LAN-exposed
+                                  # client (see docs/lan-playtest.md)
 ```
 
 The card editor (see `src/card-editor/README.md`) is developed from its own

@@ -10,9 +10,9 @@
 
 **Status:** ready-for-agent
 
-- [ ] One documented command starts the LAN-playtest server and client from a clean checkout using the repository's supported package-manager commands; the workflow is reproducible for another developer.
-- [ ] Instructions show how to share one usable browser URL or connection instruction from host to player.
-- [ ] Instructions state browser, firewall, and trusted-LAN assumptions, plus explicit non-guarantees (internet reachability, auth, persistence, scaling, TLS, NAT traversal) and that a restart loses process-local sessions and seat ownership.
-- [ ] Instructions preserve direct room entry — no matchmaking or new lobby requirement introduced; PvE/co-op/PvP mode selection stays governed by the authoritative runtime.
-- [ ] The manual two-device checklist exists and records: host OS/browser, effective bind address and port, health-check success from the second device, and any firewall/browser restrictions encountered.
-- [ ] `pnpm verify` passes as the repository-wide gate.
+- [x] One documented command starts the LAN-playtest server and client from a clean checkout using the repository's supported package-manager commands; the workflow is reproducible for another developer.
+- [x] Instructions show how to share one usable browser URL or connection instruction from host to player.
+- [x] Instructions state browser, firewall, and trusted-LAN assumptions, plus explicit non-guarantees (internet reachability, auth, persistence, scaling, TLS, NAT traversal) and that a restart loses process-local sessions and seat ownership.
+- [x] Instructions preserve direct room entry — no matchmaking or new lobby requirement introduced; PvE/co-op/PvP mode selection stays governed by the authoritative runtime.
+- [x] The manual two-device checklist exists and records: host OS/browser, effective bind address and port, health-check success from the second device, and any firewall/browser restrictions encountered.
+- [x] `pnpm verify` passes as the repository-wide gate.
