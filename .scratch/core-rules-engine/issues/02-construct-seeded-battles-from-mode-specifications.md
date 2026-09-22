@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-- [ ] `pve`, `coop`, and `pvp` construct the expected combatants, teams, controllers, stats, and deck assignments.
-- [ ] The initial state starts at the correct phase, active combatant, turn number, and energy values.
-- [ ] Decks are shuffled with the seeded battle RNG in specification order.
-- [ ] The same mode and seed produce byte-identical initial states and identical RNG state.
+- [x] `pve`, `coop`, and `pvp` construct the expected combatants, teams, controllers, stats, and deck assignments.
+- [x] The initial state starts at the correct phase, active combatant, turn number, and energy values.
+- [x] Decks are shuffled with the seeded battle RNG in specification order.
+- [x] The same mode and seed produce byte-identical initial states and identical RNG state.
