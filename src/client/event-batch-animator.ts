@@ -1,0 +1,187 @@
+/**
+ * Event-batch animator (ticket 05). Pure presentation: turns authoritative
+ * update batches into ordered visual playback while the server's view stays
+ * the only committed battle state. The animator never mutates or simulates
+ * battle state — it only sequences events, exposes them for logs and temporary
+ * damage/effect feedback, and decides when an authoritative update may be
+ * committed to the client and its input unlocked.
+ *
+ * Timing is fixed and injectable (`perEventMs` on an injected clock), so all
+ * behavior is deterministic in pure tests and the real per-event pacing is a
+ * presentation decision, not a rules one.
+ */
+
+/** One authoritative update as delivered by the transport (opaque payloads). */
+export interface BatchUpdate {
+  events: readonly unknown[];
+  view: unknown;
+  validActions: unknown[];
+  ackSeq: number | null;
+  turnMsRemaining: number | null;
+}
+
+/** What the animator produces once a batch has finished playing. */
+export interface CommittedUpdate extends BatchUpdate {
+  events: readonly unknown[];
+}
+
+/** Injectable timer surface; the browser maps window timers onto this. */
+export interface AnimatorClock {
+  schedule(fn: () => void, delayMs: number): number;
+  cancel(id: number): void;
+}
+
+/** A single played event with its position: enough for an event log and temporary damage/effect feedback. */
+export interface PlayedEvent {
+  readonly event: unknown;
+  /** Zero-based position of this event within its batch. */
+  readonly index: number;
+  /** Zero-based position of the batch among all applied batches. */
+  readonly batchIndex: number;
+}
+
+export interface EventBatchAnimatorOptions {
+  clock: AnimatorClock;
+  /** Fixed per-event playback interval in milliseconds. */
+  perEventMs: number;
+  /** Fires each time one event starts playing; the event object is exposed read-only. */
+  onEventPlayed?: (played: PlayedEvent) => void;
+  /** Fires exactly once per batch, after its final event has finished playing. */
+  onCommit: (commit: CommittedUpdate) => void;
+  /** Fires whenever the input lock state transitions. */
+  onLockChange?: (locked: boolean) => void;}
+
+interface QueuedBatch {
+  readonly update: BatchUpdate;
+  readonly batchIndex: number;
+}
+
+export class EventBatchAnimator {
+  private readonly clock: AnimatorClock;
+  private readonly perEventMs: number;
+  private readonly onEventPlayed?: ((played: PlayedEvent) => void) | undefined;
+  private readonly onCommit: (commit: CommittedUpdate) => void;
+  private readonly onLockChange?: ((locked: boolean) => void) | undefined;
+
+  private queue: QueuedBatch[] = [];
+  private timerId: number | null = null;
+  private playing: { batch: QueuedBatch; index: number } | null = null;
+  private nextBatchIndex = 0;
+  private locked = false;
+
+  constructor(options: EventBatchAnimatorOptions) {
+    this.clock = options.clock;
+    this.perEventMs = options.perEventMs;
+    this.onEventPlayed = options.onEventPlayed;
+    this.onCommit = options.onCommit;
+    this.onLockChange = options.onLockChange;
+  }
+
+  isInputLocked(): boolean {
+    return this.locked;
+  }
+
+  /** The event currently playing, if any; exposed read-only for feedback overlays. */
+  /** The event currently playing, if any; exposed read-only for feedback overlays. */
+  private current: PlayedEvent | null = null;
+
+  currentEvent(): PlayedEvent | null {
+    return this.current;
+  }
+
+  /** Applies one authoritative update. Empty batches commit immediately; others queue and play in order. */
+  applyUpdate(update: BatchUpdate): void {
+    const batch: QueuedBatch = { update, batchIndex: this.nextBatchIndex++ };
+    if (this.playing) {
+      this.queue.push(batch);
+      return;
+    }
+    if (update.events.length === 0) {
+      // Reconnect snapshots and event-less updates commit instantly: no fake
+      // animation, no input lock, and no committed-state delay.
+      this.commit(batch);
+      return;
+    }
+    this.lockInput();
+    this.playing = { batch, index: -1 };
+    this.scheduleNextEvent();
+  }
+
+  /**
+   * Drops every queued batch and any animating batch (e.g. a connection loss
+   * invalidated what was playing). Returns to idle with input unlocked; no
+   * commit fires for dropped batches.
+   */
+  reset(): void {
+    if (this.timerId !== null) {
+      this.clock.cancel(this.timerId);
+      this.timerId = null;
+    }
+    this.queue = [];
+    this.playing = null;
+    this.current = null;
+    this.unlockInput();
+  }
+
+  // --- internals ---
+
+  private scheduleNextEvent(): void {
+    if (!this.playing) return;
+    this.timerId = this.clock.schedule(() => this.onEventTimer(), this.perEventMs);
+  }
+
+  private onEventTimer(): void {
+    this.timerId = null;
+    const playing = this.playing;
+    if (!playing) return;
+    const index = playing.index + 1;
+    const event = playing.batch.update.events[index]!;
+    playing.index = index;
+    this.current = { event, index, batchIndex: playing.batch.batchIndex };
+    this.onEventPlayed?.(this.current);
+    if (index < playing.batch.update.events.length - 1) {
+      this.scheduleNextEvent();
+      return;
+    }
+    // Final event finished: commit the authoritative view, then start the
+    // next queued batch if one is waiting.
+    this.playing = null;
+    this.current = null;
+    this.commit(playing.batch);
+    const next = this.queue.shift();
+    if (!next) {
+      this.unlockInput();
+      return;
+    }
+    if (next.update.events.length === 0) {
+      this.commit(next);
+      this.unlockInput();
+      return;
+    }
+    this.playing = { batch: next, index: -1 };
+    this.scheduleNextEvent();
+  }
+
+  private commit(batch: QueuedBatch): void {
+    const { update } = batch;
+    this.onCommit({
+      events: update.events,
+      view: update.view,
+      validActions: update.validActions,
+      ackSeq: update.ackSeq,
+      turnMsRemaining: update.turnMsRemaining
+    });
+  }
+
+  private lockInput(): void {
+    if (this.locked) return;
+    this.locked = true;
+    this.onLockChange?.(true);
+  }
+
+  private unlockInput(): void {
+    if (!this.locked) return;
+    this.locked = false;
+    this.onLockChange?.(false);
+  }
+}
