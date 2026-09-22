@@ -176,25 +176,18 @@ Location: `src/client/`
 
 The browser client is presentation-only. It renders server-provided views and events and sends intents over the wire.
 
-The current client bootstrap creates a device-pixel-ratio-aware full-window canvas and redraws it through `requestAnimationFrame`, and mounts a hand panel rendered through the card-art presentation seam.
+The current client bootstrap creates a device-pixel-ratio-aware full-window canvas whose rAF loop draws the turn header, and mounts the battle screen rendered through the card-art presentation seam.
 
 Current files:
 
 - `src/client/main.ts`
 - `src/client/battle-client.ts` — WebSocket client (ticket 04): connection, reconnect backoff, seat-token handling, and the intent loop over injected collaborators
 - `src/client/event-batch-animator.ts` — event-batch animator (ticket 05): pure presentation sequencing of authoritative update batches — ordered event playback with fixed injectable timing, delayed view commits, and input locking; playback exposure feeds logs/feedback without mutating battle state
+- `src/client/battle-screen.ts` — battle screen presentation (ticket 06): turn header, enemy/ally panels, synergy strip, hand with per-row valid-action affordances and disabled reasons, targeting mode with tap-to-cancel, end-turn control, event log, and floating damage/effect numbers; every intent leaves through one callback and input is ignored while the animator holds the presentation lock
 - `src/client/card-art.ts` — card-art presentation seam (ticket 05): pure resolution of server-provided card metadata to art URLs via the shared `src/content/art.ts` contract; unusable metadata degrades to the card-back fallback
 - `src/client/card-view.ts` — accessible DOM card views (hand list + card buttons) built from server metadata and resolved URLs; image-load failures swap to the card back exactly once
 
 The seam never calls the rules resolver, reads no filesystem, and invents no card definitions in the browser.
-
-The following presentation infrastructure remains to be implemented:
-
-- Enemy, ally, synergy, and hand panels
-- Card selection and targeting mode
-- Valid-action affordances
-- Floating damage numbers and effect overlays (the animator's playback exposure already provides the event stream for these)
-- Canvas battle presentation
 
 ## Core Domain Seams
 
@@ -236,6 +229,7 @@ Current tests are in `test/` (Node test runner) and cover, among others:
 - `test/art-serving.test.ts` — asset-serving boundary: path-safety, not-found behaviour, duplicate resolution, dev/prod parity (ADR 0003)
 - `test/card-art.test.ts` — client art-resolution seam: server metadata → contract URLs, card-back fallbacks (ticket 05)
 - `test/card-view.test.ts` — accessible card/hand views under jsdom: authored art, fallbacks, image-error degradation, hover/emblem variants (ticket 05)
+- `test/battle-screen.test.ts` — battle screen presentation under jsdom: turn header, combatant panels, synergy strip, hand costs/reasons, targeting and tap-to-cancel, end turn, event floats, animation locking (ticket 06)
 - `test/integration-round-trip.test.ts` — repository-level integration proof (ADR 0004): editor save → validated catalog → mode-spec deck resolution → rules engine play, plus the client art reference against real `src/art/` files and the editor-only dependency bundle boundary
 
 - Seeded RNG repeatability

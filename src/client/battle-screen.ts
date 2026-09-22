@@ -32,6 +32,8 @@ export interface BattleScreen {
 	commit(view: BattleView, validActions: readonly ValidAction[], turnMsRemaining: number | null, seat: number): void;
 	/** Renders one playing event: log line plus floating damage/effect numbers. */
 	showEvent(played: PlayedEvent): void;
+	/** Ticks the header's remaining turn time between commits (presentation only). */
+	updateTurnTime(msRemaining: number | null): void;
 	/** Toggles the animation lock; locked means every input is ignored. */
 	setLocked(locked: boolean): void;
 	isTargeting(): boolean;
@@ -125,12 +127,12 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		seat = seatIndex;
 		current = { view, validActions };
 		targeting = null;
+		root.querySelector('[data-role="targeting-hint"]')?.remove();
 
 		renderHeader(view, turnMsRemaining);
 		renderSynergyStrip(view);
 		renderPanels(view);
 		renderHand(view);
-		renderEndTurn();
 		renderTurnEndState(view);
 		refreshInputEnabled();
 	}
@@ -140,10 +142,6 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		const seconds = turnMsRemaining !== null ? Math.ceil(turnMsRemaining / 1000) : null;
 		header.textContent = `Turn ${view.turnNumber} — ${active ? active.name : 'unknown'}'s turn`
 			+ (seconds !== null ? ` (${seconds}s left)` : '');
-	}
-
-	function renderEndTurn(): void {
-		endTurn.disabled = locked || !current || current.view.activeIndex !== seat;
 	}
 
 	/** Battle-over projection: when the battle ended, only the outcome shows. */
@@ -325,7 +323,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		eventLog.append(item);
 		while (eventLog.children.length > 50) eventLog.firstChild?.remove();
 
-		const event = played.event as { type?: string; targetIndex?: number; amount?: number; targetId?: string } | null;
+		const event = played.event as { type?: string; targetIndex?: number; amount?: number; blocked?: number; targetId?: string } | null;
 		if (!event || typeof event !== 'object' || typeof event.amount !== 'number') return;
 		const index = typeof event.targetIndex === 'number' ? event.targetIndex : undefined;
 		const byId = index === undefined && typeof event.targetId === 'string'
@@ -335,7 +333,13 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		if (!panel) return;
 		const float = doc.createElement('span');
 		float.dataset.role = 'float';
-		float.textContent = event.type === 'DamageDealt' ? `-${event.amount}` : `+${event.amount}`;
+		if (event.type === 'DamageDealt') {
+			const blocked = typeof event.blocked === 'number' ? event.blocked : 0;
+			const unblocked = Math.max(0, event.amount - blocked);
+			float.textContent = unblocked > 0 ? `-${unblocked}` : 'blocked';
+		} else {
+			float.textContent = `+${event.amount}`;
+		}
 		float.className = `float ${event.type === 'DamageDealt' ? 'damage' : 'effect'}`;
 		panel.append(float);
 	}
@@ -344,6 +348,11 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		const e = event as { type?: string; amount?: number } | null;
 		if (!e || typeof e !== 'object') return String(event);
 		return typeof e.amount === 'number' ? `${e.type} (${e.amount})` : String(e.type ?? event);
+	}
+
+	function updateTurnTime(msRemaining: number | null): void {
+		if (!current) return;
+		renderHeader(current.view, msRemaining);
 	}
 
 	// --- locking and wiring ---
@@ -368,5 +377,5 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	endTurn.addEventListener('click', () => submit({ kind: 'END_TURN' }));
 
-	return { root, commit, showEvent, setLocked, isTargeting: () => targeting !== null, cancelTargeting };
+	return { root, commit, showEvent, updateTurnTime, setLocked, isTargeting: () => targeting !== null, cancelTargeting };
 }

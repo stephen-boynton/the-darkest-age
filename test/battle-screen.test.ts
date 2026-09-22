@@ -195,7 +195,8 @@ test('tapping elsewhere cancels targeting without submitting an intent', () => {
 	const { screen, root, intents } = targetingSetup();
 	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
 	assert.equal(screen.isTargeting(), true);
-	screen.cancelTargeting();
+	// Tapping a non-target panel (not the hand) cancels via the root handler.
+	(root.querySelector('[data-combatant-id="hero"]') as HTMLElement).dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
 	assert.equal(screen.isTargeting(), false);
 	assert.deepEqual(intents, []);
 });
@@ -239,7 +240,7 @@ test('end turn is disabled when it is not this seat\'s turn', () => {
 test('event playback renders recent events and floating damage numbers', () => {
 	const { screen, root } = makeScreen(makeView(0));
 	const played: PlayedEvent = {
-		event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 },
+		event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 0 },
 		index: 0, batchIndex: 3
 	};
 	screen.showEvent(played);
@@ -247,6 +248,20 @@ test('event playback renders recent events and floating damage numbers', () => {
 	assert.match(log.textContent ?? '', /DamageDealt/);
 	const float = (root.querySelector('[data-combatant-id="hero"]') as HTMLElement).querySelector('[data-role="float"]')!;
 	assert.match(float.textContent ?? '', /7/);
+});
+
+test('blocked damage floats show the unblocked amount', () => {
+	const { screen, root } = makeScreen(makeView(0));
+	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 0 });
+	const float = (root.querySelector('[data-combatant-id="hero"]') as HTMLElement).querySelector('[data-role="float"]')!;
+	assert.match(float.textContent ?? '', /5/);
+});
+
+test('fully blocked damage floats read as blocked', () => {
+	const { screen, root } = makeScreen(makeView(0));
+	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 7 }, index: 0, batchIndex: 0 });
+	const float = (root.querySelector('[data-combatant-id="hero"]') as HTMLElement).querySelector('[data-role="float"]')!;
+	assert.match(float.textContent ?? '', /blocked/);
 });
 
 test('floating feedback is cleared when a new view commits', () => {

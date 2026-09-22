@@ -18,7 +18,19 @@ const context = canvas.getContext('2d');
 function frame(): void {
   const ratio = window.devicePixelRatio || 1; canvas.width = innerWidth * ratio; canvas.height = innerHeight * ratio;
   canvas.style.width = `${innerWidth}px`; canvas.style.height = `${innerHeight}px`;
-  context?.clearRect(0, 0, canvas.width, canvas.height); requestAnimationFrame(frame);
+  context?.clearRect(0, 0, canvas.width, canvas.height);
+  if (context) {
+    // The canvas surface carries the turn header text (turn number, active
+    // combatant, remaining time); panels overlay it as DOM.
+    const header = screen.root.querySelector('[data-role="turn-header"]');
+    if (header?.textContent) {
+      context.fillStyle = '#eee';
+      context.font = `bold ${16 * ratio}px sans-serif`;
+      context.textAlign = 'center';
+      context.fillText(header.textContent, canvas.width / 2, 24 * ratio);
+    }
+  }
+  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
@@ -49,6 +61,17 @@ document.body.append(statusLine, screen.root);
 const EVENT_MS = 600;
 let activeState: Extract<BattleClientState, { status: 'active' }> | null = null;
 let lastSeenView: unknown = null;
+/** Wall-clock deadline for the active human turn, if the server sent one. */
+let turnDeadline: number | null = null;
+
+function noteTurnTime(msRemaining: number | null): void {
+  turnDeadline = msRemaining === null ? null : performance.now() + msRemaining;
+}
+
+// The header's remaining time ticks between authoritative commits.
+window.setInterval(() => {
+  if (turnDeadline !== null) screen.updateTurnTime(Math.max(0, turnDeadline - performance.now()));
+}, 1000);
 
 const animator = new EventBatchAnimator({
   clock: { schedule: (fn, delayMs) => window.setTimeout(fn, delayMs), cancel: id => window.clearTimeout(id) },
@@ -56,6 +79,7 @@ const animator = new EventBatchAnimator({
   onEventPlayed: played => screen.showEvent(played),
   onCommit: commit => {
     if (activeState && commit.view === activeState.view) {
+      noteTurnTime(activeState.turnMsRemaining);
       screen.commit(activeState.view, activeState.validActions as ValidAction[], activeState.turnMsRemaining, activeState.seat);
     }
   },
@@ -114,6 +138,7 @@ function render(state: BattleClientState): void {
       turnMsRemaining: state.turnMsRemaining
     });
   } else {
+    noteTurnTime(state.turnMsRemaining);
     screen.commit(state.view, state.validActions as ValidAction[], state.turnMsRemaining, state.seat);
   }
 }
