@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { parseClientMsg, type ClientMsg } from '../net/protocol.js';
 import { createBattleSession } from '../session/index.js';
 import { BattleSession, redactEventsForViewer } from '../session/battle-session.js';
-import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions.js';
+import { PlayerSessionRegistry, isValidCredentialShape, CLEANUP_HANDOFFS } from './player-sessions.js';
 import type { PlayerSession, OwnershipSignal } from './player-sessions.js';
 import type { BattleCatalog } from '../session/index.js';
 import type { BattleFactory } from '../rules/battle.js';
@@ -135,7 +135,12 @@ export class RoomRuntime {
       // Identity messages fail with an explicit identity error; other
       // malformed input keeps the existing generic room/battle error shape.
       const kind = typeof input === 'object' && input !== null ? (input as { t?: unknown }).t : null;
-      if (kind === 'session_establish' || kind === 'session_resume') {
+      if (kind === 'session_resume') {
+        // A wire-malformed resume credential is rejected credential use at the
+        // ownership seam (ticket 04): outcome only, the input never included.
+        this.onSignal({ event: 'rejected_credential', outcome: 'rejected', reason: 'invalid_shape' });
+        this.send(socket, { t: 'identity_error', reason: 'invalid_message', message: 'invalid client message' });
+      } else if (kind === 'session_establish') {
         this.send(socket, { t: 'identity_error', reason: 'invalid_message', message: 'invalid client message' });
       } else {
         this.send(socket, { t: 'error', message: 'invalid client message' });
@@ -237,6 +242,9 @@ export class RoomRuntime {
       return null;
     }
     if (!isValidCredentialShape(credential)) {
+      // Shape refusal at the ownership seam also signals (ticket 04): the
+      // malformed input itself is never included.
+      this.onSignal({ event: 'rejected_credential', outcome: 'rejected', reason: 'invalid_shape' });
       this.send(socket, { t: 'identity_error', reason: 'invalid_message', message: 'invalid credential shape' });
       return null;
     }
@@ -266,6 +274,7 @@ export class RoomRuntime {
     // Shape was validated by the protocol parser; re-check defensively so a
     // direct runtime caller cannot bypass the wire grammar.
     if (!isValidCredentialShape(message.credential)) {
+      this.onSignal({ event: 'rejected_credential', outcome: 'rejected', reason: 'invalid_shape' });
       this.send(socket, { t: 'identity_error', reason: 'invalid_message', message: 'invalid credential shape' });
       return;
     }
@@ -524,7 +533,7 @@ export class RoomRuntime {
           outcome: 'ok',
           roomId: room.id,
           seats: released,
-          handoffs: ['room_seat_release', 'queue_detach']
+          handoffs: CLEANUP_HANDOFFS
         });
       }
       if (released > 0 && room.sockets.every(s => s === undefined)) {

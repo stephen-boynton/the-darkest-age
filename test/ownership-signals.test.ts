@@ -152,6 +152,14 @@ test('rejected credential use emits an outcome-only signal without the input', (
   assertSignalsAreSafe(h, 'unknown-credential-0123456789');
 });
 
+test('a malformed credential emits the invalid_shape refusal signal without the input', () => {
+  const h = harness();
+  const socket = new FakeSocket();
+  h.runtime.handleMessage(socket, { t: 'session_resume', credential: 'short' });
+  assert.equal((socket.last('identity_error') as Extract<ServerMsg, { t: 'identity_error' }>).reason, 'invalid_message');
+  assert.deepEqual(h.signals, [{ event: 'rejected_credential', outcome: 'rejected', reason: 'invalid_shape' }]);
+});
+
 test('an ownership conflict signals the room only — never the token or the seat owner', () => {
   const h = harness();
   const alice = new FakeSocket();

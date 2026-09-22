@@ -50,6 +50,9 @@ export type OwnershipSignalEvent =
   | 'room_seats_released'
   | 'room_disposed';
 
+/** Cleanup handoff points every ended-session outcome releases through. */
+export const CLEANUP_HANDOFFS: readonly ('room_seat_release' | 'queue_detach')[] = ['room_seat_release', 'queue_detach'];
+
 /**
  * Safe structured signal for operators: outcome metadata only. A signal never
  * carries the session credential, displayName, or any other secret — the
@@ -65,8 +68,7 @@ export interface OwnershipSignal {
   /** For rejected_credential: which identity check refused, never the input. */
   reason?: IdentityFailureReason | 'invalid_shape';
   /** Cleanup handoff points this outcome releases through. */
-  handoffs?: readonly ('room_seat_release' | 'queue_detach')[];
-  /** For room-scoped signals: the room id (client-chosen, not secret). */
+  handoffs?: readonly ('room_seat_release' | 'queue_detach')[];  /** For room-scoped signals: the room id (client-chosen, not secret). */
   roomId?: string;
   /** Number of Room seats released by this cleanup outcome. */
   seats?: number;
@@ -170,15 +172,10 @@ export class PlayerSessionRegistry {
       // Rejected credential use at the ownership seam (ticket 04): outcome
       // metadata only — the tombstone reason or a shape refusal, never the
       // credential itself.
-      const ended = this.ended.get(credential);
       this.emit({
         event: 'rejected_credential',
         outcome: 'rejected',
-        reason: ended === 'expired'
-          ? 'session_expired'
-          : ended === 'terminated'
-            ? 'session_terminated'
-            : 'invalid_credential'
+        reason: resumeFailureReason(this.ended.get(credential))
       });
       return null;
     }
@@ -195,19 +192,10 @@ export class PlayerSessionRegistry {
     const session = this.sessions.get(credential);
     if (!session) {
       const ended = this.ended.get(credential);
-      const reason = ended === 'expired'
-        ? 'session_expired'
-        : ended === 'terminated'
-          ? 'session_terminated'
-          : 'invalid_credential';
       // Rejected credential use at the resume seam (ticket 04): outcome
       // metadata only, never the credential itself.
-      this.emit({ event: 'rejected_credential', outcome: 'rejected', reason });
-      return ended === 'expired'
-        ? { ok: false, reason: 'session_expired', message: 'this session has expired; establish a new one' }
-        : ended === 'terminated'
-          ? { ok: false, reason: 'session_terminated', message: 'this session was terminated; establish a new one' }
-          : { ok: false, reason: 'invalid_credential', message: 'unknown session credential' };
+      this.emit({ event: 'rejected_credential', outcome: 'rejected', reason: resumeFailureReason(ended) });
+      return resumeFailure(ended);
     }
     // Socket replacement: the previous binding loses ownership.
     let replaced = false;
@@ -279,7 +267,7 @@ export class PlayerSessionRegistry {
       event: reason === 'expired' ? 'session_expired' : 'session_terminated',
       outcome: 'ok',
       playerId: session.playerId,
-      handoffs: ['room_seat_release', 'queue_detach']
+      handoffs: CLEANUP_HANDOFFS
     });
   }
 
@@ -296,4 +284,18 @@ export class PlayerSessionRegistry {
   private emit(signal: OwnershipSignal): void {
     this.onSignal(signal);
   }
+}
+
+/** Maps an ended-session tombstone onto the identity failure it reports. */
+function resumeFailureReason(ended: SessionEndReason | undefined): IdentityFailureReason {
+  return ended === 'expired' ? 'session_expired' : ended === 'terminated' ? 'session_terminated' : 'invalid_credential';
+}
+
+/** The resume result for a credential that no longer resolves. */
+function resumeFailure(ended: SessionEndReason | undefined): ResumeResult {
+  return ended === 'expired'
+    ? { ok: false, reason: 'session_expired', message: 'this session has expired; establish a new one' }
+    : ended === 'terminated'
+      ? { ok: false, reason: 'session_terminated', message: 'this session was terminated; establish a new one' }
+      : { ok: false, reason: 'invalid_credential', message: 'unknown session credential' };
 }

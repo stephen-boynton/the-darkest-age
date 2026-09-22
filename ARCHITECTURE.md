@@ -147,7 +147,7 @@ Location: `src/server/`
 
 The server is the authoritative runtime. It owns sockets, rooms, seats, timers, reconnect tokens, and message delivery. It must call the Session module rather than calling Rules directly.
 
-Player identity is server-owned: `src/server/player-sessions.ts` issues an opaque `playerId` plus a separate opaque session credential (`session_establish`/`session_resume`, `identity_error` failures). Room entry validates the session credential before any mutation, and each seat's ownership is bound to the session's `playerId`; the room reconnect token plus the owning credential together authorize a rebind, so the session and the room cannot disagree about seat ownership.
+Player identity is server-owned: `src/server/player-sessions.ts` issues an opaque `playerId` plus a separate opaque session credential (`session_establish`/`session_resume`, `identity_error` failures). Room entry validates the session credential before any mutation, and each seat's ownership is bound to the session's `playerId`; the room reconnect token plus the owning credential together authorize a rebind, so the session and the room cannot disagree about seat ownership. Sessions and seat ownership are process-local: a server restart loses them (ended sessions surface as explicit `identity_error` reasons and the client recovers by establishing a new session) — there is no durability or cross-process recovery. Ownership transitions emit safe structured signals (`OwnershipSignal` via the `onSignal` seam): outcome metadata only, never credentials, presentation data, or another player's ownership details.
 
 The current bootstrap provides:
 
