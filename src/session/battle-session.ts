@@ -1,8 +1,9 @@
 import { pairingBlocked, resolve, rowGate } from '../rules/resolve.js';
+import { createBattle } from '../rules/battle.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
 import { defaultComboScope } from '../rules/types.js';
 import { computeValidActions } from '../rules/valid-actions.js';
-import type { BattleEvent, BattleState, CardDefinition, Intent, Phase, RejectReason, RulesConfig, SynergySlot, ValidAction } from '../rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, Intent, Mode, Phase, RejectReason, RulesConfig, SynergySlot, ValidAction } from '../rules/types.js';
 import type { RecordedIntent } from './replay.js';
 
 /** Public, per-combatant view fields every seat may see (SPEC hidden-information table). */
@@ -43,6 +44,22 @@ type ResolveFn = (state: BattleState, intent: Intent | null, cards: ReadonlyMap<
 export interface SessionOptions {
   /** Test-only resolve override; production sessions always use the rules seam. */
   resolve?: ResolveFn;
+}
+
+/** Content needed to construct a session from a mode: specs, decks, and cards. */
+export interface BattleCatalog {
+  modeSpecs: Readonly<Record<Mode, readonly CombatantSpec[]>>;
+  decks: ReadonlyMap<string, readonly string[]>;
+  cards: readonly CardDefinition[];
+}
+
+/**
+ * Session construction from a mode and a server-generated seed: the one seam
+ * transport code uses to start a battle, so rooms never call Rules directly.
+ */
+export function createBattleSession(mode: Mode, seed: number, catalog: BattleCatalog, cards?: ReadonlyMap<string, CardDefinition>): BattleSession {
+  const cardMap = cards ?? new Map(catalog.cards.map(card => [card.id, card]));
+  return new BattleSession(createBattle(mode, seed, catalog), cardMap);
 }
 
 /** Pure session seam: owns validation, intent history, and rules advancement. */
