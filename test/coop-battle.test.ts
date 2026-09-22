@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createBattle } from '../src/rules/battle.js';
+import { resolve } from '../src/rules/resolve.js';
+import type { BattleEvent, BattleState, CardDefinition, Intent } from '../src/rules/types.js';
+import { loadContentCatalog } from '../src/content/catalog.js';
+
+const catalog = loadContentCatalog();
+const cards = new Map<string, CardDefinition>(catalog.cards.map(c => [c.id, c]));
+
+test('shipped content defines the Ember and Mend synergy cards and the coop_skirmish deck', () => {
+  const ember = catalog.cards.find(c => c.id === 'ember');
+  const mend = catalog.cards.find(c => c.id === 'mend');
+  assert.deepEqual(ember?.synergy, { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 });
+  assert.deepEqual(mend?.synergy, { effect: { kind: 'heal', amount: 5 }, expiresAfterTurn: 1 });
+  assert.deepEqual(catalog.decks.get('coop_skirmish'), ['attack', 'attack', 'defend', 'mend', 'ember', 'ember', 'fire_strike']);
+  assert.ok(catalog.modeSpecs.coop.every(spec => catalog.decks.has(spec.deck)));
+});
+
+/** Removes each wanted card from the combatant's shuffled deck and places it in their hand. */
+function dealHand(state: BattleState, index: number, wanted: string[]): void {
+  const combatant = state.combatants[index]!;
+  for (const cardId of wanted) {
+    const at = combatant.deck.indexOf(cardId);
+    assert.ok(at >= 0, `${combatant.id} deck lacks ${cardId}`);
+    combatant.deck.splice(at, 1);
+    combatant.hand.push(cardId);
+  }
+}
+
+/** Steps one intent, then auto-advances TURN_START/TURN_END phases exactly as BattleSession does. */
+function step(state: BattleState, intent: Intent, events: BattleEvent[]): BattleState {
+  let result = resolve(state, intent, cards);
+  events.push(...result.events);
+  while (result.state.phase === 'TURN_START' || result.state.phase === 'TURN_END') {
+    result = resolve(result.state, null, cards);
+    events.push(...result.events);
+  }
+  return result.state;
+}
+
+const SEED = 7;
+
+/** Runs the seeded coop demonstration; returns the final state and the full event log. */
+function runCoopBattle(): { state: BattleState; events: BattleEvent[] } {
+  const initial = createBattle('coop', SEED, catalog);
+  // Seeded scenario adjustments: pyre starts wounded so the Mend combo heal is observable, and each
+  // ally is dealt the cards they need from their own shuffled deck. Wight keeps its shipped deck.
+  initial.combatants[1]!.hp = 30;
+  dealHand(initial, 0, ['ember', 'mend']);
+  dealHand(initial, 1, ['ember', 'mend']);
+  // 'ward' is not part of the shipped coop_skirmish deck (the ticket fixes its contents), so the
+  // seeded scenario places one copy directly in pyre's hand to exercise shieldTeam in battle.
+  initial.combatants[1]!.hand.push('ward');
+  dealHand(initial, 2, ['attack']);
+
+  const events: BattleEvent[] = [];
+  let state = initial;
+  // Turn 1, warden: stage Ember for an Ember combo.
+  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, events);
+  state = step(state, { kind: 'END_TURN' }, events);
+  // Turn 1, pyre: pair Ember (combo damage from the held slot's owner), stage Mend, shield the team.
+  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, events);
+  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, events); // mend
+  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, events); // ward
+  state = step(state, { kind: 'END_TURN' }, events);
+  // Wight (ai) attacks the first ally: the team shield absorbs part of the blow.
+  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, events);
+  state = step(state, { kind: 'END_TURN' }, events);
+  // Turn 2, warden: pair Mend with pyre's staged slot for the combo heal on pyre.
+  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, events);
+  return { state, events };
+}
+
+test('a seeded coop battle demonstrates Ember and Mend combos plus team shielding end to end', () => {
+  const { state, events } = runCoopBattle();
+
+  // Ember combo: fired by the pairing ally but sourced from the held slot's owner (warden), hitting
+  // their first living enemy for the Ember synergy damage, and both slots clear.
+  assert.deepEqual(events.filter(e => e.type === 'ComboFired'), [
+    { type: 'ComboFired', ownerIndex: 0, cardId: 'ember' },
+    { type: 'ComboFired', ownerIndex: 1, cardId: 'mend' }
+  ]);
+  assert.ok(events.some(e => e.type === 'CardPlayed' && e.cardId === 'ember' && e.row === 'synergy' && e.destination === 'exhaust'));
+  assert.ok(events.some(e => e.type === 'DamageDealt' && e.sourceIndex === 0 && e.targetIndex === 2 && e.amount === 8 && e.blocked === 0));
+
+  // Team shielding: one BlockGained per living ally other than the source (pyre), correct targetId.
+  assert.deepEqual(events.filter(e => e.type === 'BlockGained'), [
+    { type: 'BlockGained', targetId: 'warden', amount: 4 }
+  ]);
+
+  // Mend combo: heals the held slot's owner (pyre) from 30 back to full.
+  assert.equal(state.combatants[1]!.hp, 35);
+
+  // Wight's attack was partly absorbed by the team shield (4 blocked, 2 hp loss for warden).
+  assert.ok(events.some(e => e.type === 'DamageDealt' && e.sourceIndex === 2 && e.targetIndex === 0 && e.amount === 2 && e.blocked === 4));
+
+  // Final state: both combos resolved cleanly, no dead slots, correct hp/block, turn advanced.
+  assert.deepEqual(state.synergySlots, [null, null, null]);
+  assert.deepEqual(state.combatants.map(c => [c.hp, c.block]), [[33, 0], [35, 0], [82, 0]]);
+  assert.equal(state.turnNumber, 2);
+  assert.equal(state.phase, 'MAIN');
+});
+
+test('the seeded coop battle replays identically from the same seed', () => {
+  const a = runCoopBattle();
+  const b = runCoopBattle();
+  assert.deepEqual(b.state, a.state);
+  assert.deepEqual(b.events, a.events);
+  assert.equal(JSON.stringify(b.events), JSON.stringify(a.events));
+});

@@ -26,6 +26,19 @@
     ]
   },
   {
+    "id": "ward",
+    "name": "Ward",
+    "colour": "blue",
+    "actionCost": 1,
+    "synergyCost": 1,
+    "action": [
+      {
+        "kind": "shieldTeam",
+        "amount": 4
+      }
+    ]
+  },
+  {
     "id": "ember",
     "name": "Ember",
     "colour": "red",
