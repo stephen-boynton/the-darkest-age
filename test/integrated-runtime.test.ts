@@ -1,0 +1,491 @@
+// Ticket 07: prove the integrated authoritative runtime end to end.
+// The tests drive the real room runtime over in-memory sockets with an
+// injectable clock, the real protocol, the real rules seam, and the real
+// Session. The shipped content catalog has no draw effects, so the
+// documented test-only session factory seam (RoomRuntimeOptions.sessionFor)
+// injects populated hands plus one extra draw card — battle rules, redaction,
+// timers, and transport are the production paths.
+// Boundaries (transport-only sockets, pure Session, untouched Rules, client
+// bundle restrictions) are asserted statically.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import { RoomRuntime, type Clock, type RoomSocket } from '../src/server/room-runtime.js';
+import { loadContentCatalog } from '../src/content/catalog.js';
+import { replay, BattleSession, redactEventsForViewer } from '../src/session/index.js';
+import { createBattle } from '../src/rules/index.js';
+import type { BattleCatalog } from '../src/session/index.js';
+import type { BattleEvent, CardDefinition, Intent, Mode } from '../src/rules/types.js';
+import type { ServerMsg } from '../src/net/protocol.js';
+import type { BatchUpdate } from '../src/client/event-batch-animator.js';
+import { EventBatchAnimator } from '../src/client/event-batch-animator.js';
+
+const shipped = loadContentCatalog();
+
+// --- Test content: shipped cards plus one draw card so battles can progress ---
+
+const focus: CardDefinition = {
+  id: 'focus', name: 'Focus', colour: 'red', actionCost: 1, synergyCost: 1,
+  action: [{ kind: 'draw', amount: 3 }]
+};
+const cards = new Map<string, CardDefinition>(
+  [...shipped.cards, focus].map(card => [card.id, card])
+);
+const brawl: readonly string[] = ['attack', 'attack', 'attack', 'fire_strike', 'focus', 'focus'];
+const aiCast: readonly string[] = ['attack', 'focus', 'focus'];
+const modeSpecs = {
+  ...shipped.modeSpecs,
+  pve: [
+    { id: 'player', name: 'Player', team: 0, controller: 'human' as const, maxHp: 40, energy: 3, deck: 'brawl' },
+    { id: 'enemy', name: 'Enemy', team: 1, controller: 'ai' as const, maxHp: 40, energy: 3, deck: 'ai_cast' }
+  ],
+  coop: [
+    { id: 'warden', name: 'Warden', team: 0, controller: 'human' as const, maxHp: 35, energy: 3, deck: 'brawl' },
+    { id: 'pyre', name: 'Pyre', team: 0, controller: 'human' as const, maxHp: 35, energy: 3, deck: 'brawl' },
+    { id: 'wight', name: 'Wight', team: 1, controller: 'ai' as const, maxHp: 60, energy: 4, deck: 'ai_cast' }
+  ]
+};
+const decks = new Map<string, readonly string[]>([...shipped.decks, ['brawl', brawl], ['ai_cast', aiCast]]);
+const testCatalog = { modeSpecs, decks, cards: [...cards.values()] } as unknown as BattleCatalog;
+
+/**
+ * The documented test-only session factory seam: the production Session over
+ * the rules seam, with populated starting hands (the shipped content has no
+ * initial draw). Used identically by the room runtime and by the direct
+ * Session replay comparison, so both sides stay byte-identical.
+ */
+function makeInjectedSession(mode: Mode, seed: number): BattleSession {
+  const state = createBattle(mode, seed, { modeSpecs, decks });
+  for (const combatant of state.combatants) combatant.hand = ['attack', 'fire_strike', 'focus', 'defend'];
+  return new BattleSession(state, cards);
+}
+
+// --- In-memory socket and clock infrastructure ---
+
+class FakeClock implements Clock {
+  private nextId = 0;
+  private timers = new Map<number, { at: number; fn: () => void }>();
+  private elapsed = 0;
+  setTimeout(fn: () => void, ms: number): number {
+    const id = ++this.nextId;
+    this.timers.set(id, { at: this.elapsed + ms, fn });
+    return id;
+  }
+  now(): number {
+    return this.elapsed;
+  }
+  /** Fires every timer whose deadline has passed, in arming order. */
+  advance(ms: number): void {
+    this.elapsed += ms;
+    for (const [id, timer] of [...this.timers]) {
+      if (timer.at <= this.elapsed) {
+        this.timers.delete(id);
+        timer.fn();
+      }
+    }
+  }
+}
+
+class FakeSocket implements RoomSocket {
+  readonly sent: ServerMsg[] = [];
+  closeCode: number | null = null;
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as ServerMsg);
+  }
+  close(code?: number): void {
+    this.closeCode = code ?? null;
+  }
+  of(type: ServerMsg['t']): ServerMsg[] {
+    return this.sent.filter(message => message.t === type);
+  }
+  last(type: ServerMsg['t']): ServerMsg {
+    const found = this.of(type);
+    assert.ok(found.length > 0, `socket received no ${type} message`);
+    return found.at(-1)!;
+  }
+  updates(): Array<Extract<ServerMsg, { t: 'update' }>> {
+    return this.of('update') as Array<Extract<ServerMsg, { t: 'update' }>>;
+  }
+}
+
+type Update = Extract<ServerMsg, { t: 'update' }>;
+
+interface RuntimeFixture {
+  runtime: RoomRuntime;
+  clock: FakeClock;
+}
+
+/** Deterministic runtime: fixed seed, stable tokens, injectable clock. */
+function makeRuntime(clock: FakeClock, seed = 4242): RuntimeFixture {
+  let tokenCounter = 0;
+  const runtime = new RoomRuntime({
+    catalog: testCatalog,
+    clock,
+    seed: () => seed,
+    token: () => `token-${++tokenCounter}`,
+    sessionFor: (mode, sessionSeed) => makeInjectedSession(mode, sessionSeed)
+  });
+  return { runtime, clock };
+}
+
+function join(runtime: RoomRuntime, socket: FakeSocket, roomId: string, mode: Mode, token?: string): void {
+  runtime.handleMessage(socket, token === undefined ? { t: 'join', roomId, mode } : { t: 'join', roomId, mode, token });
+}
+
+/** Submits one intent for a seat. */
+function submit(runtime: RoomRuntime, socket: FakeSocket, seq: number, intent: Intent): void {
+  runtime.handleMessage(socket, { t: 'intent', seq, intent });
+}
+
+/** True when the view rests on a living human's MAIN turn. */
+function isHumanTurn(view: Update['view']): boolean {
+  const typed = view as { phase: string; activeIndex: number; combatants: Array<{ alive: boolean; controller: string }> };
+  const active = typed.combatants[typed.activeIndex];
+  return typed.phase === 'MAIN' && !!active && active.alive && active.controller === 'human';
+}
+
+/** Picks any playable action from a seat's own latest update, else END_TURN. */
+function nextIntent(update: Update): Intent {
+  const actions = (update.validActions as Array<{ cardIndex: number; availableRows: string[]; targetIndices: number[] }>)
+    .filter(action => action.availableRows.length > 0);
+  const action = actions[0];
+  if (!action) return { kind: 'END_TURN' };
+  return {
+    kind: 'PLAY_CARD',
+    cardIndex: action.cardIndex,
+    row: action.availableRows[0] as 'action' | 'synergy',
+    ...(action.targetIndices.length > 0 ? { targetIndex: action.targetIndices[0] } : {})
+  };
+}
+
+interface DriveResult {
+  /** Every accepted human intent, in submission order (the replay log). */
+  log: Array<{ combatantIndex: number; intent: Intent }>;
+  /** Events of every broadcast mutation, in broadcast order. */
+  eventStream: BattleEvent[][];
+  finalUpdate: Update;
+}
+
+/**
+ * Drives a single-human room from its current update to battle completion:
+ * the active seat plays whatever the server marks valid each turn, then ends
+ * the turn. No clock advancement happens, so the turn timer never fires;
+ * every intent is a deliberate submission.
+ */
+function driveToCompletion(runtime: RoomRuntime, socket: FakeSocket, seat: number, startSeq = 1): DriveResult {
+  const log: Array<{ combatantIndex: number; intent: Intent }> = [];
+  const eventStream: BattleEvent[][] = [];
+  let seq = startSeq;
+  for (let step = 0; step < 500; step++) {
+    const latest = socket.updates().at(-1)!;
+    const view = latest.view as { phase: string; winnerTeam: number | null };
+    if (view.phase === 'BATTLE_OVER') {
+      return { log, eventStream, finalUpdate: latest };
+    }
+    assert.ok(isHumanTurn(latest.view), 'the active seat must hold a human turn to drive');
+    const intent = nextIntent(latest);
+    const before = socket.updates().length;
+    submit(runtime, socket, ++seq, intent);
+    const after = socket.updates();
+    assert.equal(after.length, before + 1, 'an accepted intent always broadcasts one update');
+    assert.equal(after.at(-1)!.ackSeq, seq, 'the submitting seat is acknowledged');
+    log.push({ combatantIndex: seat, intent });
+    eventStream.push(after.at(-1)!.events as BattleEvent[]);
+  }
+  assert.fail('battle did not complete within 500 mutations');
+}
+
+// --- Scenario 1: PvE — join, initial update, intent + AI response, reconnect, timer expiry, completion ---
+
+test('integrated PvE room: join through battle completion with reconnect and timer expiry', () => {
+  const clock = new FakeClock();
+  const { runtime } = makeRuntime(clock);
+  const socket = new FakeSocket();
+  join(runtime, socket, 'pve-integrated', 'pve');
+
+  // Initial update: joined, seat 0, opening events.
+  const joined = socket.last('joined') as Extract<ServerMsg, { t: 'joined' }>;
+  assert.equal(joined.you, 0);
+  const initial = socket.updates()[0]!;
+  assert.ok((initial.events as BattleEvent[]).length > 0, 'initial update carries opening events');
+  assert.equal(initial.ackSeq, null);
+
+  // Intent submission: ack to the seat, armed timer, AI response in the same mutation.
+  submit(runtime, socket, 1, nextIntent(initial));
+  const intentUpdate = socket.updates().at(-1)!;
+  assert.equal(intentUpdate.ackSeq, 1, 'the submitting seat is acknowledged');
+  // AI response: the AI turn resolves in the same mutation that follows END_TURN.
+  submit(runtime, socket, 2, { kind: 'END_TURN' });
+  const afterEnd = socket.updates().at(-1)!;
+  const aiEvents = afterEnd.events as BattleEvent[];
+  assert.ok(aiEvents.some(event => event.type === 'DamageDealt' && event.sourceIndex === 1),
+    'the AI response resolves inside the same authoritative mutation');
+  assert.equal(typeof intentUpdate.turnMsRemaining, 'number', 'the human turn timer is armed');
+
+  // Reconnect: the token restores the seat with a complete no-event snapshot.
+  runtime.disconnect(socket);
+  const reconnected = new FakeSocket();
+  join(runtime, reconnected, 'pve-integrated', 'pve', joined.token);
+  assert.equal((reconnected.last('joined') as Extract<ServerMsg, { t: 'joined' }>).you, 0);
+  const snapshot = reconnected.updates().at(-1)!;
+  assert.equal(snapshot.events.length, 0, 'reconnect snapshots replay no events');
+  assert.deepEqual(snapshot.view, afterEnd.view, 'the snapshot is the complete current view');
+  assert.equal(typeof snapshot.turnMsRemaining, 'number', 'the armed timer survives reconnect');
+
+  // Timer expiry: 60 seconds on the same turn auto-submits END_TURN.
+  const turnBefore = (snapshot.view as { turnNumber: number }).turnNumber;
+  clock.advance(60_000);
+  const timerUpdate = reconnected.updates().at(-1)!;
+  assert.notEqual(timerUpdate, snapshot, 'timer expiry produced a new update');
+  assert.equal(timerUpdate.ackSeq, null, 'timer expiry is not a client acknowledgement');
+  assert.ok((timerUpdate.view as { turnNumber: number }).turnNumber > turnBefore, 'timer expiry advanced the turn');
+
+  // Drive the rest of the battle to completion.
+  const result = driveToCompletion(runtime, reconnected, 0, 2);
+  assert.ok(result.log.length > 0, 'the human intent log is non-empty');
+  const finalUpdate = reconnected.updates().at(-1)!;
+  assert.equal((finalUpdate.view as { phase: string }).phase, 'BATTLE_OVER');
+  assert.notEqual((finalUpdate.view as { winnerTeam: number | null }).winnerTeam, null, 'the battle reaches a winner');
+  assert.deepEqual(finalUpdate.validActions, [], 'no actions are valid once the battle is over');
+
+  // Redaction: the AI seat's drawn card ids never reach the human socket.
+  const allEvents = reconnected.updates().flatMap(update => update.events as BattleEvent[]);
+  const aiDraws = allEvents.filter(event => event.type === 'CardsDrawn' && event.combatantIndex !== 0);
+  assert.ok(aiDraws.length > 0, 'the AI did draw during the battle (non-vacuous redaction check)');
+  for (const draw of aiDraws) assert.equal((draw as Extract<BattleEvent, { type: 'CardsDrawn' }>).cardIds, null, 'AI draws are redacted for the human seat');
+  const ownDraws = allEvents.filter(event => event.type === 'CardsDrawn' && event.combatantIndex === 0);
+  assert.ok(ownDraws.every(draw => Array.isArray((draw as Extract<BattleEvent, { type: 'CardsDrawn' }>).cardIds)), 'own draws keep their card ids');
+});
+
+// --- Scenario 2: two humans — waiting, full-room start, acks, private rejection, reconnect, redaction ---
+
+test('integrated two-human room: waiting, per-seat updates, acks, private rejection, redaction', () => {
+  const clock = new FakeClock();
+  const { runtime } = makeRuntime(clock, 777);
+  const seat0 = new FakeSocket();
+  const seat1 = new FakeSocket();
+  join(runtime, seat0, 'coop-integrated', 'coop');
+  assert.deepEqual(seat0.last('waiting'), { t: 'waiting', seatsFilled: 1, seatsNeeded: 2 }, 'waiting until the room fills');
+  assert.equal(seat0.updates().length, 0, 'no battle before every human seat is present');
+
+  join(runtime, seat1, 'coop-integrated', 'coop');
+  const initial0 = seat0.updates()[0]!;
+  const initial1 = seat1.updates()[0]!;
+  assert.notDeepEqual(initial0, initial1, 'each seat receives its own per-seat update');
+  const hands0 = (initial0.view as { combatants: Array<{ hand: string[] | null }> }).combatants;
+  assert.ok(hands0[0]!.hand !== null && hands0[1]!.hand === null, 'seat 0 sees only its own hand');
+  const hands1 = (initial1.view as { combatants: Array<{ hand: string[] | null }> }).combatants;
+  assert.ok(hands1[0]!.hand === null && hands1[1]!.hand !== null, 'seat 1 sees only its own hand');
+
+  // Acknowledgement is private to the submitting seat.
+  const activeIsSeat0 = (initial0.view as { activeIndex: number }).activeIndex === 0;
+  const submitter = activeIsSeat0 ? seat0 : seat1;
+  const observer = activeIsSeat0 ? seat1 : seat0;
+  const intent = nextIntent(activeIsSeat0 ? initial0 : initial1);
+  assert.ok(intent.kind === 'PLAY_CARD', 'the active seat has a playable card');
+  submit(runtime, submitter, 1, intent);
+  const acked = submitter.updates().at(-1)!;
+  assert.equal(acked.ackSeq, 1, 'only the submitting seat is acknowledged');
+  assert.equal(observer.updates().at(-1)!.ackSeq, null, 'the observer is not acknowledged');
+
+  // Private rejection: the wrong seat's intent is rejected and mutates nothing.
+  const other = activeIsSeat0 ? seat1 : seat0;
+  const viewBefore = other.updates().at(-1)!.view;
+  const updatesBefore = other.updates().length;
+  submit(runtime, other, 1, { kind: 'END_TURN' });
+  const rejection = other.last('rejected') as Extract<ServerMsg, { t: 'rejected' }>;
+  assert.equal(rejection.seq, 1);
+  assert.equal(rejection.reason, 'out_of_turn');
+  assert.deepEqual(other.updates().at(-1)!.view, viewBefore, 'a rejected intent never mutates the battle');
+  assert.equal(observer.updates().length, updatesBefore, 'the rejecting seat emits no broadcast');
+
+  // Reconnect restores the seat with a snapshot and the same redaction rules.
+  runtime.disconnect(other);
+  const rejoined = new FakeSocket();
+  join(runtime, rejoined, 'coop-integrated', 'coop', (other.last('joined') as Extract<ServerMsg, { t: 'joined' }>).token);
+  const snapshot = rejoined.updates().at(-1)!;
+  assert.equal(snapshot.events.length, 0, 'reconnect snapshots replay no events');
+  const snapshotHands = (snapshot.view as { combatants: Array<{ hand: string[] | null }> }).combatants;
+  const seatIndex = activeIsSeat0 ? 1 : 0;
+  assert.ok(snapshotHands[seatIndex]!.hand !== null, 'the restored seat sees its own hand');
+  assert.ok(snapshotHands[1 - seatIndex]!.hand === null, 'the other hand stays redacted');
+
+  // Draw redaction holds across every update each seat has received.
+  for (const [socket, seat] of [[seat0, 0], [seat1, 1], [rejoined, seatIndex]] as const) {
+    for (const update of socket.updates()) {
+      for (const event of update.events as BattleEvent[]) {
+        if (event.type === 'CardsDrawn' && event.combatantIndex !== seat) {
+          assert.equal(event.cardIds, null, 'other seats never see drawn card ids');
+        }
+      }
+    }
+  }
+});
+
+// --- Scenario 3: client presentation — reconnect snapshots commit immediately, batches animate before committing ---
+
+test('client animator over integrated updates: batches animate before committing, snapshots commit immediately', () => {
+  const clock = new FakeClock();
+  const { runtime } = makeRuntime(clock, 999);
+  const socket = new FakeSocket();
+  join(runtime, socket, 'anim-room', 'pve');
+
+  const batchUpdate = socket.updates()[0] as unknown as BatchUpdate;
+  assert.ok(batchUpdate.events.length > 0, 'the initial update is a playable batch');
+
+  const timers: Array<{ fn: () => void; at: number } | undefined> = [];
+  let nowMs = 0;
+  const commits: unknown[] = [];
+  const locks: boolean[] = [];
+  const played: Array<{ index: number; batchIndex: number }> = [];
+  const animator = new EventBatchAnimator({
+    clock: {
+      schedule(fn: () => void, delayMs: number): number {
+        timers.push({ fn, at: nowMs + delayMs });
+        return timers.length;
+      },
+      cancel(id: number): void {
+        timers[id - 1] = undefined;
+      }
+    },
+    perEventMs: 40,
+    onEventPlayed: playedEvent => played.push({ index: playedEvent.index, batchIndex: playedEvent.batchIndex }),
+    onCommit: commit => commits.push(commit),
+    onLockChange: locked => locks.push(locked)
+  });
+
+  const fireDue = (): void => {
+    for (const [index, timer] of timers.entries()) {
+      if (timer && timer.at <= nowMs) {
+        timers[index] = undefined;
+        timer.fn();
+      }
+    }
+  };
+
+  animator.applyUpdate(batchUpdate);
+  assert.equal(commits.length, 0, 'a batched update does not commit before playback');
+  assert.equal(animator.isInputLocked(), true, 'input locks while the batch animates');
+
+  const eventCount = batchUpdate.events.length;
+  for (let step = 0; step <= eventCount; step++) {
+    nowMs += 40;
+    fireDue();
+  }
+  assert.deepEqual(played, batchUpdate.events.map((_, index) => ({ index, batchIndex: 0 })), 'events play in order');
+  assert.equal(commits.length, 1, 'the authoritative view commits after the final event');
+  assert.equal(animator.isInputLocked(), false, 'input unlocks after the batch commits');
+
+  // A reconnect snapshot (no events) commits immediately with no fake animation.
+  const snapshot: BatchUpdate = { events: [], view: batchUpdate.view, validActions: [], ackSeq: null, turnMsRemaining: null };
+  animator.applyUpdate(snapshot);
+  assert.equal(commits.length, 2, 'the snapshot commits immediately');
+  assert.equal(animator.isInputLocked(), false, 'no input lock for an empty batch');
+  assert.deepEqual(commits[1], snapshot, 'the committed snapshot is the complete authoritative update');
+});
+
+// --- Scenario 4: deterministic replay through the complete Session-to-room flow ---
+
+test('deterministic replay: byte-identical state and events through the Session-to-room flow', () => {
+  const seed = 2024;
+
+  /** One full room run: identical seed and identical accepted human intent log. */
+  const runRoom = (): { events: BattleEvent[][]; finalView: unknown; log: DriveResult['log'] } => {
+    const clock = new FakeClock();
+    const { runtime } = makeRuntime(clock, seed);
+    const socket = new FakeSocket();
+    join(runtime, socket, 'replay-room', 'pve');
+    const driven = driveToCompletion(runtime, socket, 0);
+    return { events: driven.eventStream, finalView: driven.finalUpdate.view, log: driven.log };
+  };
+
+  const first = runRoom();
+  const second = runRoom();
+  assert.equal(first.log.length, second.log.length, 'both runs accept the same intent log');
+  assert.deepEqual(first.log, second.log, 'the accepted human intent log is identical');
+  assert.equal(
+    JSON.stringify(first.events), JSON.stringify(second.events),
+    'the room event stream is byte-identical for a fixed seed and accepted intent log'
+  );
+  assert.equal(JSON.stringify(first.finalView), JSON.stringify(second.finalView), 'the final committed view is byte-identical');
+
+  // The same log replayed through the Session seam must reproduce the room's
+  // stream (as the seat observes it) and state byte for byte.
+  const session = makeInjectedSession('pve', seed);
+  const sessionEvents: BattleEvent[] = [];
+  for (const { intent } of first.log) {
+    sessionEvents.push(...session.playAiTurn().events);
+    const result = session.submitIntent(0, intent);
+    assert.equal(result.rejection, undefined, 'the replay log is accepted-only');
+    sessionEvents.push(...result.events);
+  }
+  sessionEvents.push(...session.playAiTurn().events);
+  const roomStream = first.events.flat();
+  assert.equal(
+    JSON.stringify(redactEventsForViewer(sessionEvents, 0)), JSON.stringify(roomStream),
+    'the Session replay reproduces the room broadcast stream byte for byte'
+  );
+  assert.equal(
+    JSON.stringify(session.viewForSeat(0)), JSON.stringify(first.finalView),
+    'the Session state reaches the same final per-seat view as the room run'
+  );
+
+  // And the recorded-log replay entry point agrees with the live session.
+  const initial = createBattle('pve', seed, { modeSpecs, decks });
+  for (const combatant of initial.combatants) combatant.hand = ['attack', 'fire_strike', 'focus', 'defend'];
+  // replay() prefixes its own copy of the opening events; the room stream
+  // starts at the first accepted intent, so skip the replay opening event.
+  const replayed = replay(initial, cards, first.log);
+  assert.equal(
+    JSON.stringify(redactEventsForViewer(replayed.events.slice(1), 0)), JSON.stringify(roomStream),
+    'replay() reproduces the room event stream byte for byte'
+  );
+  assert.equal(JSON.stringify(replayed.state), JSON.stringify(session.state), 'replay() state is byte-identical to the live session state');
+});
+
+// --- Scenario 5: architectural boundaries are preserved ---
+
+const readSource = (path: string): string =>
+  readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
+
+test('architectural boundaries: only the server transport touches sockets, Session stays pure, Rules stay transport-free', () => {
+  // The ws transport is imported only inside src/server/.
+  const nonTransportSources: Array<[string, string]> = [
+    ['src/rules/resolve.ts', readSource('../src/rules/resolve.ts')],
+    ['src/rules/battle.ts', readSource('../src/rules/battle.ts')],
+    ['src/rules/enemy-policy.ts', readSource('../src/rules/enemy-policy.ts')],
+    ['src/session/battle-session.ts', readSource('../src/session/battle-session.ts')],
+    ['src/session/replay.ts', readSource('../src/session/replay.ts')],
+    ['src/net/protocol.ts', readSource('../src/net/protocol.ts')],
+    ['src/client/battle-client.ts', readSource('../src/client/battle-client.ts')],
+    ['src/client/event-batch-animator.ts', readSource('../src/client/event-batch-animator.ts')],
+    ['src/client/battle-screen.ts', readSource('../src/client/battle-screen.ts')]
+  ];
+  for (const [path, source] of nonTransportSources) {
+    assert.ok(!/\bfrom\s+['"]ws['"]/.test(source), `${path} must not import the ws transport`);
+  }
+  // Rules, Session, and the wire protocol stay free of sockets and timers.
+  for (const [path, source] of nonTransportSources.slice(0, 6)) {
+    assert.ok(!/WebSocket|setTimeout|setInterval|Date\.now|performance\.now/.test(source), `${path} must stay socket- and timer-free`);
+  }
+  // The client imports only rules/session *types*; never rules behaviour it
+  // could use to simulate the battle locally.
+  for (const [path, source] of nonTransportSources.slice(6)) {
+    assert.ok(!/from\s+['"].*\/rules\/(resolve|battle|enemy-policy|valid-actions|rng)\.js/.test(source),
+      `${path} must not import rules behaviour`);
+  }
+  // The room runtime remains the lifecycle owner and routes through the Session seam.
+  const roomRuntime = readSource('../src/server/room-runtime.ts');
+  assert.ok(roomRuntime.includes('class RoomRuntime'), 'the room runtime module exists');
+  assert.ok(roomRuntime.includes('submitIntent'), 'the room runtime routes through the Session seam');
+  assert.ok(!roomRuntime.includes("from '../rules/resolve.js'"), 'the room runtime never calls Rules directly');
+});
+
+test('the verify workflow covers the integrated runtime and presentation tests', () => {
+  const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')) as { scripts: Record<string, string> };
+  const verify = pkg.scripts['verify']!;
+  assert.ok(verify.includes('npm run test'), 'verify runs the root test suite (test/**/*.test.ts)');
+  assert.ok(verify.includes('lint') && verify.includes('build') && verify.includes('build:client'), 'verify type-checks, lints, and production-builds');
+  assert.ok(verify.includes('card-editor'), 'verify covers the editor checks');
+});

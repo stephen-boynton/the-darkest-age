@@ -206,11 +206,13 @@ export class RoomRuntime {
       return;
     }
     // AI turns are part of the same authoritative mutation: no timers, no
-    // intermediate client-controlled state.
-    session.playAiTurn();
+    // intermediate client-controlled state. Their events broadcast in the
+    // same batch as the triggering intent's events.
+    const aiResult = session.playAiTurn();
+    const events = aiResult.events.length > 0 ? [...result.events, ...aiResult.events] : result.events;
     // Arm before broadcasting so turnMsRemaining reflects the fresh deadline.
     this.armTurnTimer(room);
-    this.broadcast(room, result.events, reply ? { seat, seq: reply.seq } : undefined);
+    this.broadcast(room, events, reply ? { seat, seq: reply.seq } : undefined);
   }
 
   /** Sends every seated seat its own redacted view of one state change. */
