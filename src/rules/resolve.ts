@@ -75,7 +75,6 @@ export function livingAllies(state: BattleState, actor: Combatant): Combatant[] 
   return state.combatants.filter(c => c.alive && c.team === actor.team);
 }
 
-/** Living combatants hostile to `actor`, in array order. */
 /** Enemy-targeted effects use an explicit living enemy when given, else the first living enemy; else none. */
 function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: number | undefined): Combatant | undefined {
   if (targetIndex !== undefined) {
@@ -94,7 +93,11 @@ function tickStatuses(state: BattleState, owner: Combatant, events: BattleEvent[
   for (const [name, status] of Object.entries(owner.statuses)) {
     status.activated = true;
     if (name === 'poison' && status.amount > 0) {
-      dealDamage(state, owner, owner, status.amount, events);
+      // Poison ticks bypass block: the magnitude comes straight off HP.
+      const loss = Math.min(status.amount, Math.max(owner.hp, 0));
+      owner.hp -= loss;
+      events.push({ type: 'DamageDealt', sourceIndex: state.combatants.indexOf(owner), targetIndex: state.combatants.indexOf(owner), amount: loss, blocked: 0 });
+      if (owner.hp <= 0) die(state, owner, events);
     }
   }
   for (const [name, status] of Object.entries(owner.statuses)) {
@@ -119,7 +122,7 @@ function statusAmount(owner: Combatant, kind: 'strength' | 'frail'): number {
 }
 
 /** Stacks a status onto a combatant, clamping the total amount at ±99. */
-function applyStatus(target: Combatant, kind: string, amount: number, duration: number): void {
+function applyStatus(target: Combatant, kind: 'poison' | 'strength' | 'frail', amount: number, duration: number): void {
   const existing = target.statuses[kind];
   const total = Math.max(-99, Math.min(99, (existing?.amount ?? 0) + amount));
   target.statuses[kind] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration), activated: existing?.activated ?? false };
@@ -175,8 +178,8 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
         break;
       }
       case 'shieldTeam':
-        for (const ally of state.combatants) {
-          if (ally.alive && ally !== actor && ally.team === actor.team) {
+        for (const ally of livingAllies(state, actor)) {
+          if (ally !== actor) {
             ally.block += effect.amount;
             events.push({ type: 'BlockGained', targetId: ally.id, amount: effect.amount });
           }

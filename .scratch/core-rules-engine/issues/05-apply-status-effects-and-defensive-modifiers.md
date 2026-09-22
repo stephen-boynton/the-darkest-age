@@ -18,10 +18,11 @@ Implemented in `src/rules/resolve.ts` (with `activated` added to the status shap
 
 Decisions (documented in code, following SPEC's open-question provisional answers):
 
-- Statuses now carry `activated`; tick happens when the owner's `TURN_START` resolves (after `TurnStarted`): poison ticks once per owner turn start, bypassing block, then every status duration decrements and exhausted statuses are removed. Poison applied on turn T ticks exactly N times (victim's next N turn starts). A poison tick can kill and end the battle.
+- Statuses now carry `activated`; tick happens when the owner's `TURN_START` resolves (after `TurnStarted`): poison ticks once per owner turn start, bypassing block (verified by test), then every status duration decrements and exhausted statuses are removed. Poison applied on turn T ticks exactly N times (victim's next N turn starts). A poison tick can kill and end the battle.
 - All damage routes through a `dealDamage` helper: block absorbs first, `DamageDealt` carries hp loss as `amount` and absorbed as `blocked` (6 into 5 block → amount 1, blocked 5).
 - Strength adds to attack damage; frail subtracts from defend; both floor at zero. Newly applied, unactivated strength/frail still modify cards played the same turn (summed regardless of activation).
 - Healing stays capped at maxHp. `shieldTeam` grants block to living allies other than the source.
 - Stacking clamps totals at ±99 and keeps the max duration; stacking does not reset activation.
+- Review fixes: poison tick no longer routes through `dealDamage` (it hits HP directly with `blocked: 0`); `shieldTeam` reuses `livingAllies`; status kinds typed as a union; stray doc comment removed.
 
 Existing tests in `targeting.test.ts` / `turn-flow.test.ts` updated for the `activated` field.

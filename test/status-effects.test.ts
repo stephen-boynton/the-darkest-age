@@ -81,6 +81,13 @@ test('a poison tick can kill its victim and end the battle', () => {
   assert.deepEqual(find(ended.events, 'ActorDied').map(e => (e as { combatantIndex: number }).combatantIndex), [1]);
 });
 
+test('a poison tick bypasses block', () => {
+  const s = state({ combatants: [combatant('a', 0, { hand: ['defend'] }), combatant('b', 1, { hp: 20, block: 10, statuses: { poison: { amount: 3, duration: 2, activated: true } } })] });
+  const result = resolve(resolve(s, { kind: 'END_TURN' }, cards).state, null, cards);
+  assert.equal(result.state.combatants[1]!.hp, 17, 'tick hits HP directly');
+  assert.equal(result.state.combatants[1]!.block, 10, 'block untouched');
+});
+
 // --- Block ---
 
 test('block absorbs damage before HP and emits the hp loss and blocked amounts', () => {
