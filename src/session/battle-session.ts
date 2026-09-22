@@ -1,4 +1,4 @@
-import { resolve } from '../rules/resolve.js';
+import { resolve, rowAvailable, rowCost } from '../rules/resolve.js';
 import type { BattleEvent, BattleState, CardDefinition, Intent, RejectReason, ValidAction } from '../rules/types.js';
 
 /** Pure session seam: owns validation, intent history, and rules advancement. */
@@ -14,10 +14,11 @@ export class BattleSession {
   }
   get state(): BattleState { return structuredClone(this.stateValue); }
   submitIntent(combatantIndex: number, intent: Intent): { events: BattleEvent[]; rejection?: RejectReason } {
-    this.autoAdvance([]);
+    const auto: BattleEvent[] = [];
+    this.autoAdvance(auto);
     const rejection = this.validate(combatantIndex, intent);
-    if (rejection) return { events: [], rejection };
-    const events: BattleEvent[] = [];
+    if (rejection) return { events: auto, rejection };
+    const events: BattleEvent[] = [...auto];
     const result = resolve(this.stateValue, intent, this.cards);
     this.stateValue = result.state; events.push(...result.events);
     this.autoAdvance(events);
@@ -44,8 +45,8 @@ export class BattleSession {
     if (intent.kind === 'END_TURN') return undefined;
     const actor = this.stateValue.combatants[index]!; const cardId = actor.hand[intent.cardIndex];
     if (!Number.isInteger(intent.cardIndex) || !cardId) return 'invalid_card_index';
-    const card = this.cards.get(cardId); if (!card || (intent.row === 'action' ? !card.action : !card.synergy)) return 'row_unavailable';
-    if (actor.energy < (intent.row === 'action' ? card.actionCost : card.synergyCost)) return 'insufficient_resource';
+    const card = this.cards.get(cardId); if (!card || !rowAvailable(card, intent.row)) return 'row_unavailable';
+    if (actor.energy < rowCost(card, intent.row)) return 'insufficient_resource';
     if (intent.targetIndex !== undefined && (!this.stateValue.combatants[intent.targetIndex]?.alive || this.stateValue.combatants[intent.targetIndex]!.team === actor.team)) return 'invalid_target';
     return undefined;
   }

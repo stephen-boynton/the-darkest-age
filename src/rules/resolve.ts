@@ -13,20 +13,29 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
     return { state: draft, events };
   }
 
+  if (draft.phase !== 'MAIN') return { state: draft, events };
   const actor = draft.combatants[draft.activeIndex]!;
   const cardId = actor.hand[intent.cardIndex];
   const card = Number.isInteger(intent.cardIndex) && cardId ? cards.get(cardId) : undefined;
-  const cost = card ? (intent.row === 'action' ? card.actionCost : card.synergyCost) : Infinity;
-  if (!card || (intent.row === 'action' ? !card.action : !card.synergy) || actor.energy < cost) {
+  if (!card || !rowAvailable(card, intent.row) || actor.energy < rowCost(card, intent.row)) {
     return { state: draft, events };
   }
   actor.hand.splice(intent.cardIndex, 1);
-  actor.energy -= cost;
+  actor.energy -= rowCost(card, intent.row);
   const destination: 'discard' | 'exhaust' = intent.row === 'synergy' || card.exhaust ? 'exhaust' : 'discard';
   (destination === 'discard' ? actor.discard : actor.exhaust).push(card.id);
   events.push({ type: 'CardPlayed', combatantIndex: draft.activeIndex, cardId: card.id, row: intent.row, destination });
   if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, events);
   return { state: draft, events };
+}
+
+/** Cost of playing a card in a row; synergy costs are the exhaust-row price. */
+export function rowCost(card: CardDefinition, row: 'action' | 'synergy'): number {
+  return row === 'action' ? card.actionCost : card.synergyCost;
+}
+/** Whether the card defines the given row's play. */
+export function rowAvailable(card: CardDefinition, row: 'action' | 'synergy'): boolean {
+  return row === 'action' ? card.action !== undefined : card.synergy !== undefined;
 }
 
 /** Advances one automatic phase transition: TURN_START -> MAIN, or TURN_END -> next combatant's TURN_START. */
@@ -58,7 +67,7 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
     switch (effect.kind) {
       case 'damage': {
         const target = targetIndex !== undefined ? state.combatants[targetIndex] : undefined;
-        if (!target) break;
+        if (!target || !target.alive) break;
         target.hp -= effect.amount;
         events.push({ type: 'DamageDealt', sourceIndex: state.combatants.indexOf(actor), targetIndex: targetIndex!, amount: effect.amount, blocked: 0 });
         break;
@@ -76,8 +85,9 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
       case 'poison':
       case 'strength':
       case 'frail': {
-        const target = effect.kind === 'poison' && targetIndex !== undefined ? state.combatants[targetIndex] : actor;
-        if (!target) break;
+        // Poison targets enemies; default targeting is resolved by the targeting issue — no-op without an explicit target.
+        const target = effect.kind === 'poison' ? (targetIndex !== undefined ? state.combatants[targetIndex] : undefined) : actor;
+        if (!target || (target !== actor && !target.alive)) break;
         const existing = target.statuses[effect.kind];
         target.statuses[effect.kind] = existing
           ? { amount: existing.amount + effect.amount, duration: Math.max(existing.duration, effect.duration) }
@@ -86,7 +96,7 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
       }
       case 'shieldTeam':
         for (const ally of state.combatants) {
-          if (ally.alive && ally.team === actor.team) {
+          if (ally.alive && ally !== actor && ally.team === actor.team) {
             ally.block += effect.amount;
             events.push({ type: 'BlockGained', targetId: ally.id, amount: effect.amount });
           }

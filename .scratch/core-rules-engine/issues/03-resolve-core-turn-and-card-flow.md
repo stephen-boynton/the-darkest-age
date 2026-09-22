@@ -25,3 +25,7 @@ Implemented with TDD (test/turn-flow.test.ts, 14 tests red→green).
 - Content: `CardDefinition.exhaust?: boolean`, passed through catalog validation; shipped exhausting card `second_wind` added to cards.json.
 
 Commits on the current branch; full suite 37/37, tsc + eslint clean, /code-review run with findings addressed.
+
+## Comments
+
+- /code-review (two axes, fixed point 8fc56c9) verdict: OK with notes. Standards: 3×P2 judgement calls (duplicated row cost/availability conditionals — fixed via shared rowCost/rowAvailable; synergy accepted-but-effectless — correct per SPEC, valid-action surfacing belongs to issue 06; pre-validation auto-advance events dropped — fixed). Spec: 3×P2 (resolve accepted PLAY_CARD outside MAIN — fixed with phase gate + tests; poison without target self-poisoned — now no-op, default targeting deferred to 04; shieldTeam included the source — now excludes it per SPEC). Findings owned by issues 04/05/06 were left to those tickets.

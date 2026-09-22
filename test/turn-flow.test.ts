@@ -153,3 +153,31 @@ test('resolve never mutates the input state', () => {
   assert.deepEqual(s.combatants[0]!.hand, ['attack']);
   assert.equal(s.phase, 'MAIN');
 });
+test('playing a card outside MAIN leaves the state unchanged', () => {
+  for (const phase of ['TURN_START', 'TURN_END'] as const) {
+    const s = state({ phase, combatants: [combatant('a', 0, { hand: ['attack'] })] });
+    const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, cards);
+    assert.deepEqual(result.state, s);
+    assert.deepEqual(result.events, []);
+  }
+});
+
+test('poison without a target is a no-op, not self-poison', () => {
+  const poisoner: [string, CardDefinition] = card('venom', { action: [{ kind: 'poison', amount: 2, duration: 3 }] });
+  const local = new Map(cards); local.set(...poisoner);
+  const s = state({ combatants: [combatant('a', 0, { hand: ['venom'] })] });
+  const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, local);
+  assert.deepEqual(result.state.combatants[0]!.statuses, {});
+});
+
+test('shieldTeam grants block to living teammates but not the source', () => {
+  const shield: [string, CardDefinition] = card('ward', { action: [{ kind: 'shieldTeam', amount: 4 }] });
+  const local = new Map(cards); local.set(...shield);
+  const s = state({ combatants: [combatant('a', 0, { hand: ['ward'] }), combatant('b', 0), combatant('c', 0, { alive: false }), combatant('d', 1)] });
+  s.synergySlots = [null, null, null, null];
+  const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, local);
+  assert.equal(result.state.combatants[0]!.block, 0);
+  assert.equal(result.state.combatants[1]!.block, 4);
+  assert.equal(result.state.combatants[2]!.block, 0);
+  assert.equal(result.state.combatants[3]!.block, 0);
+});
