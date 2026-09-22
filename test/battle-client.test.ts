@@ -56,9 +56,7 @@ function makeHarness(): Harness {
   const clock = new FakeClock();
   const storage = new FakeStorage();
   const client = new BattleClient({
-    serverUrl: 'ws://test:8787',
-    roomId: 'room-1',
-    mode: 'pve',
+    config: { serverUrl: 'ws://test:8787', roomId: 'room-1', mode: 'pve' },
     storage,
     clock,
     socketFactory: url => {
@@ -204,16 +202,19 @@ test('joined, waiting, update, rejected, and error route into client state', () 
   assert.equal(errorState.message, 'boom');
 });
 
-test('the client never imports the rules resolver or session: no local simulation', () => {
-  // Static boundary check over the client source: importing resolve() or
-  // BattleSession would mean simulating the battle in the browser.
+test('the client never imports the rules resolver or session implementation: no local simulation', () => {
+  // Static boundary check over the client source: a value import of resolve()
+  // or BattleSession would mean simulating the battle in the browser. Type-only
+  // imports are excluded: the client consumes types (Intent, BattleView) only.
   const files = ['src/client/battle-client.ts', 'src/client/main.ts'];
   for (const file of files) {
     const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-    const imports = [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)].map(m => m[1]!);
-    assert.ok(imports.length > 0, `${file} should have imports`);
+    const valueImportLines = source.split('\n').filter(line => /^import\s(?!type)/.test(line));
+    const imports = valueImportLines.flatMap(line => [...line.matchAll(/from\s+['"]([^'"]+)['"]/g)].map(m => m[1]!));
+    assert.ok(imports.length > 0, `${file} should have value imports`);
     for (const target of imports) {
-      assert.ok(!/(^|[\\/.])(resolve|battle-session)(\.js)?['"]$/.test(target), `${file} must not import ${target}`);
+      const modulePath = target.replace(/\.js$/, '').replace(/^\.\//, '');
+      assert.ok(!/(^|[\\/.])(resolve|battle-session)$/.test(modulePath), `${file} must not import ${target}`);
     }
   }
 });

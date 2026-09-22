@@ -1,7 +1,9 @@
 import type { Intent, Mode } from '../rules/types.js';
 export type ClientMsg = { t: 'join'; roomId: string; mode: Mode; token?: string } | { t: 'intent'; seq: number; intent: Intent };
 export type ServerMsg = { t: 'joined'; roomId: string; you: number; token: string } | { t: 'waiting'; seatsFilled: number; seatsNeeded: number } | { t: 'update'; events: unknown[]; view: unknown; validActions: unknown[]; ackSeq: number | null; turnMsRemaining: number | null } | { t: 'rejected'; seq: number; reason: string } | { t: 'error'; message: string };
-const roomPattern = /^[\w-]{1,32}$/;
+/** Shared wire-level room-id grammar; the client validates the same URL config. */
+export const roomPattern = /^[\w-]{1,32}$/;
+export const validModes: readonly Mode[] = ['pve', 'coop', 'pvp'];
 const intentRows = new Set(['action', 'synergy']);
 
 /** Structural intent check: malformed intents are rejected before they can reach the Session. */

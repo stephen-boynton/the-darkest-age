@@ -12,7 +12,7 @@
  */
 import type { Intent, Mode } from '../rules/types.js';
 import type { BattleView } from '../session/battle-session.js';
-import type { ServerMsg } from '../net/protocol.js';
+import { roomPattern, validModes, type ServerMsg } from '../net/protocol.js';
 
 // Type-only imports: the client consumes session/rules *types* for rendering
 // and intent shapes, never the resolver or session implementation. Enforced by
@@ -43,8 +43,7 @@ export type ClientSocketFactory = (url: string) => ClientSocket;
 /** Validated URL configuration: which server, room, and mode to join. */
 export interface ClientConfig { serverUrl: string; roomId: string; mode: Mode }
 
-const roomPattern = /^[\w-]{1,32}$/;
-const modes: readonly Mode[] = ['pve', 'coop', 'pvp'];
+const modes = validModes;
 
 /** Reads room, mode, and server URL from a query string (browser: location.search). */
 export function readClientConfig(search: string): ClientConfig {
@@ -78,9 +77,8 @@ export type BattleClientState =
   | { status: 'error'; message: string };
 
 export interface BattleClientOptions {
-  serverUrl: string;
-  roomId: string;
-  mode: Mode;
+  /** Which server, room, and mode to join — the validated URL configuration. */
+  config: ClientConfig;
   storage: TokenStorage;
   clock: ClientClock;
   socketFactory: ClientSocketFactory;
@@ -92,6 +90,7 @@ const RECONNECT_MAX_MS = 8000;
 
 export class BattleClient {
   private readonly options: BattleClientOptions;
+  private readonly config: ClientConfig;
   private state: BattleClientState = { status: 'connecting' };
   private socket: ClientSocket | null = null;
   /** Monotonically increasing intent sequence number for this client. */
@@ -104,6 +103,7 @@ export class BattleClient {
 
   constructor(options: BattleClientOptions) {
     this.options = options;
+    this.config = options.config;
   }
 
   connect(): void {
@@ -129,6 +129,8 @@ export class BattleClient {
   submitIntent(intent: Intent): boolean {
     if (this.presentationLocked) return false;
     if (this.state.status !== 'active') return false;
+    // No live socket (e.g. mid-disconnect): refuse rather than silently drop.
+    if (!this.socket) return false;
     const seq = ++this.nextSeq;
     this.socket?.send(JSON.stringify({ t: 'intent', seq, intent }));
     return true;
@@ -141,8 +143,8 @@ export class BattleClient {
     const socket = this.options.socketFactory(this.joinUrl());
     this.socket = socket;
     socket.onopen = () => {
-      const token = this.options.storage.getItem(TOKEN_KEY_PREFIX + this.options.roomId) ?? undefined;
-      socket.send(JSON.stringify({ t: 'join', roomId: this.options.roomId, mode: this.options.mode, token }));
+      const token = this.options.storage.getItem(TOKEN_KEY_PREFIX + this.config.roomId) ?? undefined;
+      socket.send(JSON.stringify({ t: 'join', roomId: this.config.roomId, mode: this.config.mode, token }));
     };
     socket.onmessage = event => this.onMessage(event.data);
     socket.onclose = () => {
@@ -153,8 +155,8 @@ export class BattleClient {
   }
 
   private joinUrl(): string {
-    const base = this.options.serverUrl.replace(/\/$/, '');
-    return `${base}/room/${this.options.roomId}`;
+    const base = this.config.serverUrl.replace(/\/$/, '');
+    return `${base}/room/${this.config.roomId}`;
   }
 
   /** Capped exponential backoff: 500ms doubling, clamped to 8s. */
@@ -183,7 +185,7 @@ export class BattleClient {
       case 'joined': {
         // The server confirmed our identity: backoff restarts from scratch.
         this.reconnectAttempt = 0;
-        this.options.storage.setItem(TOKEN_KEY_PREFIX + this.options.roomId, message.token);
+        this.options.storage.setItem(TOKEN_KEY_PREFIX + this.config.roomId, message.token);
         this.setState({ status: 'joined', seat: message.you });
         break;
       }

@@ -39,19 +39,22 @@ document.body.append(statusLine, endTurnButton, handRegion);
 
 const config = readClientConfig(window.location.search);
 const client = new BattleClient({
-  serverUrl: config.serverUrl,
-  roomId: config.roomId,
-  mode: config.mode,
+  config,
   storage: window.localStorage,
   clock: { schedule: (fn, delayMs) => window.setTimeout(fn, delayMs) },
   socketFactory: url => {
+    // The adapter forwards every handler property to the real WebSocket, so
+    // BattleClient's handlers fire in the browser, not just in tests.
     const socket = new WebSocket(url);
     return {
       send: data => socket.send(data),
       close: () => socket.close(),
-      onopen: null,
-      onmessage: null,
-      onclose: null
+      get onopen() { return socket.onopen as ((ev?: unknown) => void) | null; },
+      set onopen(handler) { socket.onopen = handler as (ev: unknown) => void; },
+      get onmessage() { return socket.onmessage as ((ev: { data: string }) => void) | null; },
+      set onmessage(handler) { socket.onmessage = handler as (ev: unknown) => void; },
+      get onclose() { return socket.onclose as ((ev?: unknown) => void) | null; },
+      set onclose(handler) { socket.onclose = handler as (ev: unknown) => void; }
     };
   },
   onStateChange: state => render(state)
