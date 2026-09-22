@@ -39,7 +39,7 @@ import {
   isHealthRequest,
   type HealthState
 } from './health.js';
-import { buildStartupBanner, formatStartupFailure } from './startup-diagnostics.js';
+import { buildStartupBanner, formatStartupFailure, buildRoomEntryUrls, buildRoomEntryBanner, DEFAULT_CLIENT_PORT } from './startup-diagnostics.js';
 
 /** The LAN-capable default bind (ticket 01). */
 const WILDCARD_BIND = '0.0.0.0';
@@ -193,6 +193,16 @@ export function startDevServer(deps: DevServerDeps): void {
 
   http.listen(endpoint.port, endpoint.bindHost, () => {
     for (const line of buildStartupBanner(endpoint)) deps.out(line);
+    // Auto-generated, same-room entry URLs (easy local testing): the host URL
+    // for this machine and the LAN URL for a second device. The Vite page
+    // origin (default 5173) is not the server origin, so each URL carries the
+    // explicit ?server= override; room/mode default but are overridable.
+    const { hostUrl, lanUrl } = buildRoomEntryUrls(endpoint, {
+      clientPort: readClientPort(deps.env, deps.err),
+      ...(deps.env['TDA_PLAYTEST_ROOM'] !== undefined ? { room: deps.env['TDA_PLAYTEST_ROOM'] } : {}),
+      ...(deps.env['TDA_PLAYTEST_MODE'] !== undefined ? { mode: deps.env['TDA_PLAYTEST_MODE'] } : {})
+    });
+    for (const line of buildRoomEntryBanner({ hostUrl, lanUrl })) deps.out(line);
   });
   // A synchronous bind failure (possible with injected factories) must stop
   // the startup flow right here: no runtime init, no transport, no ready.
@@ -219,6 +229,22 @@ export function startDevServer(deps: DevServerDeps): void {
     httpServer: http,
     onConnection: conn => handleWsConnection(runtime, conn)
   });
+}
+
+function readClientPort(
+  env: Record<string, string | undefined>,
+  out: (line: string) => void
+): number {
+  const raw = env['TDA_CLIENT_PORT'];
+  if (raw === undefined) return DEFAULT_CLIENT_PORT;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 65535) {
+    out(
+      `[warning] TDA_CLIENT_PORT must be an integer between 1 and 65535, got '${raw}'; using default ${DEFAULT_CLIENT_PORT}`
+    );
+    return DEFAULT_CLIENT_PORT;
+  }
+  return value;
 }
 
 /** Production collaborators for {@link startDevServer}. */

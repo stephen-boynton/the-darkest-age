@@ -223,6 +223,7 @@ const artServingPlugin = (): Plugin => ({
 export default defineConfig({
   plugins: [tailwindcss(), svelte(), APIMiddleware(), artServingPlugin()],
   server: {
+    host: true, // listen on all interfaces so LAN devices can connect
     // Allow serving files from repo root (so art images and data files are reachable)
     fs: {
       allow: [REPO_ROOT]
