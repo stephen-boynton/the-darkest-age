@@ -108,6 +108,7 @@ The session is the intended future home for:
 Current files:
 
 - `src/session/battle-session.ts`
+- `src/session/replay.ts`
 - `src/session/index.ts`
 
 ### Net

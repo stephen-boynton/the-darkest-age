@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBattle, type BattleFactory } from '../src/rules/index.js';
 import type { BattleState, CardDefinition } from '../src/rules/types.js';
-import { BattleSession, replay, type RecordedIntent } from '../src/session/index.js';
+import { BattleSession, replay, type RecordedIntent, type ReplayResult } from '../src/session/index.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
   id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
@@ -57,21 +57,27 @@ const initialBattle = (): BattleState => {
 
 // --- Deterministic replay: same mode, seed, and intent log ---
 
+/** Asserts two replays agree deeply and byte-for-byte on both state and events. */
+const assertReplayEqual = (a: ReplayResult, b: ReplayResult): void => {
+  assert.deepEqual(b.state, a.state);
+  assert.deepEqual(b.events, a.events);
+  assert.equal(JSON.stringify(b.state), JSON.stringify(a.state));
+  assert.equal(JSON.stringify(b.events), JSON.stringify(a.events));
+};
+
 test('two sessions with the same mode, seed, and human intents produce deeply equal final states', () => {
   const a = drive(new BattleSession(initialBattle(), cards));
   const b = drive(new BattleSession(initialBattle(), cards));
   const first = replay(initialBattle(), cards, a);
   const second = replay(initialBattle(), cards, b);
-  assert.deepEqual(second.state, first.state);
+  assertReplayEqual(first, second);
 });
 
 test('the same replay also produces a byte-identical event sequence', () => {
   const intents = drive(new BattleSession(initialBattle(), cards));
   const first = replay(initialBattle(), cards, intents);
   const second = replay(initialBattle(), cards, intents);
-  assert.deepEqual(second.events, first.events);
-  assert.equal(JSON.stringify(second.events), JSON.stringify(first.events));
-  assert.equal(JSON.stringify(second.state), JSON.stringify(first.state));
+  assertReplayEqual(first, second);
 });
 
 test('different seeds shuffle the decks differently while each seed replays identically', () => {
@@ -104,7 +110,7 @@ test('replay coverage reaches deck reshuffle, effects, statuses, targeting, deat
   assert.ok(types.has('CardsDrawn'), 'deck flow (CardsDrawn) exercised');
   assert.ok(events.some(e => e.type === 'TurnStarted' && e.turnNumber > 1), 'turn advancement exercised');
   assert.ok(types.has('BlockGained') && types.has('DamageDealt'), 'effects exercised');
-  assert.ok(state.combatants.some(c => Object.keys(c.statuses).length > 0) || types.has('DamageDealt'), 'status changes exercised');
+  assert.ok(state.combatants.some(c => Object.keys(c.statuses).length > 0), 'status changes exercised');
   assert.ok(intents.some(i => i.intent.kind === 'PLAY_CARD' && i.intent.targetIndex !== undefined), 'targeting exercised');
   assert.ok(types.has('ActorDied'), 'death exercised');
   assert.ok(types.has('BattleEnded'), 'battle completion exercised');
@@ -125,8 +131,7 @@ test('an empty-deck reshuffle replays identically', () => {
   const second = replay(initial, cards, intents);
   assert.ok(first.state.combatants[0]!.deck.length === 2 && first.state.combatants[0]!.discard.length === 0, 'discard was reshuffled into the deck');
   assert.notEqual(first.state.rngState, initial.rngState);
-  assert.deepEqual(second.state, first.state);
-  assert.equal(JSON.stringify(second.events), JSON.stringify(first.events));
+  assertReplayEqual(first, second);
 });
 
 // --- Immutability at the resolve boundary ---
@@ -163,8 +168,7 @@ test('no uncontrolled randomness, wall-clock time, or timers affect results', ()
     const intents = drive(new BattleSession(initialBattle(), cards));
     const first = replay(initialBattle(), cards, intents);
     const second = replay(initialBattle(), cards, intents);
-    assert.deepEqual(second.state, first.state);
-    assert.deepEqual(second.events, first.events);
+    assertReplayEqual(first, second);
     assert.equal(timerArmed, false);
   } finally {
     Math.random = originalRandom;
