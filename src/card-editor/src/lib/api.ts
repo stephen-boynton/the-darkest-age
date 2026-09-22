@@ -4,7 +4,8 @@
 // lives in canonical-store.ts / canonical-deck-store.ts (tickets 01/02);
 // vite.config.ts wires these into dev-server middleware.
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, extname, parse } from 'node:path';
+import { join, extname } from 'node:path';
+import { discoverArtCatalog } from '../../../content/art.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -46,31 +47,17 @@ export function extractExpectedHash(doc: unknown): string | undefined {
 // Art scanning
 // ---------------------------------------------------------------------------
 
+// Art scanning is delegated to the shared, deterministic identifier contract
+// (src/content/art.ts — ticket 03); this wrapper only reads the directory and
+// returns [] for a missing or unreadable directory.
 export function scanArtFamilies(artDir: string): ArtTuple[] {
-	const tuples: ArtTuple[] = [];
 	let entries: string[] = [];
 	try {
 		entries = readdirSync(artDir);
 	} catch {
 		return [];
 	}
-	for (const f of entries) {
-		if (!f.endsWith('_emblem_text_panel.png') || f.includes(' copy')) continue;
-		const name = parse(f).name; // e.g. "Attack_Card_1_emblem_text_panel"
-		const match = name.match(/^(.*?)_(\d+)_emblem_text_panel$/);
-		if (!match) continue;
-		tuples.push({ family: match[1]!, tier: parseInt(match[2]!, 10) });
-	}
-	// Deduplicate by family+tier, then sort by family then tier.
-	const seen = new Set<string>();
-	const unique = tuples.filter((t) => {
-		const key = t.family + '_' + t.tier;
-		if (seen.has(key)) return false;
-		seen.add(key);
-		return true;
-	});
-	unique.sort((a, b) => a.family.localeCompare(b.family) || a.tier - b.tier);
-	return unique;
+	return discoverArtCatalog(entries).selectable;
 }
 
 // ---------------------------------------------------------------------------

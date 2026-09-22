@@ -1,14 +1,17 @@
-// Shared art URL helpers for the card editor UI.
+// Art URL helpers for the card editor UI, built on the shared art-family
+// identifier contract (src/content/art.ts — ticket 03) so the editor and the
+// game client resolve identical URLs for the same family/tier.
+import { cardBackUrl, variantUrl } from '../../../../src/content/art.js';
 
 /** Fallback card image when a card has no art family. */
-export const CARD_BACK_URL = '/art/base_cards/cut/Back_Card_emblem_text_panel.png';
+export const CARD_BACK_URL = cardBackUrl();
 
 export function emblemUrl(family: string, tier: number): string {
-	return `/art/base_cards/cut/${family}_${tier}_emblem_text_panel.png`;
+	return variantUrl(family, tier, 'emblem') ?? CARD_BACK_URL;
 }
 
 export function hoverUrl(family: string, tier: number): string {
-	return `/art/base_cards/cut/${family}_${tier}_text_panel.png`;
+	return variantUrl(family, tier, 'hover') ?? CARD_BACK_URL;
 }
 
 /** Thumbnail URL for a card definition, falling back to the card back. */
