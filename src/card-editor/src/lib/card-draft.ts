@@ -55,6 +55,8 @@ export interface CardDraft {
 	exhaust: boolean;
 	artFamily: string;
 	artTier: number;
+	/** Canonical synergy expiry (turns). */
+	synergyExpires: number;
 	action: ModeDraft;
 	synergy: ModeDraft;
 }
@@ -88,6 +90,7 @@ export function blankCard(firstFamily = ''): CardDraft {
 		exhaust: false,
 		artFamily: firstFamily,
 		artTier: 1,
+		synergyExpires: 1,
 		action: emptyMode(),
 		synergy: emptyMode(),
 	};
@@ -209,7 +212,7 @@ export function draftToCanonicalCard(draft: CardDraft): { card: CanonicalCard; e
 	}
 	if (draft.synergyEnabled) {
 		const effect = effectToCanonical(draft.synergy, 'synergy', errors);
-		if (effect) card.synergy = { effect, expiresAfterTurn: 1 };
+		if (effect) card.synergy = { effect, expiresAfterTurn: draft.synergyExpires };
 	}
 	return { card, errors };
 }
@@ -231,6 +234,7 @@ export function canonicalCardToDraft(card: CanonicalCard): CardDraft {
 	draft.synergyEnabled = synergy !== null;
 	if (synergy) draft.synergy = synergy;
 	draft.synergy.cost = card.synergyCost ?? 1;
+	draft.synergyExpires = card.synergy?.expiresAfterTurn ?? 1;
 	return draft;
 }
 

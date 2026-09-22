@@ -95,6 +95,21 @@ describe('canonicalCardToDraft round-trips', () => {
 		expect(out).toEqual(card)
 	})
 
+	it('preserves expiresAfterTurn', () => {
+		const card: CanonicalCard = {
+			id: 'warding',
+			name: 'Warding',
+			colour: 'blue',
+			actionCost: 1,
+			synergyCost: 1,
+			synergy: { effect: { kind: 'defend', amount: 2 }, expiresAfterTurn: 3 },
+		}
+		const draft = canonicalCardToDraft(card)
+		expect(draft.synergyExpires).toBe(3)
+		const { card: out } = draftToCanonicalCard(draft)
+		expect(out.synergy).toEqual(card.synergy)
+	})
+
 	it('preserves a team shield action', () => {
 		const card: CanonicalCard = {
 			id: 'bulwark',

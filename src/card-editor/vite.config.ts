@@ -23,6 +23,7 @@ import {
 const REPO_ROOT = join(process.cwd(), '../..')
 const CARDS_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'cards.json')
 const DECKS_DIR = join(REPO_ROOT, 'data', 'decks') // ticket 02 migrates decks
+const DECKS_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'decks.json')
 const ART_DIR = join(REPO_ROOT, 'src', 'art')
 
 function emitJSON(res: ServerResponse, status: number, data: unknown) {
@@ -118,7 +119,7 @@ const APIMiddleware = (): Plugin => ({
           emitJSON(res, 400, { status: 'error', error: 'Missing or invalid id' })
           return
         }
-        const result = deleteCanonicalCard(CARDS_FILE, id)
+        const result = deleteCanonicalCard(CARDS_FILE, id, { deckFile: DECKS_FILE })
         emitJSON(res, result.status === 'missing' ? 404 : result.status === 'error' ? 400 : 200, result)
       } catch (e) {
         emitJSON(res, 400, { status: 'error', error: (e as Error).message })

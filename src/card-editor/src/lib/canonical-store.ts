@@ -2,10 +2,10 @@
 // canonical catalog file (src/content/data/cards.json). Node-only: wired into
 // vite.config.ts dev middleware and unit-tested against OS temp directories —
 // never the real src/content/data directory.
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { SaveResult } from './api.js';
 import { isValidId } from './api.js';
+import { hashText, serializeTabIndented } from './content-serialize.js';
 import { validateCanonicalCard, type CanonicalCard } from './canonical-card.js';
 
 export interface CanonicalFileSnapshot {
@@ -21,23 +21,15 @@ export interface CanonicalSaveOptions {
 	expectedHash?: string;
 }
 
-function sha256(text: string): string {
-	return createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
-function serialize(cards: CanonicalCard[]): string {
-	return JSON.stringify(cards, null, '\t') + '\n';
-}
-
 function fileHash(file: string): string {
-	return existsSync(file) ? sha256(readFileSync(file, 'utf-8')) : sha256('');
+	return existsSync(file) ? hashText(readFileSync(file, 'utf-8')) : hashText('');
 }
 
 export function loadCanonicalCards(file: string): CanonicalFileSnapshot {
 	const text = existsSync(file) ? readFileSync(file, 'utf-8') : '[]';
 	const cards = JSON.parse(text);
 	if (!Array.isArray(cards)) throw new Error('Canonical card file must contain a JSON array');
-	return { cards: cards as CanonicalCard[], hash: sha256(text) };
+	return { cards: cards as CanonicalCard[], hash: hashText(text) };
 }
 
 /**
@@ -79,9 +71,9 @@ export function saveCanonicalCard(file: string, card: unknown, opts: CanonicalSa
 	else next.push(card as CanonicalCard);
 
 	try {
-		const text = serialize(next);
+		const text = serializeTabIndented(next);
 		writeFileSync(file, text);
-		return { status: 'saved', id: cardId, hash: sha256(text) };
+		return { status: 'saved', id: cardId, hash: hashText(text) };
 	} catch (e) {
 		return { status: 'error', id: cardId, error: (e as Error).message };
 	}
@@ -90,6 +82,7 @@ export function saveCanonicalCard(file: string, card: unknown, opts: CanonicalSa
 export function deleteCanonicalCard(
 	file: string,
 	id: string,
+	opts: { deckFile?: string } = {},
 ): { status: 'deleted'; hash: string } | { status: 'missing' } | { status: 'error'; error: string } {
 	if (!isValidId(id)) return { status: 'error', error: 'Missing or invalid id' };
 	let current: CanonicalCard[];
@@ -98,12 +91,28 @@ export function deleteCanonicalCard(
 	} catch (e) {
 		return { status: 'error', error: (e as Error).message };
 	}
+	if (!current.some((c) => c.id === id)) return { status: 'missing' };
+	// Guard the catalog invariant: the content catalog requires every deck card
+	// reference to resolve. Refuse to delete a card a deck still uses.
+	if (opts.deckFile && existsSync(opts.deckFile)) {
+		try {
+			const decks = JSON.parse(readFileSync(opts.deckFile, 'utf-8')) as Record<string, string[]>;
+			const users = Object.keys(decks).filter((deckId) => Array.isArray(decks[deckId]) && decks[deckId].includes(id));
+			if (users.length > 0) {
+				return {
+					status: 'error',
+					error: `Card "${id}" is still referenced by deck(s): ${users.join(', ')}. Remove it from those decks first (ticket 02 migrates deck editing)`,
+				};
+			}
+		} catch {
+			// Unreadable deck file: let the deletion proceed; the catalog fails fast at startup.
+		}
+	}
 	const next = current.filter((c) => c.id !== id);
-	if (next.length === current.length) return { status: 'missing' };
 	try {
-		const text = serialize(next);
+		const text = serializeTabIndented(next);
 		writeFileSync(file, text);
-		return { status: 'deleted', hash: sha256(text) };
+		return { status: 'deleted', hash: hashText(text) };
 	} catch (e) {
 		return { status: 'error', error: (e as Error).message };
 	}

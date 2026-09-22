@@ -230,6 +230,11 @@
 		</div>
 
 		{#if prefix === 'synergy'}
+			<div class="mt-3">
+				<label class="block text-xs text-gray-400" for="synergy-expires">Expires after turn</label>
+				<input id="synergy-expires" type="number" class="mt-1 w-24 rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={draft.synergyExpires} min="0" />
+			</div>
+
 			<!-- Conditions editor (synergy only) -->
 			<div class="mt-3">
 				<div class="flex items-center justify-between">

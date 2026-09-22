@@ -53,14 +53,17 @@ export interface CanonicalCard {
 	art_tier?: number;
 }
 
-const UNKNOWN_FIELDS = new Set([
-	'cost',
-	'effect_type',
-	'effect_params',
-	'conditions',
-	'combo_effect',
-	'deck_type',
-	'display_name',
+const CANONICAL_FIELDS = new Set([
+	'id',
+	'name',
+	'colour',
+	'actionCost',
+	'synergyCost',
+	'exhaust',
+	'action',
+	'synergy',
+	'art_family',
+	'art_tier',
 ]);
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -99,8 +102,8 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 	}
 
 	for (const field of Object.keys(card)) {
-		if (UNKNOWN_FIELDS.has(field)) {
-			errors.push(`Unsupported field "${field}": not part of the canonical card contract (see src/content/data/cards.json)`);
+		if (!CANONICAL_FIELDS.has(field)) {
+			errors.push(`Unsupported field "${field}": not part of the canonical card contract (supported: ${[...CANONICAL_FIELDS].join(', ')})`);
 		}
 	}
 
@@ -116,7 +119,9 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 			for (const error of validateCanonicalEffect(effect, `action[${i}]`)) errors.push(error);
 		});
 		if (actionList!.length > 1) {
-			errors.push(`Unsupported field "action": the card editor expresses a single action effect`);
+			errors.push(
+				`The card editor expresses a single action effect; this card has ${actionList!.length}. Edit it in cards.json directly or reduce it to one effect`,
+			);
 		}
 	}
 	if (hasSynergy) {

@@ -77,8 +77,8 @@ describe('validateCanonicalCard', () => {
 		expect(errors.join(' ')).toMatch(/duration/);
 	});
 
-	it('rejects unknown top-level fields with actionable messages', () => {
-		const card = { ...validCard, effect_type: 'attack', conditions: [] } as unknown as CanonicalCard;
+	it('rejects unknown top-level fields (allowlist) with actionable messages', () => {
+		const card = { ...validCard, effect_type: 'attack', conditions: [], art_url: 'x' } as unknown as CanonicalCard;
 		const errors = validateCanonicalCard(card);
 		const text = errors.join(' ');
 		expect(text).toMatch(/effect_type/);
@@ -204,5 +204,18 @@ describe('deleteCanonicalCard', () => {
 		const file = tempFile();
 		writeFileSync(file, JSON.stringify([validCard], null, '\t') + '\n');
 		expect(deleteCanonicalCard(file, 'nope').status).toBe('missing');
+	});
+
+	it('refuses to delete a card still referenced by a deck', () => {
+		const file = tempFile();
+		writeFileSync(file, JSON.stringify([validCard], null, '\t') + '\n');
+		const deckFile = join(dir, 'decks.json');
+		writeFileSync(deckFile, JSON.stringify({ starter: ['fire_bolt'] }, null, '\t') + '\n');
+		const result = deleteCanonicalCard(file, 'fire_bolt', { deckFile });
+		expect(result.status).toBe('error');
+		expect((result as { error: string }).error).toMatch(/fire_bolt/);
+		expect((result as { error: string }).error).toMatch(/starter/);
+		// the card is untouched
+		expect(loadCanonicalCards(file).cards).toHaveLength(1);
 	});
 });

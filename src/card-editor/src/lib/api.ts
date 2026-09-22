@@ -3,7 +3,6 @@
 // OS temp directories in tests — never the real content directory.
 // Canonical CARD saving lives in canonical-store.ts (ticket 01).
 // vite.config.ts wires these into dev-server middleware.
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, extname, parse } from 'node:path';
 
@@ -30,10 +29,7 @@ export interface ArtTuple {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-function sha256(text: string): string {
-	return createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
+import { hashText, serializeTabIndented } from './content-serialize.js';
 // Ids become filenames — reject anything that could escape the content directory.
 export function isValidId(id: unknown): id is string {
 	return typeof id === 'string' && id.length > 0 && !/[/\\]/.test(id) && !id.includes('..');
@@ -60,7 +56,7 @@ export function loadDecks(dir: string): LoadedDeck[] {
 		.map((f) => {
 			try {
 				const text = readFileSync(join(dir, f), 'utf-8');
-				return { deck: JSON.parse(text), hash: sha256(text) };
+				return { deck: JSON.parse(text), hash: hashText(text) };
 			} catch {
 				return null;
 			}
@@ -73,10 +69,6 @@ export function loadDecks(dir: string): LoadedDeck[] {
 // Canonical CARD saving lives in canonical-store.ts (ticket 01); this module
 // keeps only the deck document store until ticket 02 migrates decks.
 // ---------------------------------------------------------------------------
-
-function serialize(value: unknown): string {
-	return JSON.stringify(value, null, '\t') + '\n';
-}
 
 export function saveDeck(dir: string, deck: unknown, expectedHash?: string): SaveResult {
 	const id = (deck as { id?: unknown })?.id;
@@ -93,14 +85,14 @@ function saveDocument(dir: string, id: string, doc: unknown, expectedHash?: stri
 		// Stale-file conflict detection: if the caller loaded a specific version
 		// and the file on disk has changed since, refuse instead of clobbering.
 		if (expectedHash !== undefined && existsSync(path)) {
-			const actual = sha256(readFileSync(path, 'utf-8'));
+			const actual = hashText(readFileSync(path, 'utf-8'));
 			if (actual !== expectedHash) {
 				return { status: 'conflict', id, expectedHash, actualHash: actual };
 			}
 		}
-		const text = serialize(doc);
+		const text = serializeTabIndented(doc);
 		writeFileSync(path, text);
-		return { status: 'saved', id, hash: sha256(text) };
+		return { status: 'saved', id, hash: hashText(text) };
 	} catch (e) {
 		return { status: 'error', id, error: (e as Error).message };
 	}
