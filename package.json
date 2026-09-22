@@ -6,17 +6,21 @@
     "build": "tsc --noEmit",
     "test": "tsx --test test/**/*.test.ts",
     "lint": "eslint .",
+    "dev": "concurrently 'pnpm dev:client' 'pnpm dev:server'",
     "dev:server": "tsx src/server/index.ts",
     "dev:client": "vite"
   },
-  "dependencies": { "ws": "^8.18.0" },
+  "dependencies": {
+    "vite": "^8.3.0",
+    "ws": "^8.18.0"
+  },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "@types/ws": "^8.5.13",
-    "typescript-eslint": "^8.19.0",
+    "concurrently": "^10.0.5",
     "eslint": "^9.17.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vite": "^6.0.7"
+    "typescript-eslint": "^8.19.0"
   }
 }

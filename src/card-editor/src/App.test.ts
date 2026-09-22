@@ -1,0 +1,86 @@
+// App-level component tests for the save-workflow features added in ticket 05
+// (View diff) and ticket 06 (card deletion from the grid with confirmation).
+// fetch and confirm are stubbed so no filesystem access happens.
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from './App.svelte';
+
+vi.mock('./lib/art', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./lib/art')>()),
+	emblemUrl: () => 'stub.png',
+}));
+
+const CARDS_RESPONSE = {
+	cards: [{ id: 'holy_wrath', name: 'Holy Wrath', colour: 'red', actionCost: 1, synergyCost: 1, exhaust: false }],
+	hash: 'abc123',
+};
+
+const respond = (status: number, body: unknown) =>
+	new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+let fetchCalls: { url: string; init?: RequestInit }[];
+
+beforeEach(() => {
+	fetchCalls = [];
+	vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+		fetchCalls.push({ url, init });
+		if (init?.method === 'POST' && String(url).includes('delete-card')) return respond(200, { status: 'deleted', hash: 'def456' });
+		if (String(url).includes('/api/decks')) return respond(200, []);
+		if (String(url).includes('/api/art-families')) return respond(200, []);
+		if (String(url).includes('/api/cards')) return respond(200, CARDS_RESPONSE);
+		return respond(400, { error: 'unexpected fetch in test: ' + url });
+	}));
+});
+
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+});
+
+describe('card grid deletion (ticket 06)', () => {
+	it('confirming deletes via /api/delete-card and refreshes', async () => {
+		vi.stubGlobal('confirm', vi.fn(() => true));
+		render(App);
+		const button = await screen.findByTestId('delete-card-holy_wrath');
+		fireEvent.click(button);
+		expect(confirm).toHaveBeenCalledWith(
+			"Delete 'Holy Wrath'? This removes it from cards.json and cannot be undone."
+		);
+		expect(fetchCalls.some((c) => c.url.includes('delete-card'))).toBe(true);
+		// grid refreshed: a second /api/cards fetch after the delete
+		await waitFor(() => expect(fetchCalls.filter((c) => String(c.url).includes('/api/cards')).length).toBe(2));
+	});
+
+	it('cancelling makes no delete request', async () => {
+		vi.stubGlobal('confirm', vi.fn(() => false));
+		render(App);
+		fireEvent.click(await screen.findByTestId('delete-card-holy_wrath'));
+		expect(fetchCalls.some((c) => c.url.includes('delete-card'))).toBe(false);
+	});
+});
+
+describe('card list reachability (view-state routing)', () => {
+	it('renders the card grid on initial load', async () => {
+		render(App);
+		expect(await screen.findByTestId('delete-card-holy_wrath')).toBeTruthy();
+		expect(screen.queryByTestId('deck-error-banner')).toBeNull();
+	});
+});
+
+describe('View diff link (ticket 05)', () => {
+	it('shows a diff panel when a card is edited and the link is toggled', async () => {
+		render(App);
+		fireEvent.click(await screen.findByTestId('delete-card-holy_wrath').then((el) => {
+			// open the card editor via the card thumbnail (first button inside the tile)
+			const tile = el.closest('div.group')!;
+			return tile.querySelector('button') as HTMLElement;
+		}));
+		await waitFor(() => expect(screen.getByLabelText(/Name/i)).toBeTruthy());
+		expect(screen.queryByTestId('view-diff')).toBeNull(); // not dirty yet
+		fireEvent.input(screen.getByLabelText(/Name/i), { target: { value: 'Holy Wrath!' } });
+		await waitFor(() => expect(screen.getByTestId('view-diff')).toBeTruthy());
+		fireEvent.click(screen.getByTestId('view-diff'));
+		await waitFor(() => expect(screen.getByTestId('diff-panel')).toBeTruthy());
+		expect(screen.getByTestId('diff-panel').textContent).toContain('Holy Wrath!');
+	});
+});

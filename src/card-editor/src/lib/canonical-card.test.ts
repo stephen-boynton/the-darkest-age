@@ -1,0 +1,208 @@
+// Tests for the canonical card round trip (ticket 01).
+// The canonical card contract is the one src/content/catalog.ts consumes from
+// src/content/data/cards.json. All filesystem tests run against OS temp dirs —
+// never the real src/content/data directory.
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { validateCanonicalCard, type CanonicalCard } from './canonical-card';
+import { deleteCanonicalCard, loadCanonicalCards, saveCanonicalCard } from './canonical-store';
+
+let dir: string;
+
+afterEach(() => {
+	if (dir) rmSync(dir, { recursive: true, force: true });
+	dir = '';
+});
+
+function tempFile(name = 'cards.json'): string {
+	dir = mkdtempSync(join(tmpdir(), 'canonical-cards-'));
+	return join(dir, name);
+}
+
+const validCard: CanonicalCard = {
+	id: 'fire_bolt',
+	name: 'Fire Bolt',
+	colour: 'red',
+	actionCost: 1,
+	synergyCost: 1,
+	action: [{ kind: 'damage', amount: 6 }],
+};
+
+describe('validateCanonicalCard', () => {
+	it('accepts a valid card with no errors', () => {
+		expect(validateCanonicalCard(validCard)).toEqual([]);
+	});
+
+	it('accepts a synergy-only canonical card', () => {
+		const card: CanonicalCard = {
+			id: 'ember',
+			name: 'Ember',
+			colour: 'red',
+			actionCost: 1,
+			synergyCost: 1,
+			synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 },
+		};
+		expect(validateCanonicalCard(card)).toEqual([]);
+	});
+
+	it('rejects duplicate ids with an actionable message', () => {
+		const errors = validateCanonicalCard(validCard, new Set(['fire_bolt']));
+		expect(errors).toHaveLength(1);
+		expect(errors[0]).toMatch(/duplicate/i);
+		expect(errors[0]).toContain('fire_bolt');
+	});
+
+	it('rejects missing required fields with actionable messages', () => {
+		const errors = validateCanonicalCard({ id: 'x', name: '', colour: '', actionCost: 'one' } as unknown);
+		const text = errors.join('\n');
+		expect(text).toMatch(/name/i);
+		expect(text).toMatch(/colour/i);
+		expect(text).toMatch(/actionCost/i);
+		expect(text).toMatch(/synergyCost/i);
+	});
+
+	it('rejects unsupported effect kinds naming the supported set', () => {
+		const card = { ...validCard, action: [{ kind: 'summon', amount: 2 }] } as unknown as CanonicalCard;
+		const errors = validateCanonicalCard(card);
+		expect(errors.join(' ')).toMatch(/summon/);
+		expect(errors.join(' ')).toMatch(/damage/); // supported kinds listed
+	});
+
+	it('rejects negative amounts and durations', () => {
+		const card = { ...validCard, action: [{ kind: 'poison', amount: -1, duration: -2 }] } as unknown as CanonicalCard;
+		const errors = validateCanonicalCard(card);
+		expect(errors.join(' ')).toMatch(/amount/);
+		expect(errors.join(' ')).toMatch(/duration/);
+	});
+
+	it('rejects unknown top-level fields with actionable messages', () => {
+		const card = { ...validCard, effect_type: 'attack', conditions: [] } as unknown as CanonicalCard;
+		const errors = validateCanonicalCard(card);
+		const text = errors.join(' ');
+		expect(text).toMatch(/effect_type/);
+		expect(text).toMatch(/conditions/);
+	});
+
+	it('rejects a card with neither action nor synergy', () => {
+		const errors = validateCanonicalCard({ ...validCard, action: undefined });
+		expect(errors.join(' ')).toMatch(/action|synergy/i);
+	});
+
+	it('rejects unsafe ids', () => {
+		const errors = validateCanonicalCard({ ...validCard, id: '../evil' });
+		expect(errors.join(' ')).toMatch(/id/i);
+	});
+
+	it('rejects unsupported colours with the supported list', () => {
+		const errors = validateCanonicalCard({ ...validCard, colour: 'mauve' });
+		expect(errors.join(' ')).toMatch(/mauve/);
+		expect(errors.join(' ')).toMatch(/red/);
+	});
+});
+
+describe('saveCanonicalCard / loadCanonicalCards round trip', () => {
+	it('saves a new card into an existing catalog file and reloads it intact', () => {
+		const file = tempFile();
+		writeFileSync(file, JSON.stringify([validCard], null, '\t') + '\n');
+		const loaded = loadCanonicalCards(file);
+		const next: CanonicalCard = {
+			id: 'mend',
+			name: 'Mend',
+			colour: 'green',
+			actionCost: 1,
+			synergyCost: 2,
+			synergy: { effect: { kind: 'heal', amount: 5 }, expiresAfterTurn: 1 },
+			art_family: 'Heal_Card',
+			art_tier: 2,
+		};
+		const result = saveCanonicalCard(file, next, { mode: 'create', expectedHash: loaded.hash });
+		expect(result.status).toBe('saved');
+		const reloaded = loadCanonicalCards(file);
+		expect(reloaded.cards).toHaveLength(2);
+		expect(reloaded.cards[1]).toEqual(next);
+		expect(reloaded.hash).toBe((result as { hash: string }).hash);
+	});
+
+	it('returns a deterministic error result (not a throw) for validation failures', () => {
+		const file = tempFile();
+		const bad = { ...validCard, id: '' };
+		const result = saveCanonicalCard(file, bad);
+		expect(result.status).toBe('error');
+		expect((result as { error: string }).error).toMatch(/id/i);
+		expect(existsSync(file)).toBe(false); // nothing written
+	});
+
+	it('rejects creating a card with a duplicate id with an actionable error', () => {
+		const file = tempFile();
+		writeFileSync(file, JSON.stringify([validCard], null, '\t') + '\n');
+		const result = saveCanonicalCard(file, validCard, { mode: 'create' });
+		expect(result.status).toBe('error');
+		expect((result as { error: string }).error).toMatch(/duplicate/i);
+	});
+
+	it('upserts an existing card in place, preserving order', () => {
+		const file = tempFile();
+		const other: CanonicalCard = { ...validCard, id: 'zzz', name: 'Zed' };
+		writeFileSync(file, JSON.stringify([validCard, other], null, '\t') + '\n');
+		const edited: CanonicalCard = { ...validCard, name: 'Fire Bolt II', actionCost: 2 };
+		const result = saveCanonicalCard(file, edited, { mode: 'upsert' });
+		expect(result.status).toBe('saved');
+		const reloaded = loadCanonicalCards(file);
+		expect(reloaded.cards).toHaveLength(2);
+		expect(reloaded.cards[0]).toEqual(edited);
+		expect(reloaded.cards[1]).toEqual(other);
+	});
+
+	it('detects a stale expected hash and returns a conflict result', () => {
+		const file = tempFile();
+		writeFileSync(file, JSON.stringify([validCard], null, '\t') + '\n');
+		const before = loadCanonicalCards(file).hash;
+		// External modification behind the editor's back
+		writeFileSync(file, JSON.stringify([validCard, { ...validCard, id: 'other' }], null, '\t') + '\n');
+		const result = saveCanonicalCard(file, { ...validCard, name: 'Edited' }, { mode: 'upsert', expectedHash: before });
+		expect(result.status).toBe('conflict');
+		const conflict = result as { expectedHash: string; actualHash: string };
+		expect(conflict.expectedHash).toBe(before);
+		expect(conflict.actualHash).not.toBe(before);
+		// The external edit was not clobbered
+		expect(loadCanonicalCards(file).cards).toHaveLength(2);
+	});
+
+	it('returns the same conflict result on repeated calls (deterministic)', () => {
+		const file = tempFile();
+		writeFileSync(file, JSON.stringify([validCard], null, '\t') + '\n');
+		const before = loadCanonicalCards(file).hash;
+		writeFileSync(file, JSON.stringify([], null, '\t') + '\n');
+		const a = saveCanonicalCard(file, validCard, { mode: 'create', expectedHash: before });
+		const b = saveCanonicalCard(file, validCard, { mode: 'create', expectedHash: before });
+		expect(a).toEqual(b);
+	});
+
+	it('writes only the canonical file — no parallel editor-only data directory', () => {
+		const file = tempFile();
+		writeFileSync(file, JSON.stringify([validCard], null, '\t') + '\n');
+		const before = readFileSync(file, 'utf-8');
+		saveCanonicalCard(file, { ...validCard, name: 'Edited' }, { mode: 'upsert' });
+		// Temp dir contains exactly one file: the canonical cards.json
+		expect(readdirSync(dir)).toEqual(['cards.json']);
+		expect(readFileSync(file, 'utf-8')).not.toBe(before);
+	});
+});
+
+describe('deleteCanonicalCard', () => {
+	it('removes the card and returns the new hash', () => {
+		const file = tempFile();
+		writeFileSync(file, JSON.stringify([validCard], null, '\t') + '\n');
+		const result = deleteCanonicalCard(file, 'fire_bolt');
+		expect(result.status).toBe('deleted');
+		expect(loadCanonicalCards(file).cards).toEqual([]);
+	});
+
+	it('returns missing for an unknown id', () => {
+		const file = tempFile();
+		writeFileSync(file, JSON.stringify([validCard], null, '\t') + '\n');
+		expect(deleteCanonicalCard(file, 'nope').status).toBe('missing');
+	});
+});

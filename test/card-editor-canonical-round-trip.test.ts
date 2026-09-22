@@ -1,0 +1,79 @@
+// Ticket 01: canonical card round trip — editor save → catalog load.
+// A card written through the card editor's canonical save seam must load
+// through the game's content catalog validation with no conversion step.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { loadCanonicalCards, saveCanonicalCard } from '../src/card-editor/src/lib/canonical-store.js';
+import { validateContent, type RawContent } from '../src/content/catalog.js';
+import type { Mode } from '../src/rules/types.js';
+
+const BASE: RawContent = {
+	cards: [
+		{
+			id: 'attack',
+			name: 'Attack',
+			colour: 'red',
+			actionCost: 1,
+			synergyCost: 1,
+			action: [{ kind: 'damage', amount: 6 }],
+		},
+	],
+	decks: { starter: ['attack'] },
+	modes: {
+		pve: [{ id: 'hero', name: 'Hero', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'starter' }],
+		coop: [],
+		pvp: [],
+	} as unknown as RawContent['modes'],
+};
+
+function minimalContent(cards: unknown): RawContent {
+	// Fill all modes with valid single-combatant specs using the starter deck.
+	const modes: Record<Mode, Array<Record<string, unknown>>> = {
+		pve: [{ id: 'a', name: 'A', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'starter' }],
+		coop: [{ id: 'b', name: 'B', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'starter' }],
+		pvp: [{ id: 'c', name: 'C', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'starter' }],
+	};
+	return { ...(BASE as RawContent), cards: cards as RawContent['cards'], modes: modes as unknown as RawContent['modes'] };
+}
+
+test('editor-saved card loads through validateContent with identity, costs, colour, actions, synergy and art metadata intact', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'round-trip-'));
+	try {
+		const file = join(dir, 'cards.json');
+		writeFileSync(file, JSON.stringify(BASE.cards, null, '\t') + '\n');
+
+		// The editor saves a new card straight into the canonical catalog file.
+		const canonicalCard = {
+			id: 'storm_banner',
+			name: 'Storm Banner',
+			colour: 'blue',
+			actionCost: 2,
+			synergyCost: 1,
+			synergy: { effect: { kind: 'shieldTeam', amount: 4 }, expiresAfterTurn: 1 },
+			art_family: 'Thunder_Card',
+			art_tier: 3,
+		};
+		const saved = saveCanonicalCard(file, canonicalCard, { mode: 'create' });
+		assert.equal(saved.status, 'saved');
+
+		// The game catalog loads the same file — no conversion step.
+		const { cards } = loadCanonicalCards(file);
+		const validated = validateContent(minimalContent(cards));
+		const card = validated.cards.find((c) => c.id === 'storm_banner');
+		assert.ok(card, 'saved card is present in the validated catalog');
+		assert.equal(card.name, 'Storm Banner');
+		assert.equal(card.colour, 'blue');
+		assert.equal(card.actionCost, 2);
+		assert.equal(card.synergyCost, 1);
+		assert.deepEqual(card.synergy, { effect: { kind: 'shieldTeam', amount: 4 }, expiresAfterTurn: 1 });
+		// Art metadata survives the round trip on the raw canonical entry.
+		const raw = JSON.parse(readFileSync(file, 'utf-8')).find((c: { id: string }) => c.id === 'storm_banner');
+		assert.equal(raw.art_family, 'Thunder_Card');
+		assert.equal(raw.art_tier, 3);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
