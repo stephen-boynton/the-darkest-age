@@ -91,10 +91,10 @@ test('the authoritative view commits only after the final event finishes playing
 
   clock.advance(400);
   assert.equal(commits.length, 0, 'first event played, batch still animating');
-  clock.advance(399);
-  assert.equal(commits.length, 0, 'final event not yet finished');
-  clock.advance(1);
-  assert.equal(commits.length, 1, 'commit fires as the final event interval completes');
+  clock.advance(400);
+  assert.equal(commits.length, 0, 'final event played, its window has not elapsed');
+  clock.advance(400);
+  assert.equal(commits.length, 1, "commit fires as the final event's playback window completes");
   assert.deepEqual(commits[0]!.events, [{ type: 'DamageDealt' }, { type: 'BlockGained' }]);
   assert.deepEqual(commits[0]!.view, { activeIndex: 0 });
   assert.equal(commits[0]!.ackSeq, 3);
@@ -105,7 +105,7 @@ test('the committed view is the server payload by reference — never re-derived
   const { animator, clock, commits } = makeHarness();
   const view = { activeIndex: 1, combatants: [{ hp: 10 }] };
   animator.applyUpdate(update([{ type: 'DamageDealt' }], { view }));
-  clock.advance(400);
+  clock.advance(800);
   assert.equal(commits[0]!.view, view, 'same object reference');
 });
 
@@ -119,9 +119,9 @@ test('input is reported locked while a batch animates and available again after 
   assert.equal(animator.isInputLocked(), true, 'locked from the moment the batch starts');
   clock.advance(400);
   assert.equal(animator.isInputLocked(), true, 'first event played, batch still animating');
-  clock.advance(399);
-  assert.equal(animator.isInputLocked(), true, 'still locked while animating');
-  clock.advance(1);
+  clock.advance(400);
+  assert.equal(animator.isInputLocked(), true, 'final event played, its window has not elapsed');
+  clock.advance(400);
   assert.equal(animator.isInputLocked(), false, 'available after the batch commits');
   assert.equal(animator.isInputLocked(), false, 'stays available once idle');
 
@@ -142,7 +142,7 @@ test('empty updates never lock input and commit immediately with no fake animati
   assert.equal(commits.length, 1, 'still exactly one commit');
 });
 
-test('an empty update commits immediately even while another batch is animating? — no: it queues behind it', () => {
+test('an empty update queues behind an animating batch and commits right after it', () => {
   const { animator, clock, commits } = makeHarness(400);
   animator.applyUpdate(update([{ type: 'DamageDealt' }]));
   animator.applyUpdate(update([]));
@@ -161,18 +161,22 @@ test('successive updates queue: the second batch plays only after the first comm
 
   clock.advance(400);
   assert.deepEqual(played.map(p => p.event), [{ type: 'DamageDealt', amount: 5 }], 'first batch event plays at its own interval');
-  assert.equal(commits.length, 1, 'the single-event batch commits when its final event finishes');
+  assert.equal(commits.length, 0, 'the final event has not finished playing yet');
   assert.equal(played.length, 1, 'the second batch has not started playing yet');
+  clock.advance(400);
+  assert.equal(commits.length, 1, 'the first batch commits once its final event has finished playing');
+  assert.equal(played.length, 1);
   clock.advance(400);
   assert.deepEqual(played.map(p => p.event), [
     { type: 'DamageDealt', amount: 5 },
     { type: 'Healed', amount: 5 }
   ], 'second batch plays only after the first finished');
+  clock.advance(400);
   assert.equal(commits.length, 2, 'both batches have committed in order');
   assert.equal(commits[1]!.ackSeq, 4);
 });
 
-test('queued batches later than the animating one can be superseded: only the newest view wins per batch, and three batches play strictly in order', () => {
+test('queued batches play strictly in FIFO order, including one queued behind an empty batch', () => {
   const { animator, clock, commits } = makeHarness(400);
   animator.applyUpdate(update([{ type: 'A' }], { ackSeq: 1 }));
   animator.applyUpdate(update([{ type: 'B' }, { type: 'C' }], { ackSeq: 2 }));
@@ -181,8 +185,26 @@ test('queued batches later than the animating one can be superseded: only the ne
   clock.advance(400);
   clock.advance(400);
   clock.advance(400);
+  clock.advance(400);
+  clock.advance(400);
   assert.deepEqual(commits.map(c => c.ackSeq), [1, 2, 3], 'FIFO commit order across queued batches');
   assert.equal(clock.pending(), 0, 'no timers leak after the queue drains');
+});
+
+test('a non-empty batch queued behind an empty one still plays and input stays locked until it commits', () => {
+  const { animator, clock, played, commits, locks } = makeHarness(400);
+  animator.applyUpdate(update([{ type: 'DamageDealt' }], { ackSeq: 1 }));
+  animator.applyUpdate(update([], { ackSeq: 2 }));
+  animator.applyUpdate(update([{ type: 'Healed' }], { ackSeq: 3 }));
+
+  clock.advance(800);
+  assert.deepEqual(commits.map(c => c.ackSeq), [1, 2], 'animating batch commits, then the empty one');
+  assert.equal(animator.isInputLocked(), true, 'still locked: the third batch is now playing');
+  clock.advance(800);
+  assert.deepEqual(played.map(p => p.event), [{ type: 'DamageDealt' }, { type: 'Healed' }]);
+  assert.deepEqual(commits.map(c => c.ackSeq), [1, 2, 3], 'the third batch was not stranded');
+  assert.equal(animator.isInputLocked(), false, 'input unlocks only after the last batch commits');
+  assert.deepEqual(locks, [true, false], 'exactly one lock cycle across all three batches');
 });
 
 // --- event exposure without state mutation ---
@@ -192,7 +214,7 @@ test('event playback exposes each event with its batch position for logs and eff
   animator.applyUpdate(update([{ type: 'DamageDealt' }, { type: 'ActorDied' }]));
   animator.applyUpdate(update([{ type: 'TurnStarted' }], { ackSeq: 2 }));
 
-  clock.advance(1200);
+  clock.advance(1600);
   assert.deepEqual(played, [
     { event: { type: 'DamageDealt' }, index: 0, batchIndex: 0 },
     { event: { type: 'ActorDied' }, index: 1, batchIndex: 0 },
@@ -211,13 +233,14 @@ test('the animator exposes the currently playing event without letting playback 
   assert.equal(current!.event, event, 'same reference, read-only exposure');
   assert.equal(animator.currentEvent(), current, 'stable until the next event starts');
   clock.advance(400);
+  clock.advance(400);
   assert.equal(animator.currentEvent(), null, 'batch finished: nothing is playing');
 });
 
 test('reset drops the queue and any animating batch, returning to idle with unlocked input', () => {
   const { animator, clock, commits } = makeHarness(400);
   animator.applyUpdate(update([{ type: 'DamageDealt' }]));
-animator.applyUpdate(update([{ type: 'Healed' }]));
+  animator.applyUpdate(update([{ type: 'Healed' }]));
   animator.reset();
 
   assert.equal(animator.isInputLocked(), false);

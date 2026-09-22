@@ -81,10 +81,9 @@ export class EventBatchAnimator {
     return this.locked;
   }
 
-  /** The event currently playing, if any; exposed read-only for feedback overlays. */
-  /** The event currently playing, if any; exposed read-only for feedback overlays. */
   private current: PlayedEvent | null = null;
 
+  /** The event currently playing, if any; exposed read-only for feedback overlays. */
   currentEvent(): PlayedEvent | null {
     return this.current;
   }
@@ -134,32 +133,42 @@ export class EventBatchAnimator {
     this.timerId = null;
     const playing = this.playing;
     if (!playing) return;
+    const events = playing.batch.update.events;
+    if (playing.index >= events.length - 1) {
+      // The final event's playback window has elapsed: the authoritative view
+      // commits now, then the next queued batch starts (input unlocks only
+      // when nothing else is waiting).
+      this.playing = null;
+      this.current = null;
+      this.commit(playing.batch);
+      this.drainQueue();
+      return;
+    }
     const index = playing.index + 1;
-    const event = playing.batch.update.events[index]!;
+    const event = events[index]!;
     playing.index = index;
     this.current = { event, index, batchIndex: playing.batch.batchIndex };
     this.onEventPlayed?.(this.current);
-    if (index < playing.batch.update.events.length - 1) {
+    this.scheduleNextEvent();
+  }
+
+  /** Starts the next queued batch, committing empty batches inline; unlocks
+   *  input only when the queue is exhausted. */
+  private drainQueue(): void {
+    for (;;) {
+      const next = this.queue.shift();
+      if (!next) {
+        this.unlockInput();
+        return;
+      }
+      if (next.update.events.length === 0) {
+        this.commit(next);
+        continue;
+      }
+      this.playing = { batch: next, index: -1 };
       this.scheduleNextEvent();
       return;
     }
-    // Final event finished: commit the authoritative view, then start the
-    // next queued batch if one is waiting.
-    this.playing = null;
-    this.current = null;
-    this.commit(playing.batch);
-    const next = this.queue.shift();
-    if (!next) {
-      this.unlockInput();
-      return;
-    }
-    if (next.update.events.length === 0) {
-      this.commit(next);
-      this.unlockInput();
-      return;
-    }
-    this.playing = { batch: next, index: -1 };
-    this.scheduleNextEvent();
   }
 
   private commit(batch: QueuedBatch): void {

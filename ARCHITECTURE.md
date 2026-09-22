@@ -181,6 +181,8 @@ The current client bootstrap creates a device-pixel-ratio-aware full-window canv
 Current files:
 
 - `src/client/main.ts`
+- `src/client/battle-client.ts` — WebSocket client (ticket 04): connection, reconnect backoff, seat-token handling, and the intent loop over injected collaborators
+- `src/client/event-batch-animator.ts` — event-batch animator (ticket 05): pure presentation sequencing of authoritative update batches — ordered event playback with fixed injectable timing, delayed view commits, and input locking; playback exposure feeds logs/feedback without mutating battle state
 - `src/client/card-art.ts` — card-art presentation seam (ticket 05): pure resolution of server-provided card metadata to art URLs via the shared `src/content/art.ts` contract; unusable metadata degrades to the card-back fallback
 - `src/client/card-view.ts` — accessible DOM card views (hand list + card buttons) built from server metadata and resolved URLs; image-load failures swap to the card back exactly once
 
@@ -188,15 +190,11 @@ The seam never calls the rules resolver, reads no filesystem, and invents no car
 
 The following presentation infrastructure remains to be implemented:
 
-- WebSocket client and reconnect backoff
-- Session-storage token handling
-- Server update animator
-- Delayed view commits after event batches
 - Enemy, ally, synergy, and hand panels
 - Card selection and targeting mode
 - Valid-action affordances
-- Event log and floating damage numbers
-- End-turn controls
+- Floating damage numbers and effect overlays (the animator's playback exposure already provides the event stream for these)
+- Canvas battle presentation
 
 ## Core Domain Seams
 
