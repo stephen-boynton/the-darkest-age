@@ -12,7 +12,7 @@
  */
 import type { ClientSocket, ClientSocketFactory } from './battle-client.js';
 import type { ServerMsg } from '../net/protocol.js';
-import { classifyHttpProbe, describeFailure, hostOf, type ConnectionFailureKind, type HttpProbeResult } from './connection-diagnostics.js';
+import { classifyEndpointFailure, type ConnectionFailureKind, type HttpProbeResult } from './connection-diagnostics.js';
 
 /** Client-visible player session lifecycle. */
 export type PlayerSessionState =
@@ -118,22 +118,10 @@ export class PlayerSessionClient {
       if (this.stopped) return;
       if (heardFromServer || reportedFailure) return;
       reportedFailure = true;
-      void this.reportEndpointFailure();
+      void classifyEndpointFailure(this.options.httpProbe, this.options.serverUrl).then(({ kind, message }) =>
+        this.setState({ status: 'connection-failed', kind, message })
+      );
     };
-  }
-
-  /**
-   * The transport died before the server said anything: probe the game's
-   * HTTP health endpoint (ticket 02) to classify why, and surface an
-   * actionable player-readable diagnostic. No identity mutation is sent
-   * before transport readiness, so session state stays untouched.
-   */
-  private async reportEndpointFailure(): Promise<void> {
-    const address = hostOf(this.options.serverUrl);
-    const kind = this.options.httpProbe
-      ? classifyHttpProbe(await this.options.httpProbe())
-      : 'ws-endpoint-unavailable';
-    this.setState({ status: 'connection-failed', kind, message: describeFailure(kind, address) });
   }
 
   /** Routes one authoritative identity message into client state. */

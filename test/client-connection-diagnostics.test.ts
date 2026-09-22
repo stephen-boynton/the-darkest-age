@@ -229,7 +229,8 @@ test('battle client: application-level room rejection is reported without touchi
   h.sockets[0]!.onopen?.();
   h.sockets[0]!.onmessage?.({ data: JSON.stringify({ t: 'identity_error', reason: 'credential_rejected', message: 'credential rejected' }) });
   const errored = h.states.at(-1) as Extract<BattleClientState, { status: 'error' }>;
-  assert.equal(errored.message, 'credential rejected');
+  // Application-level rejection is a classified diagnostic (ticket 05).
+  assert.match(errored.message, /server refused the connection: credential rejected/);
   // No intent was ever sent — there was no active battle state to mutate.
   assert.equal(h.sockets[0]!.sent.some(m => m.includes('"intent"')), false);
   assert.equal(h.storage.getItem(TOKEN_KEY_PREFIX + 'testroom1'), null);

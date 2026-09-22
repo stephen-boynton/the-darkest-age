@@ -191,6 +191,7 @@ Current files:
 
 - `src/client/main.ts`
 - `src/client/battle-client.ts` — WebSocket client (ticket 04): connection, reconnect backoff, seat-token handling, and the intent loop over injected collaborators
+- `src/client/connection-diagnostics.ts` — connection diagnostics (ticket 05): pure classification of transport failures into server-unavailable / http-page-unavailable / ws-endpoint-unavailable / room-rejected via the injected HTTP health probe, with player-readable internals-free messages
 - `src/client/event-batch-animator.ts` — event-batch animator (ticket 05): pure presentation sequencing of authoritative update batches — ordered event playback with fixed injectable timing, delayed view commits, and input locking; playback exposure feeds logs/feedback without mutating battle state
 - `src/client/battle-screen.ts` — battle screen presentation (ticket 06): turn header, enemy/ally panels, synergy strip, hand with per-row valid-action affordances and disabled reasons, targeting mode with tap-to-cancel, end-turn control, event log, and floating damage/effect numbers; every intent leaves through one callback and input is ignored while the animator holds the presentation lock
 - `src/client/card-art.ts` — card-art presentation seam (ticket 05): pure resolution of server-provided card metadata to art URLs via the shared `src/content/art.ts` contract; unusable metadata degrades to the card-back fallback

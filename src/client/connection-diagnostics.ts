@@ -71,16 +71,15 @@ export type HttpFetch = (url: string) => Promise<{ status: number; body: string 
  * documented health contract (ticket 02) — never for internals.
  */
 export async function probeGameHealth(fetchImpl: HttpFetch, healthUrl: string): Promise<HttpProbeResult> {
-  let status: number;
   let body: string;
   try {
-    ({ status, body } = await fetchImpl(healthUrl));
+    ({ body } = await fetchImpl(healthUrl));
   } catch {
     return { reachable: false, gameHealth: false };
   }
   try {
     const parsed = JSON.parse(body) as { service?: unknown };
-    return { reachable: status > 0, gameHealth: parsed.service === 'the-darkest-age' };
+    return { reachable: true, gameHealth: parsed.service === 'the-darkest-age' };
   } catch {
     return { reachable: true, gameHealth: false };
   }
@@ -107,4 +106,25 @@ export function hostOf(serverUrl: string): string {
   } catch {
     return serverUrl;
   }
+}
+
+/**
+ * Shared endpoint-failure classification used by both clients (ticket 05):
+ * runs the optional HTTP health probe and turns its result plus the known
+ * server address into one failure kind and one player-readable message.
+ * A missing or failing probe falls back to ws-endpoint-unavailable — the
+ * transport clearly failed; the HTTP-side cause is then unknown.
+ */
+export async function classifyEndpointFailure(
+  httpProbe: (() => Promise<HttpProbeResult>) | undefined,
+  serverUrl: string
+): Promise<{ kind: ConnectionFailureKind; message: string }> {
+  const address = hostOf(serverUrl);
+  let kind: ConnectionFailureKind;
+  try {
+    kind = httpProbe ? classifyHttpProbe(await httpProbe()) : 'ws-endpoint-unavailable';
+  } catch {
+    kind = 'ws-endpoint-unavailable';
+  }
+  return { kind, message: describeFailure(kind, address) };
 }

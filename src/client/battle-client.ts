@@ -13,7 +13,7 @@
 import type { Intent, Mode } from '../rules/types.js';
 import type { BattleView } from '../session/battle-session.js';
 import { roomPattern, validModes, type ServerMsg } from '../net/protocol.js';
-import { classifyHttpProbe, describeFailure, hostOf, type ConnectionFailureKind, type HttpProbeResult } from './connection-diagnostics.js';
+import { classifyEndpointFailure, describeFailure, type ConnectionFailureKind, type HttpProbeResult } from './connection-diagnostics.js';
 
 // Type-only imports: the client consumes session/rules *types* for rendering
 // and intent shapes, never the resolver or session implementation. Enforced by
@@ -191,25 +191,12 @@ export class BattleClient {
       if (this.stopped) return;
       if (!heardFromServer && !this.reportedFailure) {
         this.reportedFailure = true;
-        void this.reportEndpointFailure();
+        void classifyEndpointFailure(this.options.httpProbe, this.config.serverUrl).then(({ kind, message }) =>
+          this.setState({ status: 'unreachable', kind, message })
+        );
       }
       this.scheduleReconnect();
     };
-  }
-
-  /**
-   * The endpoint failed before any server message arrived: classify why via
-   * the HTTP health probe and surface an actionable diagnostic. No join or
-   * intent was ever sent (mutations only fire after onopen), so room and
-   * battle state stay untouched; the reconnect loop keeps running so a
-   * corrected address recovers without duplicating seats.
-   */
-  private async reportEndpointFailure(): Promise<void> {
-    const address = hostOf(this.config.serverUrl);
-    const kind = this.options.httpProbe
-      ? classifyHttpProbe(await this.options.httpProbe())
-      : 'ws-endpoint-unavailable';
-    this.setState({ status: 'unreachable', kind, message: describeFailure(kind, address) });
   }
 
   private joinUrl(): string {
@@ -275,8 +262,10 @@ export class BattleClient {
         this.setState({ status: 'error', message: message.message });
         break;
       case 'identity_error':
-        // Seat-claim failures surface as connection errors, never as state.
-        this.setState({ status: 'error', message: message.message });
+        // Seat-claim failures surface as application-level connection
+        // rejections (ticket 05): transport is fine, the server refused the
+        // room join or the identity. Room/battle state stays untouched.
+        this.setState({ status: 'error', message: describeFailure('room-rejected', message.message) });
         break;
     }
   }

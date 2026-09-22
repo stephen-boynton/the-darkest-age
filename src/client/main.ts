@@ -92,22 +92,27 @@ const animator = new EventBatchAnimator({
 // assignment inside clientConnect() runs during module evaluation, so this
 // binding must already be initialized (temporal-dead-zone regression).
 let client!: BattleClient;
+/** Last surfaced endpoint diagnostic (ticket 05): stays visible across the
+ *  reconnect loop's transient 'connecting' states until recovery or error. */
+let lastDiagnostic: string | null = null;
 
 // Player session (ticket 01): establish/resume the server-owned identity
 // alongside battle entry. The credential is retained in memory for the
 // current client lifetime; an identity failure returns to identity setup.
 // The battle join presents that credential so the server binds seats to the
 // session (ticket 02).
+// One derivation (ticket 04): both the session client and the battle client
+// resolve the WebSocket endpoint from the served page origin (or the ?server
+// override), never a hardcoded localhost.
+const serverUrl = deriveServerUrl(window.location.search, window.location.origin);
+
 const sessionClient = new PlayerSessionClient({
-  // One derivation (ticket 04): both the session client and the battle
-  // client resolve the WebSocket endpoint from the served page origin (or
-  // the ?server override), never a hardcoded localhost.
-  serverUrl: deriveServerUrl(window.location.search, window.location.origin),
+  serverUrl,
   socketFactory: createWebSocketAdapter,
   // Ticket 05: classify transport failures by probing the server's HTTP
   // health endpoint (ticket 02) — server unavailable vs not-the-game vs
   // WebSocket-only — and surface actionable, internals-free messages.
-  httpProbe: makeHttpProbe(deriveServerUrl(window.location.search, window.location.origin)),
+  httpProbe: makeHttpProbe(serverUrl),
   onStateChange: state => renderSession(state)
 });
 sessionClient.establish();
@@ -178,7 +183,13 @@ function clientConnect(): void {
 /** Renders one client-state commit. The view arrives ready-made from the
  *  server: this is pure projection, never battle computation. */
 function render(state: BattleClientState): void {
-  statusLine.textContent = describe(state);
+  // Ticket 05: once an endpoint diagnostic is showing, keep it visible while
+  // the reconnect loop flips through 'connecting' states — the diagnostic
+  // clears only when the connection actually succeeds (joined/active) or an
+  // application-level error replaces it.
+  if (state.status === 'unreachable') lastDiagnostic = state.message;
+  if (state.status === 'joined' || state.status === 'error') lastDiagnostic = null;
+  statusLine.textContent = lastDiagnostic && state.status === 'connecting' ? lastDiagnostic : describe(state);
   if (state.status !== 'active') {
     activeState = null;
     if (state.status === 'error' || state.status === 'connecting') animator.reset();
