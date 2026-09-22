@@ -13,9 +13,9 @@ export type RawContent = {
 };
 
 export interface ContentCatalog {
-  cards: CardDefinition[];
+  cards: readonly CardDefinition[];
   decks: ReadonlyMap<string, readonly string[]>;
-  modeSpecs: Record<Mode, CombatantSpec[]>;
+  modeSpecs: Readonly<Record<Mode, readonly CombatantSpec[]>>;
 }
 
 const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam']);
@@ -118,6 +118,6 @@ let cache: ContentCatalog | undefined;
 export function loadContentCatalog(): ContentCatalog {
   if (cache) return cache;
   const validated = validateContent({ cards: cardsJson as RawCard[], decks: decksJson, modes: modeSpecs });
-  cache = validated;
-  return validated;
+  cache = Object.freeze({ cards: Object.freeze(validated.cards), decks: validated.decks, modeSpecs: Object.fromEntries(Object.entries(validated.modeSpecs).map(([mode, specs]) => [mode, Object.freeze(specs)])) as Record<Mode, readonly CombatantSpec[]> });
+  return cache;
 }

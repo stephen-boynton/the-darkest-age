@@ -123,6 +123,20 @@ test('rules structures carry the multi-combatant contract', () => {
   assert.equal(state.winnerTeam, null);
   assert.equal(state.combatants[0]!.alive, true);
   assert.equal(state.combatants[0]!.team, 0);
-  const events: BattleEvent['type'][] = ['TurnStarted', 'CardPlayed', 'DamageDealt', 'BlockGained', 'CardsDrawn', 'SynergyExpired', 'SynergyFizzled', 'ComboFired', 'BattleEnded'];
-  assert.deepEqual(events.length, 9);
+  // Exhaustiveness: every BattleEvent variant must be handled by this switch (no default clause).
+  const describeEvent = (event: BattleEvent): string => {
+    switch (event.type) {
+      case 'TurnStarted': return `turn ${event.turnNumber}`;
+      case 'CardPlayed': return event.cardId;
+      case 'DamageDealt': return `damage ${event.amount}`;
+      case 'BlockGained': return `block ${event.targetId}`;
+      case 'CardsDrawn': return event.combatantIndex >= 0 ? 'draw' : 'redacted';
+      case 'SynergyExpired': return event.cardId;
+      case 'SynergyFizzled': return event.cardId;
+      case 'ComboFired': return event.cardId;
+      case 'BattleEnded': return `team ${event.winnerTeam}`;
+    }
+  };
+  assert.equal(describeEvent({ type: 'BattleEnded', winnerTeam: 0 }), 'team 0');
+  assert.equal(describeEvent({ type: 'CardsDrawn', combatantIndex: -1, cardIds: null, count: 2 }), 'redacted');
 });

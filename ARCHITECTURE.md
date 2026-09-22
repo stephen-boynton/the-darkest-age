@@ -32,8 +32,11 @@ Content is designed to load and validate data once at startup. Cards are represe
 
 Current files:
 
-- `src/content/data/cards.ts`
+- `src/content/data/cards.json`
+- `src/content/data/decks.json`
+- `src/content/data/cards.ts` (re-exports the validated catalog)
 - `src/content/modes.ts`
+- `src/content/catalog.ts`
 
 ### Rules
 
