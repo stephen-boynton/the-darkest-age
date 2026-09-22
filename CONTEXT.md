@@ -15,4 +15,4 @@
 
 ## ADRs
 
-- [ADR 0001 — Canonical content layout](docs/adr/0001-canonical-content-layout.md): editor saves cards straight into `src/content/data/cards.json`; legacy `data/` and `art/base_cards/cut/` are read-only aliases.
+- [ADR 0001 — Canonical content layout](docs/adr/0001-canonical-content-layout.md): editor saves cards and decks straight into `src/content/data/`; the legacy `data/` directory has been removed, and `art/base_cards/cut/` is a read-only presentational alias.

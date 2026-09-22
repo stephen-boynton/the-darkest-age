@@ -78,7 +78,7 @@ describe('valid cards pass', () => {
 	});
 
 	// NOTE: the engine has no deck ContentValidator; deck shape is checked in
-	// data-conformance.test.ts against the shipped data/decks/ files.
+	// data-conformance.test.ts against the shipped src/content/data/decks.json.
 });
 
 // ---------------------------------------------------------------------------

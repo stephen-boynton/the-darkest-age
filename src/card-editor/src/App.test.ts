@@ -25,6 +25,7 @@ beforeEach(() => {
 	vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
 		fetchCalls.push({ url, init });
 		if (init?.method === 'POST' && String(url).includes('delete-card')) return respond(200, { status: 'deleted', hash: 'def456' });
+		if (init?.method === 'POST' && String(url).includes('delete-deck')) return respond(200, { status: 'deleted', hash: 'deck456' });
 		if (String(url).includes('/api/decks')) return respond(200, { decks: { starter: ['holy_wrath'] }, hash: 'deckhash' });
 		if (String(url).includes('/api/art-families')) return respond(200, []);
 		if (String(url).includes('/api/cards')) return respond(200, CARDS_RESPONSE);
@@ -59,8 +60,25 @@ describe('card grid deletion (ticket 06)', () => {
 	});
 });
 
-describe('card list reachability (view-state routing)', () => {
-	it('renders the card grid on initial load', async () => {
+describe('deck deletion (ticket 02)', () => {
+	it('confirming deletes via /api/delete-deck and refreshes', async () => {
+		vi.stubGlobal('confirm', vi.fn(() => true));
+		render(App);
+		fireEvent.click(await screen.findByTestId('delete-deck-starter'));
+		expect(confirm).toHaveBeenCalledWith("Delete deck 'starter'? This removes it from decks.json and cannot be undone.");
+		expect(fetchCalls.some((c) => c.url.includes('delete-deck'))).toBe(true);
+		await waitFor(() => expect(fetchCalls.filter((c) => String(c.url).includes('/api/decks')).length).toBe(2));
+	});
+
+	it('cancelling makes no delete request', async () => {
+		vi.stubGlobal('confirm', vi.fn(() => false));
+		render(App);
+		fireEvent.click(await screen.findByTestId('delete-deck-starter'));
+		expect(fetchCalls.some((c) => c.url.includes('delete-deck'))).toBe(false);
+	});
+});
+
+describe('card list reachability (view-state routing)', () => {	it('renders the card grid on initial load', async () => {
 		render(App);
 		expect(await screen.findByTestId('delete-card-holy_wrath')).toBeTruthy();
 		expect(screen.queryByTestId('deck-error-banner')).toBeNull();

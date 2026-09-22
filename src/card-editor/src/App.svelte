@@ -153,6 +153,23 @@
 		deckSession.draft = d;
 	}
 
+	async function deleteDeckEntry(deckId: string) {
+		if (!confirm(`Delete deck '${deckId}'? This removes it from decks.json and cannot be undone.`)) return;
+		const res = await fetch('/api/delete-deck', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ id: deckId }),
+		});
+		const body = await res.json();
+		if (res.ok && body.status === 'deleted') decks.hash = body.hash;
+		else if (!res.ok && body.status !== 'missing') {
+			deckSession.status = `Delete failed: ${body.error ?? res.statusText}`;
+			return;
+		}
+		deckSession.status = `Deleted deck "${deckId}" from decks.json`;
+		await reload();
+	}
+
 	async function saveDeckDoc(): Promise<boolean> {
 		deckSession.status = '';
 		if (deckSession.errors.length > 0) {
@@ -223,6 +240,7 @@
 					<li class="flex items-center gap-2">
 						<span>{deckId} <span class="text-gray-600">({cardIds.length} cards)</span></span>
 						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-deck-{deckId}" onclick={() => { deckSession.edit(canonicalDeckToDefinition(deckId, cardIds), decks.hash); deckBuilderVersion++; }}>Edit</button>
+					<button class="rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/20 hover:text-red-300" title="Delete deck {deckId}" data-testid="delete-deck-{deckId}" onclick={() => void deleteDeckEntry(deckId)}>🗑</button>
 					</li>
 				{/each}
 			</ul>

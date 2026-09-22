@@ -10,7 +10,7 @@ One command, from this directory:
 npm run dev
 ```
 
-This starts the dev server and auto-opens the browser. It serves the canonical card catalog (`src/content/data/cards.json` — saves write straight into it, no conversion step), the legacy per-file deck store (`data/decks`, ticket 02 migrates decks), and card art from `src/art/` (served under the legacy `/art/base_cards/cut/…` URL prefix).
+This starts the dev server and auto-opens the browser. It serves the canonical content catalog — `src/content/data/cards.json` and `src/content/data/decks.json` (`{ deckId: cardId[] }`; card and deck saves write straight into them, no conversion step) — and card art from `src/art/` (served under the legacy `/art/base_cards/cut/…` URL prefix).
 
 ## Scripts
 
@@ -28,11 +28,13 @@ Vitest is configured in `vitest.config.ts`, picking up `src/**/*.test.ts`. `src/
 
 ## Layout
 
-- `src/App.svelte` — entry component (currently a smoke test proving real data + art load)
+- `src/App.svelte` — entry component (card grid + deck builder flows)
 - `src/lib/` — feature code
   - `canonical-card.ts` — the canonical card contract (types + validation, pure)
   - `canonical-store.ts` — node-side load/save/delete against the canonical cards.json
+  - `canonical-deck-store.ts` — node-side load/save/delete against the canonical decks.json
   - `card-draft.ts` — draft ⇄ canonical card conversion and validation
-- `vite.config.ts` — includes dev middleware serving card data and art from the repo root
+  - `deck-draft.ts` — deck builder draft model (canonical decks store only the id → card id list; display name/type/description are editor draft state)
+- `vite.config.ts` — includes dev middleware serving card/deck data and art from the repo root
 
-This tool is independent of the Godot engine code: do not modify the CardGameSkeleton addon or anything under `data/` from here.
+This tool is independent of the Godot engine code: do not modify the CardGameSkeleton addon from here.
