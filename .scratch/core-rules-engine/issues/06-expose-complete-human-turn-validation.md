@@ -4,10 +4,10 @@
 
 **Blocked by:** 04: Resolve multi-combatant targeting and battle completion; 05: Apply status effects and defensive modifiers
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Every defined rejection reason is returned for its governing condition.
-- [ ] `getValidActions` reports available rows, unavailable-row reasons, and valid target indices for every card in hand.
-- [ ] Validation accounts for current energy, card rows, living targets, team membership, phase, turn ownership, and battle completion.
-- [ ] Invalid validation attempts never mutate state or append to the intent log.
-- [ ] Non-human, inactive, dead, and non-`MAIN` combatants receive no usable actions.
+- [x] Every defined rejection reason is returned for its governing condition.
+- [x] `getValidActions` reports available rows, unavailable-row reasons, and valid target indices for every card in hand.
+- [x] Validation accounts for current energy, card rows, living targets, team membership, phase, turn ownership, and battle completion.
+- [x] Invalid validation attempts never mutate state or append to the intent log.
+- [x] Non-human, inactive, dead, and non-`MAIN` combatants receive no usable actions.

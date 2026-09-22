@@ -45,15 +45,15 @@ export class BattleSession {
       const unavailableReasons: Partial<Record<CardRow, RejectReason>> = {};
       const targetIndices: number[] = [];
       for (const row of ['action', 'synergy'] as const) {
-        if (!card || !rowAvailable(card, row)) {
-          unavailableReasons[row] = 'row_unavailable';
-        } else if (actor.energy < rowCost(card, row)) {
-          unavailableReasons[row] = 'insufficient_resource';
+        const rejection = rowGate(card, row, actor.energy);
+        if (rejection) {
+          unavailableReasons[row] = rejection;
         } else {
+          const playCard = card as CardDefinition;
           availableRows.push(row);
           const targetsEnemies = row === 'action'
-            ? (card.action as readonly Effect[]).some(e => e.kind === 'damage' || e.kind === 'poison')
-            : card.synergy !== undefined && (card.synergy.effect.kind === 'damage' || card.synergy.effect.kind === 'poison');
+            ? (playCard.action as readonly Effect[]).some(e => e.kind === 'damage' || e.kind === 'poison')
+            : playCard.synergy !== undefined && (playCard.synergy.effect.kind === 'damage' || playCard.synergy.effect.kind === 'poison');
           if (targetsEnemies && targetIndices.length === 0) {
             targetIndices.push(...enemyIndices);
           }
@@ -71,12 +71,18 @@ export class BattleSession {
     if (intent.kind === 'END_TURN') return undefined;
     if (!Number.isInteger(intent.cardIndex) || !actor.hand[intent.cardIndex]) return 'invalid_card_index';
     const card = this.cards.get(actor.hand[intent.cardIndex]!);
-    if (!card || !rowAvailable(card, intent.row)) return 'row_unavailable';
-    if (actor.energy < rowCost(card, intent.row)) return 'insufficient_resource';
+    const rowRejection = rowGate(card, intent.row, actor.energy);
+    if (rowRejection) return rowRejection;
     if (intent.targetIndex !== undefined) {
       const target = Number.isInteger(intent.targetIndex) ? state.combatants[intent.targetIndex] : undefined;
       if (!target || !target.alive || target.team === actor.team) return 'invalid_target';
     }
     return undefined;
   }
+}
+
+/** Governing condition for playing `card` in `row` with `energy`: undefined when playable, else the rejection reason. */
+function rowGate(card: CardDefinition | undefined, row: CardRow, energy: number): RejectReason | undefined {
+  if (!card || !rowAvailable(card, row)) return 'row_unavailable';
+  return energy < rowCost(card, row) ? 'insufficient_resource' : undefined;
 }

@@ -35,7 +35,7 @@ test('getValidActions reports available rows and per-row reasons', () => {
   const session = new BattleSession(base(), cards);
   const actions = session.getValidActions(0);
   assert.equal(actions.length, 3);
-  // twin: both rows defined, energy 1 covers actionCost 1 but not synergyCost? (both 1) -> both available
+  // twin: both rows defined; energy 1 covers actionCost 1 and synergyCost 1, so both are available
   assert.deepEqual(actions[0]!.availableRows.sort(), ['action', 'synergy']);
   assert.deepEqual(actions[0]!.unavailableReasons, {});
   assert.deepEqual(actions[0]!.targetIndices, [2]); // living enemies only
