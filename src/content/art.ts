@@ -118,7 +118,8 @@ export function parseArtFilename(filename: string): ParsedArtFilename | null {
 
 /** Canonical filename for a family/tier variant (e.g. `Attack_Card_1_emblem_text_panel.png`). */
 export function variantFilename(family: string, tier: number, role: ArtVariantRole): string {
-	return `${artIdentifier(family, tier)}_${role === 'emblem' ? 'emblem_text_panel' : 'text_panel'}.png`;
+	const suffix = VARIANT_SUFFIXES.find(([, r]) => r === role)![0];
+	return `${artIdentifier(family, tier)}_${suffix}.png`;
 }
 
 /**

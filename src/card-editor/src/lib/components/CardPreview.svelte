@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { emblemUrl, hoverUrl } from '../art';
+	import { emblemUrl, hoverUrl, CARD_BACK_URL } from '../art';
 	// Live card preview: the selected emblem art plus the hover-variant image
 	// as a secondary reference, always visible next to the form.
 	let { artFamily, artTier }: { artFamily: string; artTier: number } = $props();
@@ -13,7 +13,7 @@
 			<img src={hoverUrl(artFamily, artTier)} alt="Card hover art preview" class="max-h-48 w-auto rounded opacity-80" />
 		</div>
 	{:else}
-		<img src="/art/base_cards/cut/Back_Card_emblem_text_panel.png" alt="No art selected" class="mx-auto max-h-96 w-auto rounded shadow-lg" />
+		<img src={CARD_BACK_URL} alt="No art selected" class="mx-auto max-h-96 w-auto rounded shadow-lg" />
 	{/if}
 	<p class="mt-2 text-center text-xs text-gray-500">
 		{artFamily ? `${artFamily} · tier ${artTier}` : 'No art selected'}

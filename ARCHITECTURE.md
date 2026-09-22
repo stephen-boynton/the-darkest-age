@@ -37,6 +37,7 @@ Current files:
 - `src/content/data/cards.ts` (re-exports the validated catalog)
 - `src/content/modes.ts`
 - `src/content/catalog.ts`
+- `src/content/art.ts` (pure art-family identifier contract — ADR 0002)
 
 ### Rules
 
@@ -220,7 +221,9 @@ The session stores human intents in `intentLog`. The seed is stored in `BattleSt
 
 Tests cross module interfaces rather than reaching into implementations.
 
-Current tests are in `test/rules.test.ts` and cover:
+Current tests are in `test/` (Node test runner) and cover, among others:
+
+- `test/art-catalog.test.ts` — art-family identifier contract (ADR 0002)
 
 - Seeded RNG repeatability
 - Seeded shuffle repeatability

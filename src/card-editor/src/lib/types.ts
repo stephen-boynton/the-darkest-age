@@ -273,28 +273,6 @@ export const ART_TIERS: Record<ArtFamily, number[]> = {
 	Water: [1, 2, 3, 4, 5, 6, 7, 8, 9],
 };
 
-export interface ArtEntry {
-	family: ArtFamily;
-	tier: number;
-	emblemUrl: string; // e.g. "art/base_cards/cut/Attack_Card_1_emblem_text_panel.png"
-	hoverUrl: string; // e.g. "art/base_cards/cut/Attack_Card_1_text_panel.png"
-}
-
-// Special art entries that don't fit the family+tier pattern
-export const SPECIAL_ART_ENTRIES = [
-	{ id: 'Back_Card', emblemUrl: 'art/base_cards/cut/Back_Card_emblem_text_panel.png', hoverUrl: 'art/base_cards/cut/Back_Card_text_panel.png' },
-	{ id: 'Card_Level', emblemUrl: 'art/base_cards/cut/Card_Level_emblem_text_panel.png', hoverUrl: 'art/base_cards/cut/Card_Level_text_panel.png' },
-] as const;
-
-// ---------------------------------------------------------------------------
-// URL helpers
-// ---------------------------------------------------------------------------
-
-export function artUrl(family: ArtFamily, tier: number, variant: 'emblem' | 'hover'): string {
-	const suffix = variant === 'emblem' ? 'emblem_text_panel' : 'text_panel';
-	return `art/base_cards/cut/${family}_Card_${tier}_${suffix}.png`;
-}
-
 // ---------------------------------------------------------------------------
 // Validation helpers (mirrors ContentValidator rules)
 // ---------------------------------------------------------------------------
