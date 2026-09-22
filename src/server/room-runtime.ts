@@ -156,10 +156,7 @@ export class RoomRuntime {
     if (!room) return;
     const seatIndex = room.humanSeats.indexOf(connection.seat);
     if (room.sockets[seatIndex] === socket) {
-      room.sockets[seatIndex] = undefined;
-    }
-    if (room.sockets.every(s => s === undefined)) {
-      this.clock.setTimeout(() => this.disposeIfIdle(room.id), DISPOSAL_MS);
+      this.releaseSeat(room, seatIndex);
     }
   }
 
@@ -351,13 +348,18 @@ export class RoomRuntime {
       const oldRoom = this.rooms.get(previous.roomId);
       const oldSeatIndex = oldRoom ? oldRoom.humanSeats.indexOf(previous.seat) : -1;
       if (oldRoom && oldSeatIndex !== -1 && oldRoom.sockets[oldSeatIndex] === socket) {
-        oldRoom.sockets[oldSeatIndex] = undefined;
-        if (oldRoom.sockets.every(s => s === undefined)) {
-          this.clock.setTimeout(() => this.disposeIfIdle(oldRoom.id), DISPOSAL_MS);
-        }
+        this.releaseSeat(oldRoom, oldSeatIndex);
       }
     }
     this.connections.set(socket, { roomId, seat, lastSeq: 0 });
+  }
+
+  /** Clears one seat's socket and arms idle disposal when the room empties. */
+  private releaseSeat(room: Room, seatIndex: number): void {
+    room.sockets[seatIndex] = undefined;
+    if (room.sockets.every(s => s === undefined)) {
+      this.clock.setTimeout(() => this.disposeIfIdle(room.id), DISPOSAL_MS);
+    }
   }
 
   private disposeIfIdle(roomId: string): void {

@@ -8,7 +8,7 @@
 // Boundaries (transport-only sockets, pure Session, untouched Rules, client
 // bundle restrictions) are asserted statically.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { RoomRuntime, type Clock, type RoomSocket } from '../src/server/room-runtime.js';
@@ -138,7 +138,10 @@ function submit(runtime: RoomRuntime, socket: FakeSocket, seq: number, intent: I
   runtime.handleMessage(socket, { t: 'intent', seq, intent });
 }
 
-/** True when the view rests on a living human's MAIN turn. */
+/** True when the view rests on a living human's MAIN turn.
+ *  Re-declared wire-shaped on purpose: tests assert external behavior only,
+ *  so they parse the JSON the runtime sends rather than import the module's
+ *  internal helper. */
 function isHumanTurn(view: Update['view']): boolean {
   const typed = view as { phase: string; activeIndex: number; combatants: Array<{ alive: boolean; controller: string }> };
   const active = typed.combatants[typed.activeIndex];
@@ -377,12 +380,24 @@ test('client animator over integrated updates: batches animate before committing
   assert.equal(commits.length, 1, 'the authoritative view commits after the final event');
   assert.equal(animator.isInputLocked(), false, 'input unlocks after the batch commits');
 
-  // A reconnect snapshot (no events) commits immediately with no fake animation.
-  const snapshot: BatchUpdate = { events: [], view: batchUpdate.view, validActions: [], ackSeq: null, turnMsRemaining: null };
+  // A REAL runtime reconnect snapshot — the exact message the reconnect path
+  // sends (empty events, full view, armed timer) — commits immediately with
+  // no fake animation, straight through the production reconnect flow.
+  runtime.disconnect(socket);
+  const reconnector = new FakeSocket();
+  const token = (socket.last('joined') as Extract<ServerMsg, { t: 'joined' }>).token;
+  join(runtime, reconnector, 'anim-room', 'pve', token);
+  const snapshot = reconnector.updates().at(-1) as unknown as BatchUpdate;
+  assert.equal(snapshot.events.length, 0, 'the reconnect snapshot replays no events');
+  assert.deepEqual(snapshot.view, batchUpdate.view, 'the reconnect snapshot is the complete current view');
+  assert.equal(typeof snapshot.turnMsRemaining, 'number', 'the reconnect snapshot carries the armed timer');
   animator.applyUpdate(snapshot);
   assert.equal(commits.length, 2, 'the snapshot commits immediately');
   assert.equal(animator.isInputLocked(), false, 'no input lock for an empty batch');
-  assert.deepEqual(commits[1], snapshot, 'the committed snapshot is the complete authoritative update');
+  assert.deepEqual(commits[1], {
+    events: snapshot.events, view: snapshot.view, validActions: snapshot.validActions,
+    ackSeq: snapshot.ackSeq, turnMsRemaining: snapshot.turnMsRemaining
+  }, 'the committed snapshot is the complete authoritative update');
 });
 
 // --- Scenario 4: deterministic replay through the complete Session-to-room flow ---
@@ -450,28 +465,36 @@ const readSource = (path: string): string =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
 test('architectural boundaries: only the server transport touches sockets, Session stays pure, Rules stay transport-free', () => {
-  // The ws transport is imported only inside src/server/.
-  const nonTransportSources: Array<[string, string]> = [
-    ['src/rules/resolve.ts', readSource('../src/rules/resolve.ts')],
-    ['src/rules/battle.ts', readSource('../src/rules/battle.ts')],
-    ['src/rules/enemy-policy.ts', readSource('../src/rules/enemy-policy.ts')],
-    ['src/session/battle-session.ts', readSource('../src/session/battle-session.ts')],
-    ['src/session/replay.ts', readSource('../src/session/replay.ts')],
-    ['src/net/protocol.ts', readSource('../src/net/protocol.ts')],
-    ['src/client/battle-client.ts', readSource('../src/client/battle-client.ts')],
-    ['src/client/event-batch-animator.ts', readSource('../src/client/event-batch-animator.ts')],
-    ['src/client/battle-screen.ts', readSource('../src/client/battle-screen.ts')]
+  /** Every .ts file under a src directory, recursively. */
+  const sourcesIn = (relativeDir: string): Array<[string, string]> => {
+    const root = fileURLToPath(new URL(relativeDir, import.meta.url));
+    const walk = (dir: string): Array<[string, string]> =>
+      readFileSync === undefined ? [] : readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+        const full = `${dir}/${entry.name}`;
+        return entry.isDirectory() ? walk(full) : entry.name.endsWith('.ts') ? [[full, readFileSync(full, 'utf8')]] : [];
+      });
+    return walk(root).map(([full, source]) => [full.replace(`${root}/`, `${relativeDir}/`), source]);
+  };
+
+  // The ws transport is imported only inside src/server/: scan every
+  // non-transport layer wholesale instead of a hardcoded file list.
+  const nonTransportSources = [
+    ...sourcesIn('../src/rules'),
+    ...sourcesIn('../src/session'),
+    ...sourcesIn('../src/net'),
+    ...sourcesIn('../src/client')
   ];
   for (const [path, source] of nonTransportSources) {
     assert.ok(!/\bfrom\s+['"]ws['"]/.test(source), `${path} must not import the ws transport`);
   }
   // Rules, Session, and the wire protocol stay free of sockets and timers.
-  for (const [path, source] of nonTransportSources.slice(0, 6)) {
+  // The browser client is excluded: reconnect backoff uses window timers by design.
+  for (const [path, source] of nonTransportSources.filter(([path]) => !path.startsWith('../src/client/'))) {
     assert.ok(!/WebSocket|setTimeout|setInterval|Date\.now|performance\.now/.test(source), `${path} must stay socket- and timer-free`);
   }
   // The client imports only rules/session *types*; never rules behaviour it
   // could use to simulate the battle locally.
-  for (const [path, source] of nonTransportSources.slice(6)) {
+  for (const [path, source] of nonTransportSources.filter(([path]) => path.startsWith('../src/client/'))) {
     assert.ok(!/from\s+['"].*\/rules\/(resolve|battle|enemy-policy|valid-actions|rng)\.js/.test(source),
       `${path} must not import rules behaviour`);
   }
