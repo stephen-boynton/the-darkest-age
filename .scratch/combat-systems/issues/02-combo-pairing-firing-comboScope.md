@@ -17,4 +17,5 @@
 ## Comments
 
 - Implemented via `RulesConfig.comboScope` (default 'team') threaded through `resolve(..., config)` and `BattleSession(initial, cards, config)`; blocked pairings surface as the new `combo_blocked` RejectReason both in `getValidActions` and session validation. Scope-blocked plays consume nothing (hand, energy, piles untouched). Tests in `test/combo.test.ts` (12) following the existing hand-built fixture patterns; full suite 139/139 green.
+- Post-review fixes: pairing while the pairing combatant already holds a slot now clears that slot with a SynergyExpired event before firing (spec: replacement semantics + "both slots clear"); colour-match slot scan deduplicated into one `colourMatchedSlot` predicate. 13 tests; full suite 140/140 green.
 - **Status:** done

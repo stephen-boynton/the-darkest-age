@@ -32,8 +32,11 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
   events.push({ type: 'CardPlayed', combatantIndex: draft.activeIndex, cardId: card.id, row: intent.row, destination });
   if (intent.row === 'synergy') {
     const held = findPairableSlot(draft, actor, card.colour, comboScope);
-    if (held) fireCombo(draft, held, cards, events);
-    else stageSynergySlot(draft, card.id, card.colour, events);
+    if (held) {
+      if (draft.synergySlots[draft.activeIndex]) emitSynergyExpired(draft.synergySlots[draft.activeIndex]!, events);
+      draft.synergySlots[draft.activeIndex] = null;
+      fireCombo(draft, held, cards, events);
+    } else stageSynergySlot(draft, card.id, card.colour, events);
   }
   if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, events);
   checkBattleCompletion(draft, events);
@@ -64,19 +67,29 @@ function emitSynergyExpired(slot: { ownerIndex: number; cardId: string }, events
   events.push({ type: 'SynergyExpired', ownerIndex: slot.ownerIndex, cardId: slot.cardId });
 }
 
+/** First held slot (alive owner other than the actor) whose colour matches, in array order from `from`. */
+function colourMatchedSlot(state: BattleState, actor: Combatant, colour: string, from = 0): SynergySlot | undefined {
+  for (let i = from; i < state.synergySlots.length; i++) {
+    const slot = state.synergySlots[i];
+    if (!slot) continue;
+    const owner = state.combatants[slot.ownerIndex]!;
+    if (owner !== actor && owner.alive && slot.colour === colour) return slot;
+  }
+  return undefined;
+}
+
 /**
  * Colour-matching held slot (alive owner other than the actor) that `actor` may pair with under
  * `scope`, in array order: undefined when no such slot is held.
  */
 export function findPairableSlot(state: BattleState, actor: Combatant, colour: string, scope: ComboScope): SynergySlot | undefined {
-  for (const slot of state.synergySlots) {
-    if (!slot) continue;
+  for (let from = 0; ;) {
+    const slot = colourMatchedSlot(state, actor, colour, from);
+    if (!slot) return undefined;
     const owner = state.combatants[slot.ownerIndex]!;
-    if (owner === actor || !owner.alive || slot.colour !== colour) continue;
-    if (scope === 'team' && owner.team !== actor.team) continue;
-    return slot;
+    if (scope === 'any' || owner.team === actor.team) return slot;
+    from = slot.ownerIndex + 1;
   }
-  return undefined;
 }
 
 /**
@@ -86,13 +99,7 @@ export function findPairableSlot(state: BattleState, actor: Combatant, colour: s
  * anything.
  */
 export function pairingBlocked(state: BattleState, actor: Combatant, card: CardDefinition, scope: ComboScope): boolean {
-  const colourMatch = state.synergySlots.some(slot => {
-    if (!slot) return false;
-    const owner = state.combatants[slot.ownerIndex]!;
-    return owner !== actor && owner.alive && slot.colour === card.colour;
-  });
-  return colourMatch && !findPairableSlot(state, actor, card.colour, scope);
-}
+  return !!colourMatchedSlot(state, actor, card.colour) && !findPairableSlot(state, actor, card.colour, scope);}
 
 /**
  * Fires a combo with the held slot: the held slot's synergy effect executes with the slot A owner as

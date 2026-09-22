@@ -129,6 +129,24 @@ test('a killing combo blow emits ActorDied and can end the battle', () => {
   ]);
 });
 
+test('pairing clears the pairing combatant\u2019s own held slot with SynergyExpired', () => {
+  const s = state({
+    activeIndex: 1,
+    combatants: [combatant('a', 0), combatant('b', 0, { hand: ['ember2'] }), combatant('c', 1)],
+    synergySlots: [slot(0, 'ember'), slot(1, 'frost', 'blue'), null]
+  });
+  const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, cards);
+  assert.equal(result.state.synergySlots[0], null, 'slot A clears');
+  assert.equal(result.state.synergySlots[1], null, 'the pairing player\u2019s held slot clears');
+  assert.equal(result.state.combatants[2]!.hp, 12);
+  assert.deepEqual(result.events, [
+    { type: 'CardPlayed', combatantIndex: 1, cardId: 'ember2', row: 'synergy', destination: 'exhaust' },
+    { type: 'SynergyExpired', ownerIndex: 1, cardId: 'frost' },
+    { type: 'ComboFired', ownerIndex: 0, cardId: 'ember' },
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 8, blocked: 0 }
+  ]);
+});
+
 // --- comboScope gating ---
 
 test('comboScope team blocks cross-team pairing; the play stages no slot and no effect fires', () => {
