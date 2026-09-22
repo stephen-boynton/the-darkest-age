@@ -1,5 +1,5 @@
 import { resolve, rowAvailable, rowCost } from '../rules/resolve.js';
-import type { BattleEvent, BattleState, CardDefinition, Intent, RejectReason, ValidAction } from '../rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, CardRow, Effect, Intent, RejectReason, ValidAction } from '../rules/types.js';
 
 /** Pure session seam: owns validation, intent history, and rules advancement. */
 export class BattleSession {
@@ -31,27 +31,52 @@ export class BattleSession {
       this.stateValue = result.state; events.push(...result.events);
     }
   }
+  /** Every card in the active human's hand with per-row availability, rejection reasons, and valid targets. */
   getValidActions(combatantIndex: number): ValidAction[] {
-    if (this.stateValue.phase !== 'MAIN' || combatantIndex !== this.stateValue.activeIndex) return [];
-    const actor = this.stateValue.combatants[combatantIndex]!;
-    const livingEnemyIndices = this.stateValue.combatants
+    const state = this.stateValue;
+    const actor = state.combatants[combatantIndex];
+    if (state.phase !== 'MAIN' || !actor || !actor.alive || actor.controller !== 'human'
+      || combatantIndex !== state.activeIndex) return [];
+    const enemyIndices = state.combatants
       .map((c, i) => (c.alive && c.team !== actor.team ? i : -1)).filter(i => i >= 0);
-    const enemyTargets = (card: CardDefinition | undefined): number[] =>
-      card?.action?.some(e => e.kind === 'damage' || e.kind === 'poison') ? livingEnemyIndices : [];
     return actor.hand.map((cardId, cardIndex) => {
-      const card = this.cards.get(cardId); const availableRows = card && actor.energy >= card.actionCost ? ['action' as const] : [];
-      return { cardIndex, availableRows, unavailableReasons: availableRows.length ? {} : { action: 'insufficient_resource' as const }, targetIndices: availableRows.length ? enemyTargets(card) : [] };
+      const card = this.cards.get(cardId);
+      const availableRows: CardRow[] = [];
+      const unavailableReasons: Partial<Record<CardRow, RejectReason>> = {};
+      const targetIndices: number[] = [];
+      for (const row of ['action', 'synergy'] as const) {
+        if (!card || !rowAvailable(card, row)) {
+          unavailableReasons[row] = 'row_unavailable';
+        } else if (actor.energy < rowCost(card, row)) {
+          unavailableReasons[row] = 'insufficient_resource';
+        } else {
+          availableRows.push(row);
+          const targetsEnemies = row === 'action'
+            ? (card.action as readonly Effect[]).some(e => e.kind === 'damage' || e.kind === 'poison')
+            : card.synergy !== undefined && (card.synergy.effect.kind === 'damage' || card.synergy.effect.kind === 'poison');
+          if (targetsEnemies && targetIndices.length === 0) {
+            targetIndices.push(...enemyIndices);
+          }
+        }
+      }
+      return { cardIndex, availableRows, unavailableReasons, targetIndices };
     });
   }
   private validate(index: number, intent: Intent): RejectReason | undefined {
-    if (this.stateValue.phase === 'BATTLE_OVER') return 'battle_over';
-    if (this.stateValue.phase !== 'MAIN' || index !== this.stateValue.activeIndex || !this.stateValue.combatants[index]?.alive) return 'out_of_turn';
+    const state = this.stateValue;
+    const actor = state.combatants[index];
+    if (state.phase === 'BATTLE_OVER') return 'battle_over';
+    if (state.phase !== 'MAIN' || index !== state.activeIndex
+      || !actor || !actor.alive || actor.controller !== 'human') return 'out_of_turn';
     if (intent.kind === 'END_TURN') return undefined;
-    const actor = this.stateValue.combatants[index]!; const cardId = actor.hand[intent.cardIndex];
-    if (!Number.isInteger(intent.cardIndex) || !cardId) return 'invalid_card_index';
-    const card = this.cards.get(cardId); if (!card || !rowAvailable(card, intent.row)) return 'row_unavailable';
+    if (!Number.isInteger(intent.cardIndex) || !actor.hand[intent.cardIndex]) return 'invalid_card_index';
+    const card = this.cards.get(actor.hand[intent.cardIndex]!);
+    if (!card || !rowAvailable(card, intent.row)) return 'row_unavailable';
     if (actor.energy < rowCost(card, intent.row)) return 'insufficient_resource';
-    if (intent.targetIndex !== undefined && (!this.stateValue.combatants[intent.targetIndex]?.alive || this.stateValue.combatants[intent.targetIndex]!.team === actor.team)) return 'invalid_target';
+    if (intent.targetIndex !== undefined) {
+      const target = Number.isInteger(intent.targetIndex) ? state.combatants[intent.targetIndex] : undefined;
+      if (!target || !target.alive || target.team === actor.team) return 'invalid_target';
+    }
     return undefined;
   }
 }
