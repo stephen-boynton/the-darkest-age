@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadCanonicalCards, saveCanonicalCard } from '../src/card-editor/src/lib/canonical-store.js';
+import { loadCanonicalDecks, saveCanonicalDeck } from '../src/card-editor/src/lib/canonical-deck-store.js';
 import { validateContent, type RawContent } from '../src/content/catalog.js';
 import type { Mode } from '../src/rules/types.js';
 
@@ -73,6 +74,51 @@ test('editor-saved card loads through validateContent with identity, costs, colo
 		const raw = JSON.parse(readFileSync(file, 'utf-8')).find((c: { id: string }) => c.id === 'storm_banner');
 		assert.equal(raw.art_family, 'Thunder_Card');
 		assert.equal(raw.art_tier, 3);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// Ticket 02: canonical deck round trip — the editor saves a deck into the
+// canonical decks.json; a runtime mode specification referencing that deck
+// resolves through the validated content catalog.
+test('editor-saved deck round-trips and resolves via a runtime mode specification', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'deck-round-trip-'));
+	try {
+		const cardsFile = join(dir, 'cards.json');
+		const decksFile = join(dir, 'decks.json');
+		writeFileSync(cardsFile, JSON.stringify([...BASE.cards, { id: 'storm_banner', name: 'Storm Banner', colour: 'blue', actionCost: 2, synergyCost: 1, action: [{ kind: 'damage', amount: 4 }] }], null, '\t') + '\n');
+		writeFileSync(decksFile, JSON.stringify({ starter: ['attack'] }, null, '\t') + '\n');
+
+		// The editor saves a new deck straight into the canonical deck catalog.
+		const deck = {
+			id: 'storm_deck',
+			display_name: 'Storm Deck',
+			deck_type: 'player',
+			cards: ['attack', 'storm_banner'],
+		};
+		assert.equal(saveCanonicalDeck(decksFile, deck, cardsFile, { mode: 'create' }).status, 'saved');
+
+		// A runtime mode spec references the new deck id.
+		const modes: Record<Mode, Array<Record<string, unknown>>> = {
+			pve: [{ id: 'a', name: 'A', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'storm_deck' }],
+			coop: [{ id: 'b', name: 'B', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'storm_deck' }],
+			pvp: [{ id: 'c', name: 'C', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'storm_deck' }],
+		};
+
+		// The game catalog loads the same files — no conversion step.
+		const { cards } = loadCanonicalCards(cardsFile);
+		const { decks } = loadCanonicalDecks(decksFile);
+		const validated = validateContent({ cards: cards as RawContent['cards'], decks, modes: modes as unknown as RawContent['modes'] });
+		assert.ok(validated.decks.has('storm_deck'));
+		assert.deepEqual(validated.decks.get('storm_deck'), ['attack', 'storm_banner']);
+		assert.equal(validated.modeSpecs.pve[0]?.deck, 'storm_deck');
+
+		// Unknown card references are rejected before the catalog ever sees them.
+		assert.equal(
+			saveCanonicalDeck(decksFile, { ...deck, cards: ['ghost'] }, cardsFile, { mode: 'upsert' }).status,
+			'error',
+		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

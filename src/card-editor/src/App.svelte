@@ -4,18 +4,19 @@
 	import type { CanonicalCard } from './lib/canonical-card';
 	import { slugify } from './lib/slug';
 	import { cardThumbUrl } from './lib/art';
-	import { emptyDeckDraft, deckDraftToDefinition, deckDefinitionToDraft, validateDeckDraft, type DeckDraft } from './lib/deck-draft';
+	import { emptyDeckDraft, deckDraftToDefinition, deckDefinitionToDraft, canonicalDeckToDefinition, validateDeckDraft, type DeckDraft } from './lib/deck-draft';
 	import DeckBuilder from './lib/components/DeckBuilder.svelte';
 	import ErrorBanner from './lib/components/ErrorBanner.svelte';
 	import { diffLines } from './lib/diff';
-	import type { ArtTuple, LoadedDeck } from './lib/api';
+	import type { ArtTuple } from './lib/api';
 	import { EditorSession } from './lib/editor-session.svelte';
 	import type { DeckDefinition } from './lib/types';
 	import CardForm from './lib/components/CardForm.svelte';
 	import CardPreview from './lib/components/CardPreview.svelte';
 
 	let cardFile = $state<{ cards: CanonicalCard[]; hash: string }>({ cards: [], hash: '' });
-	let decks: LoadedDeck<DeckDefinition>[] = $state([]);
+	// Canonical deck catalog: { deckId: cardId[] } plus the file content hash.
+	let decks = $state<{ decks: Record<string, string[]>; hash: string }>({ decks: {}, hash: '' });
 	let families: ArtTuple[] = $state([]);
 
 	const firstFamily = $derived(families.length > 0 ? families[0].family : '');
@@ -32,7 +33,8 @@
 
 	const deckSession = new EditorSession<DeckDraft, DeckDefinition>({
 		endpoint: '/api/save-deck',
-		conflictPrompt: (doc) => `data/decks/${doc.id}.json was modified externally. Overwrite anyway?`,
+		conflictPrompt: (doc) => `decks.json was modified externally (deck "${doc.id}"). Overwrite anyway?`,
+		saveBody: (doc, hash): unknown => ({ deck: doc, mode: deckSession.isNew ? 'create' : 'upsert', _hash: hash }),
 		blank: () => emptyDeckDraft(),
 		toDoc: deckDraftToDefinition,
 		fromDoc: deckDefinitionToDraft,
@@ -158,14 +160,14 @@
 			return false;
 		}
 		const doc = deckDraftToDefinition(deckSession.draft);
-		if ((deckSession.isNew || doc.id !== deckSession.originalId) && decks.some((d) => d.deck.id === doc.id)) {
+		if ((deckSession.isNew || doc.id !== deckSession.originalId) && doc.id in decks.decks) {
 			deckSession.status = `A deck with id "${doc.id}" already exists. Choose a different ID.`;
 			return false;
 		}
 		if (!(await deckSession.save(doc))) return false;
 		deckSession.originalId = doc.id;
 		deckSession.isNew = false;
-		deckSession.status = `Saved ${doc.id}.json`;
+		deckSession.status = `Saved deck "${doc.id}" into decks.json`;
 		await reload();
 		return true;
 	}
@@ -213,15 +215,14 @@
 
 		<section>
 			<h2 class="mb-3 flex items-center gap-3 text-lg font-semibold">
-				Decks ({decks.length})
+				Decks ({Object.keys(decks.decks).length})
 				<button class="rounded bg-indigo-600 px-3 py-1 text-sm font-semibold hover:bg-indigo-500" onclick={() => { deckSession.create(); deckBuilderVersion++; }}>+ New Deck</button>
 			</h2>
 			<ul class="list-inside list-disc text-sm text-gray-400">
-				{#each decks as loaded, i (i)}
-					{@const deck = loaded.deck}
+				{#each Object.entries(decks.decks) as [deckId, cardIds], i (deckId)}
 					<li class="flex items-center gap-2">
-						<span>{deck.display_name} <span class="text-gray-600">({deck.cards.length} cards, {deck.deck_type})</span></span>
-						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-deck-{deck.id}" onclick={() => { deckSession.edit(loaded.deck, loaded.hash); deckBuilderVersion++; }}>Edit</button>
+						<span>{deckId} <span class="text-gray-600">({cardIds.length} cards)</span></span>
+						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-deck-{deckId}" onclick={() => { deckSession.edit(canonicalDeckToDefinition(deckId, cardIds), decks.hash); deckBuilderVersion++; }}>Edit</button>
 					</li>
 				{/each}
 			</ul>

@@ -11,6 +11,7 @@ export default defineConfig({
     environmentMatchGlobs: [
       ['src/lib/api.test.ts', 'node'],
       ['src/lib/canonical-card.test.ts', 'node'],
+      ['src/lib/canonical-deck-store.test.ts', 'node'],
       ['src/lib/data-conformance.test.ts', 'node'],
     ],
     include: ['src/**/*.test.ts'],

@@ -1,19 +1,14 @@
-// Testable API logic for the card editor (deck documents + art). All
-// functions accept a configurable directory so they can be exercised against
-// OS temp directories in tests — never the real content directory.
-// Canonical CARD saving lives in canonical-store.ts (ticket 01).
+// Testable API logic for the card editor. All file-backed functions accept a
+// configurable directory so they can be exercised against OS temp directories
+// in tests — never the real content directory. Canonical card/deck saving
+// lives in canonical-store.ts / canonical-deck-store.ts (tickets 01/02);
 // vite.config.ts wires these into dev-server middleware.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, extname, parse } from 'node:path';
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-
-export interface LoadedDeck<T = unknown> {
-	deck: T;
-	hash: string;
-}
 
 export type SaveResult =
 	| { status: 'saved'; id: string; hash: string }
@@ -29,14 +24,10 @@ export interface ArtTuple {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-import { hashText, serializeTabIndented } from './content-serialize.js';
+
 // Ids become filenames — reject anything that could escape the content directory.
 export function isValidId(id: unknown): id is string {
 	return typeof id === 'string' && id.length > 0 && !/[/\\]/.test(id) && !id.includes('..');
-}
-
-function listJson(dir: string): string[] {
-	return readdirSync(dir).filter((f) => f.endsWith('.json'));
 }
 
 // Extracts the stale-detection hash sent by the UI (`{...doc, _hash}` wrapper).
@@ -47,76 +38,9 @@ export function extractExpectedHash(doc: unknown): string | undefined {
 	return typeof hash === 'string' && hash.length > 0 ? hash : undefined;
 }
 
-// ---------------------------------------------------------------------------
-// Loading
-// ---------------------------------------------------------------------------
-
-export function loadDecks(dir: string): LoadedDeck[] {
-	return listJson(dir)
-		.map((f) => {
-			try {
-				const text = readFileSync(join(dir, f), 'utf-8');
-				return { deck: JSON.parse(text), hash: hashText(text) };
-			} catch {
-				return null;
-			}
-		})
-		.filter(Boolean) as LoadedDeck[];
-}
-
-// ---------------------------------------------------------------------------
-// Saving (tab-indented JSON + trailing newline, byte-exact).
-// Canonical CARD saving lives in canonical-store.ts (ticket 01); this module
-// keeps only the deck document store until ticket 02 migrates decks.
-// ---------------------------------------------------------------------------
-
-export function saveDeck(dir: string, deck: unknown, expectedHash?: string): SaveResult {
-	const id = (deck as { id?: unknown })?.id;
-	if (!isValidId(id)) {
-		return { status: 'error', id: '', error: 'Missing or invalid deck.id' };
-	}
-	return saveDocument(dir, id, deck, expectedHash);
-}
-
-function saveDocument(dir: string, id: string, doc: unknown, expectedHash?: string): SaveResult {
-	const path = join(dir, id + '.json');
-	try {
-		mkdirSync(dir, { recursive: true });
-		// Stale-file conflict detection: if the caller loaded a specific version
-		// and the file on disk has changed since, refuse instead of clobbering.
-		if (expectedHash !== undefined && existsSync(path)) {
-			const actual = hashText(readFileSync(path, 'utf-8'));
-			if (actual !== expectedHash) {
-				return { status: 'conflict', id, expectedHash, actualHash: actual };
-			}
-		}
-		const text = serializeTabIndented(doc);
-		writeFileSync(path, text);
-		return { status: 'saved', id, hash: hashText(text) };
-	} catch (e) {
-		return { status: 'error', id, error: (e as Error).message };
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Deleting
-// ---------------------------------------------------------------------------
-
-export function deleteDeck(dir: string, id: string): { status: 'deleted' } | { status: 'missing' } | { status: 'error'; error: string } {
-	return deleteDocument(dir, id);
-}
-
-function deleteDocument(dir: string, id: string): { status: 'deleted' } | { status: 'missing' } | { status: 'error'; error: string } {
-	if (!isValidId(id)) return { status: 'error', error: 'Missing or invalid id' };
-	const path = join(dir, id + '.json');
-	if (!existsSync(path)) return { status: 'missing' };
-	try {
-		rmSync(path);
-		return { status: 'deleted' };
-	} catch (e) {
-		return { status: 'error', error: (e as Error).message };
-	}
-}
+// Saving is canonical-only (ticket 01/02): cards via canonical-store.ts,
+// decks via canonical-deck-store.ts — both against src/content/data/*.json.
+// This module keeps art scanning/serve helpers only.
 
 // ---------------------------------------------------------------------------
 // Art scanning

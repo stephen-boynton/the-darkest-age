@@ -25,7 +25,7 @@ beforeEach(() => {
 	vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
 		fetchCalls.push({ url, init });
 		if (init?.method === 'POST' && String(url).includes('delete-card')) return respond(200, { status: 'deleted', hash: 'def456' });
-		if (String(url).includes('/api/decks')) return respond(200, []);
+		if (String(url).includes('/api/decks')) return respond(200, { decks: { starter: ['holy_wrath'] }, hash: 'deckhash' });
 		if (String(url).includes('/api/art-families')) return respond(200, []);
 		if (String(url).includes('/api/cards')) return respond(200, CARDS_RESPONSE);
 		return respond(400, { error: 'unexpected fetch in test: ' + url });

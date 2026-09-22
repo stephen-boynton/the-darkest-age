@@ -7,7 +7,8 @@
 ## Ubiquitous language
 
 - **Card (canonical)** — a content-catalog entry in `src/content/data/cards.json`: `id`, `name`, `colour`, `actionCost`, `synergyCost`, optional `exhaust`, `action` effects, optional `synergy` (`{ effect, expiresAfterTurn }`), plus `art_family`/`art_tier` metadata. Validated by `src/content/catalog.ts` (`validateContent`); consumed as `CardDefinition` by the rules engine.
-- **Canonical content layout** — `src/content/data/cards.json`, `src/content/data/decks.json`, `src/art/`. The card editor reads/writes this layout directly (ADR 0001). `data/` and `art/base_cards/cut/` are legacy names; deck migration is pending (ticket 02).
+- **Canonical content layout** — `src/content/data/cards.json`, `src/content/data/decks.json`, `src/art/`. The card editor reads/writes this layout directly (ADR 0001). `data/` and `art/base_cards/cut/` are legacy names only; deck editing also saves to the canonical decks.json (ticket 02).
+- **Canonical deck** — a `decks.json` entry `{ deckId: cardId[] }`. Deck ids must resolve for every mode-spec combatant; empty decks and unknown card references are rejected. The editor's deck display name/type/description are editor-only draft state.
 - **Editor draft** — the mutable card-editor form state (`CardDraft` in `src/card-editor/src/lib/card-draft.ts`). Converts to/from canonical cards; features the canonical contract cannot express are rejected with actionable validation errors, not dropped.
 - **Content catalog** — the validated in-memory catalog the rules seam receives (`resolve(state, intent, cards)`).
 - **Synergy slot / colour** — synergy staging keys off card `colour`; supported colours are red, blue, green.

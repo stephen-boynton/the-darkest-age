@@ -86,6 +86,16 @@ export function deckDraftToDefinition(draft: DeckDraft): DeckDefinition {
 	return def;
 }
 
+/**
+ * Builds an editable draft document from a canonical deck entry (ticket 02).
+ * The canonical decks.json contract stores only the id → card id list, so
+ * editor-only metadata (display name, type, description) is defaulted here:
+ * display name falls back to the deck id.
+ */
+export function canonicalDeckToDefinition(deckId: string, cards: readonly string[]): DeckDefinition {
+	return { id: deckId, display_name: deckId, deck_type: 'player', cards: [...cards] };
+}
+
 export function deckDefinitionToDraft(def: DeckDefinition): DeckDraft {
 	return {
 		id: def.id,

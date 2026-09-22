@@ -4,11 +4,8 @@ import { defineConfig, type Connect, type Plugin, type ViteDevServer } from 'vit
 import { join } from 'path'
 import type { ServerResponse, IncomingMessage } from 'node:http'
 import {
-  deleteDeck,
   extractExpectedHash,
-  loadDecks,
   readArtFile,
-  saveDeck,
   scanArtFamilies,
 } from './src/lib/api.ts'
 import {
@@ -16,13 +13,17 @@ import {
   loadCanonicalCards,
   saveCanonicalCard,
 } from './src/lib/canonical-store.ts'
+import {
+  deleteCanonicalDeck,
+  loadCanonicalDecks,
+  saveCanonicalDeck,
+} from './src/lib/canonical-deck-store.ts'
 
 // Resolve paths relative to the repo root (two levels up from src/card-editor/)
 // Canonical layout (ADR 0001): cards live in src/content/data/cards.json and
 // art in src/art/. data/ and art/base_cards/cut are legacy aliases only.
 const REPO_ROOT = join(process.cwd(), '../..')
 const CARDS_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'cards.json')
-const DECKS_DIR = join(REPO_ROOT, 'data', 'decks') // ticket 02 migrates decks
 const DECKS_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'decks.json')
 const ART_DIR = join(REPO_ROOT, 'src', 'art')
 
@@ -100,13 +101,21 @@ const APIMiddleware = (): Plugin => ({
       }, await readBody(req))
     })
 
-    // POST /api/save-deck — write deck JSON to data/decks/{id}.json
+    // POST /api/save-deck — validate and upsert a deck into the canonical
+    // src/content/data/decks.json ({ deckId: cardId[] }), checked against the
+    // canonical card catalog (empty decks and unknown card refs rejected).
+    // Body: { deck, mode?: 'create'|'upsert', _hash? }.
     server.middlewares.use('/api/save-deck', async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
       if (req.method !== 'POST') return next()
       await handleSave(res, (raw: unknown) => {
-        const clean = { ...((raw ?? {}) as Record<string, unknown>) }
-        delete clean._hash
-        return saveDeck(DECKS_DIR, clean, extractExpectedHash(raw))
+        const { deck, mode, _hash } = (raw ?? {}) as { deck?: unknown; mode?: unknown; _hash?: unknown }
+        if (typeof mode !== 'undefined' && mode !== 'create' && mode !== 'upsert') {
+          return { status: 'error', id: '', error: "mode must be 'create' or 'upsert'" }
+        }
+        return saveCanonicalDeck(DECKS_FILE, deck, CARDS_FILE, {
+          mode: mode as 'create' | 'upsert' | undefined,
+          expectedHash: extractExpectedHash({ _hash }),
+        })
       }, await readBody(req))
     })
 
@@ -126,7 +135,7 @@ const APIMiddleware = (): Plugin => ({
       }
     })
 
-    // POST /api/delete-deck — remove data/decks/{id}.json
+    // POST /api/delete-deck — remove the deck entry from canonical decks.json
     server.middlewares.use('/api/delete-deck', async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
       if (req.method !== 'POST') return next()
       try {
@@ -135,8 +144,8 @@ const APIMiddleware = (): Plugin => ({
           emitJSON(res, 400, { status: 'error', error: 'Missing or invalid id' })
           return
         }
-        const response = apiResponse(deleteDeck(DECKS_DIR, id))
-        emitJSON(res, response.code, response.body)
+        const result = deleteCanonicalDeck(DECKS_FILE, id)
+        emitJSON(res, result.status === 'missing' ? 404 : result.status === 'error' ? 400 : 200, result)
       } catch (e) {
         emitJSON(res, 400, { status: 'error', error: (e as Error).message })
       }
@@ -152,11 +161,11 @@ const APIMiddleware = (): Plugin => ({
       }
     })
 
-    // GET /api/decks — list all deck JSON files (with content hashes)
+    // GET /api/decks — the canonical deck catalog file (decks + content hash)
     server.middlewares.use('/api/decks', (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
       if (req.method !== 'GET') return next()
       try {
-        emitJSON(res, 200, loadDecks(DECKS_DIR))
+        emitJSON(res, 200, loadCanonicalDecks(DECKS_FILE))
       } catch (e) {
         emitJSON(res, 500, { status: 'error', error: (e as Error).message })
       }

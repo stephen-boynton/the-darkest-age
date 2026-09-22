@@ -101,7 +101,7 @@ export function deleteCanonicalCard(
 			if (users.length > 0) {
 				return {
 					status: 'error',
-					error: `Card "${id}" is still referenced by deck(s): ${users.join(', ')}. Remove it from those decks first (ticket 02 migrates deck editing)`,
+					error: `Card "${id}" is still referenced by deck(s): ${users.join(', ')} in the canonical decks.json. Remove it from those decks first`,
 				};
 			}
 		} catch {

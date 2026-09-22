@@ -25,11 +25,11 @@ Two layouts means every editor save would need a manual copy + format conversion
 1. **Canonical card representation** is the entry shape of `src/content/data/cards.json`, exactly what `validateContent` validates: `id`, `name`, `colour`, `actionCost`, `synergyCost`, optional `exhaust`, `action` (list of `{ kind, amount, duration? }` effects), `synergy` (`{ effect, expiresAfterTurn }`), plus `art_family` / `art_tier` metadata so art survives the round trip.
 2. **The card editor reads and writes `src/content/data/cards.json` directly.** There is no editor-owned parallel card store and no conversion step between editor save and catalog load.
 3. **Art** canonical location is `src/art/`. The editor keeps serving `/art/base_cards/cut/…` URLs (its components and existing references use that prefix); the dev server maps those URLs onto `src/art/` — a read-only, purely presentational alias.
-4. **Decks** remain on the legacy per-file layout until ticket 02 migrates them. Deck editing still writes `data/decks/`.
+4. **Decks** use the canonical layout too (ticket 02): the editor reads and writes `src/content/data/decks.json` (`{ deckId: cardId[] }`) directly, validating every entry against the canonical card catalog — empty decks and unknown card references are rejected with actionable errors. Save/delete operate on the canonical file; the legacy `data/decks/` per-file layout is gone and no code writes to it. The canonical deck contract stores only the id → card id list; the editor's display name, deck type, and description are editor draft state and are not persisted canonically.
 5. **The editor's draft conversion and validation seams adapt to the canonical contract.** Editor features the canonical contract cannot express (conditions, combo effects, AoE effect types, statuses outside poison/strength/frail, colours outside red/blue/green) are rejected with actionable, field-mapped validation errors — never silently dropped or converted.
 
 ## Consequences
 
 - A card saved in the editor is loaded by the validated content catalog on the next game start with no migration (covered by `test/card-editor-canonical-round-trip.test.ts`).
 - Cards in the shipped catalog that use canonical-only kinds the editor cannot yet represent (e.g. `draw`) load with that mode disabled rather than being corrupted.
-- `data/` and `art/base_cards/cut/` are legacy names only; `data/` may be deleted once ticket 02 (decks) migrates. No code should write to them.
+- `data/` and `art/base_cards/cut/` are legacy names only; `data/` has been removed now that ticket 02 (decks) has migrated. No code should write to them.
