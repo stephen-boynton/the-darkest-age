@@ -14,6 +14,8 @@ This starts the dev server and auto-opens the browser. It serves the canonical c
 
 ## Scripts
 
+This tool is verified as part of the repository's single supported command, `pnpm verify` from the repository root (ADR 0004 in `docs/adr/`), which runs the editor's check, test, and build steps together with the game's.
+
 | Script | Purpose |
 | --- | --- |
 | `npm run dev` | Start the dev server with HMR (auto-opens the browser) |

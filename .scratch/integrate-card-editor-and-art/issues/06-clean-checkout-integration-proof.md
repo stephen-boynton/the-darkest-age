@@ -6,11 +6,19 @@ Demoable end to end: a fresh clone runs the documented workflow and the full roo
 
 **Blocked by:** 05 (client card-art presentation seam).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A single supported command runs root and card-editor checks together
-- [ ] A clean checkout starts the documented development workflow without ignored local data
-- [ ] The repository-level integration test proves the editor/runtime/client round trip
-- [ ] Root and editor type checks, tests, content validation, asset checks, and production builds pass from a clean checkout
-- [ ] Editor-only dependencies (browser APIs, filesystem, Svelte) do not enter rules or server bundles
-- [ ] Documentation covers source of truth, ownership boundaries, asset URL contract, supported commands, migration/compatibility, fallbacks, and extension points
+- [x] A single supported command runs root and card-editor checks together
+- [x] A clean checkout starts the documented development workflow without ignored local data
+- [x] The repository-level integration test proves the editor/runtime/client round trip
+- [x] Root and editor type checks, tests, content validation, asset checks, and production builds pass from a clean checkout
+- [x] Editor-only dependencies (browser APIs, filesystem, Svelte) do not enter rules or server bundles
+- [x] Documentation covers source of truth, ownership boundaries, asset URL contract, supported commands, migration/compatibility, fallbacks, and extension points
+
+## Answer
+
+- `pnpm verify` (root `package.json`) runs the whole validated workflow in order: root `tsc --noEmit`, ESLint, Node-test suite (includes content validation and asset checks), production client build, then the editor's `npm run check`, `npm run test`, and `npm run build` (ADR 0004).
+- Clean checkout: the only ignored paths are `node_modules/`, `dist/`, `.vite/`, `coverage/` (build artifacts/deps); all content and art are tracked, and `git ls-files -i -c` confirms no tracked-ignored data. `pnpm install` + `npm install` in `src/card-editor` + `pnpm verify` is the documented reproducible workflow.
+- `test/integration-round-trip.test.ts` proves the full round trip: editor `saveCanonicalCard`/`saveCanonicalDeck` → `validateContent` → `createBattle('pve', seed, catalog)` resolves the editor-saved deck through the runtime mode spec → `resolve()` plays the editor-saved card; the client-facing art reference (`resolveCardArt`) maps through the shared contract (`artUrlToFilename`) to a real file under canonical `src/art/`, and unusable metadata degrades to the card back.
+- The same file pins the bundle boundary: source scans of `src/rules`, `src/content`, `src/session`, `src/net`, and `src/server` reject Svelte/Vite/card-editor/client imports, browser globals, and (for rules) `node:` builtins.
+- Docs: ADR 0004 records the command, clean-checkout guarantees, bundle boundary, and integration test; ARCHITECTURE.md gained the updated supported-commands list, the integration test in the testing map, and the editor exclusion in Import Direction; CONTEXT.md links ADR 0004.

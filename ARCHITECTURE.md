@@ -232,6 +232,7 @@ Current tests are in `test/` (Node test runner) and cover, among others:
 - `test/art-serving.test.ts` — asset-serving boundary: path-safety, not-found behaviour, duplicate resolution, dev/prod parity (ADR 0003)
 - `test/card-art.test.ts` — client art-resolution seam: server metadata → contract URLs, card-back fallbacks (ticket 05)
 - `test/card-view.test.ts` — accessible card/hand views under jsdom: authored art, fallbacks, image-error degradation, hover/emblem variants (ticket 05)
+- `test/integration-round-trip.test.ts` — repository-level integration proof (ADR 0004): editor save → validated catalog → mode-spec deck resolution → rules engine play, plus the client art reference against real `src/art/` files and the editor-only dependency bundle boundary
 
 - Seeded RNG repeatability
 - Seeded shuffle repeatability
@@ -259,13 +260,26 @@ Required future test groups include:
 Project commands:
 
 ```bash
-npm install
-npm run build       # TypeScript type-check
-npm test            # node:test through tsx
-npm run lint        # ESLint
-npm run dev:server  # Start the WebSocket server
-npm run dev:client  # Start the Vite client
+pnpm install                      # install root dependencies
+(cd src/card-editor && npm install)  # install editor dependencies
+
+pnpm verify                       # the single supported check (ADR 0004):
+                                  # root + editor type checks, lint, tests,
+                                  # content validation, asset checks, and
+                                  # production builds
+
+pnpm build                        # TypeScript type-check (root)
+pnpm build:client                 # production Vite build of the game client
+pnpm test                         # node:test through tsx (includes content
+                                  # validation and asset checks)
+pnpm lint                         # ESLint
+pnpm dev                          # dev server + dev client together
+pnpm dev:server                   # Start the WebSocket server
+pnpm dev:client                   # Start the Vite client
 ```
+
+The card editor (see `src/card-editor/README.md`) is developed from its own
+directory with `npm run dev` and verified as part of `pnpm verify`.
 
 Project configuration:
 
@@ -290,6 +304,10 @@ In particular:
 - Content must not import Rules or higher layers.
 - Client may import Net types and Content card data for rendering, but never invokes `resolve()`.
 - Server owns transport concerns and delegates battle behavior to Session.
+- Nothing in the game imports editor-only code (`src/card-editor/`), Svelte,
+  or Vite; the editor reaches the game only through the canonical data files
+  and the shared contract modules it re-implements against (ADR 0001–0003).
+  This boundary is pinned by `test/integration-round-trip.test.ts` (ADR 0004).
 
 The lint configuration and directory discipline should be extended with an explicit import-direction rule before the first production release.
 
