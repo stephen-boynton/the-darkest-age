@@ -147,6 +147,8 @@ Location: `src/server/`
 
 The server is the authoritative runtime. It owns sockets, rooms, seats, timers, reconnect tokens, and message delivery. It must call the Session module rather than calling Rules directly.
 
+Player identity is server-owned: `src/server/player-sessions.ts` issues an opaque `playerId` plus a separate opaque session credential (`session_establish`/`session_resume`, `identity_error` failures). Room entry validates the session credential before any mutation, and each seat's ownership is bound to the session's `playerId`; the room reconnect token plus the owning credential together authorize a rebind, so the session and the room cannot disagree about seat ownership.
+
 The current bootstrap provides:
 
 - Node HTTP server

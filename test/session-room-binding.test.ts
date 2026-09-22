@@ -126,8 +126,10 @@ test('a session credential cannot claim another player\'s room seat', () => {
   assert.ok(mallory.last('error').t === 'error');
   assert.equal(mallory.of('joined').length + mallory.of('update').length, 0, 'rejected attempt reveals no protected state');
 
-  // Alice's seat is untouched: she reconnects with her own credential.
+  // Alice's seat is untouched: she resumes her disconnected session, then
+  // reconnects with her own credential.
   const aliceAgain = new FakeSocket();
+  rt.handleMessage(aliceAgain, { t: 'session_resume', credential: aliceCredential });
   join(rt, aliceAgain, 'claim-room', 'pve', aliceJoined.token, aliceCredential);
   assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(aliceAgain.last('joined'), 'joined').you, aliceJoined.you);
 });
@@ -142,6 +144,57 @@ test('a started room still refuses tokenless joins even with a valid session', (
   join(rt, stranger, 'started-room', 'pve', undefined, establish(rt, stranger));
   assert.ok(stranger.last('error').t === 'error');
   assert.equal(stranger.of('joined').length, 0);
+});
+
+test('a disconnected session must resume before it can rejoin or claim a seat', () => {
+  const rt = runtime(new FakeClock());
+  const first = new FakeSocket();
+  const credential = establish(rt, first);
+  join(rt, first, 'resume-gate', 'pve', undefined, credential);
+  const joined = assertType<Extract<ServerMsg, { t: 'joined' }>>(first.last('joined'), 'joined');
+  rt.disconnect(first);
+
+  // The disconnected session cannot claim a fresh seat in a new room, and
+  // cannot rejoin, without the sanctioned resume path.
+  const bypass = new FakeSocket();
+  join(rt, bypass, 'other-room', 'pve', undefined, credential);
+  const freshJoin = assertType<Extract<ServerMsg, { t: 'identity_error' }>>(bypass.last('identity_error'), 'identity_error');
+  assert.equal(freshJoin.reason, 'no_session');
+
+  const rejoin = new FakeSocket();
+  join(rt, rejoin, 'resume-gate', 'pve', joined.token, credential);
+  const gate = assertType<Extract<ServerMsg, { t: 'identity_error' }>>(rejoin.last('identity_error'), 'identity_error');
+  assert.equal(gate.reason, 'no_session');
+  assert.equal(rejoin.of('joined').length, 0);
+
+  // After resume the same credential rebinds the same seat.
+  rt.handleMessage(rejoin, { t: 'session_resume', credential });
+  join(rt, rejoin, 'resume-gate', 'pve', joined.token, credential);
+  assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(rejoin.last('joined'), 'joined').you, joined.you);
+});
+
+// --- Reconnect restores the same authoritative view ---
+
+test('disconnect, resume, and rejoin restore the same per-seat snapshot and permitted actions', () => {
+  const rt = runtime(new FakeClock());
+  const first = new FakeSocket();
+  const credential = establish(rt, first);
+  join(rt, first, 'restore-room', 'pve', undefined, credential);
+  const updateBefore = assertType<Extract<ServerMsg, { t: 'update' }>>(first.last('update'), 'update');
+
+  rt.disconnect(first);
+  const again = new FakeSocket();
+  rt.handleMessage(again, { t: 'session_resume', credential });
+  join(rt, again, 'restore-room', 'pve',
+    (first.last('joined') as Extract<ServerMsg, { t: 'joined' }>).token, credential);
+  const snapshot = assertType<Extract<ServerMsg, { t: 'update' }>>(again.last('update'), 'update');
+  assert.deepEqual(snapshot.view, updateBefore.view, 'same authoritative view restored');
+  assert.deepEqual(snapshot.validActions, updateBefore.validActions,
+    'the same permitted actions are restored');
+
+  // And the restored seat still acts through the same battle.
+  rt.handleMessage(again, { t: 'intent', seq: 1, intent: { kind: 'END_TURN' } });
+  assert.ok(again.last('update').t === 'update');
 });
 
 // --- Reconnect rebinds the session to its existing seat ---

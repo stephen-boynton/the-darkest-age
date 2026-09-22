@@ -152,6 +152,9 @@ function join(runtime: RoomRuntime, socket: FakeSocket, roomId: string, mode: Mo
   let tokens = runtimeTokens.get(runtime);
   if (!tokens) { tokens = new Map(); runtimeTokens.set(runtime, tokens); }
   const useCredential = token ? (tokens.get(token) ?? credential) : credential;
+  // A reconnecting client resumes the owning session (identity socket) before
+  // the seat rejoin, so the session is active at the join gate.
+  if (token) runtime.handleMessage(socket, { t: 'session_resume', credential: useCredential });
   runtime.handleMessage(socket, { t: 'join', roomId, mode, token, credential: useCredential });
   if (!token) {
     const joined = socket.of('joined').at(-1) as Extract<ServerMsg, { t: 'joined' }> | undefined;

@@ -219,6 +219,13 @@ export class RoomRuntime {
       this.send(socket, { t: 'identity_error', reason: 'invalid_credential', message: 'unknown session credential' });
       return null;
     }
+    // Only an active session may claim or rebind a seat: a disconnected
+    // session must come back through the sanctioned resume path first, so
+    // the registry socket binding and the seat binding cannot disagree.
+    if (!session || session.state !== 'active') {
+      this.send(socket, { t: 'identity_error', reason: 'no_session', message: 'resume your session before joining' });
+      return null;
+    }
     return session;
   }
 
