@@ -17,6 +17,9 @@ class FakeClock {
     this.timers.set(id, { at: ms, fn });
     return id;
   }
+  now(): number {
+    return 0;
+  }
   advance(ms: number): void {
     for (const [id, timer] of [...this.timers]) {
       if (timer.at <= ms) {

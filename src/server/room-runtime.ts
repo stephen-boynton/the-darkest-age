@@ -2,9 +2,10 @@ import { randomInt } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { parseClientMsg, type ClientMsg } from '../net/protocol.js';
 import { createBattleSession } from '../session/index.js';
-import { BattleSession } from '../session/battle-session.js';
+import { BattleSession, redactEventsForViewer } from '../session/battle-session.js';
+import type { BattleCatalog } from '../session/index.js';
 import type { BattleFactory } from '../rules/battle.js';
-import type { BattleEvent, CardDefinition, Mode } from '../rules/types.js';
+import type { BattleEvent, CardDefinition, Intent, Mode } from '../rules/types.js';
 import type { ServerMsg } from '../net/protocol.js';
 
 /** Socket-like surface the room runtime needs; the ws adapter maps onto this. */
@@ -16,6 +17,8 @@ export interface RoomSocket {
 /** Injectable clock/timeout provider so tests advance time deterministically. */
 export interface Clock {
   setTimeout(fn: () => void, ms: number): unknown;
+  /** Monotonic wall clock in milliseconds, for turnMsRemaining. */
+  now(): number;
 }
 
 export interface RoomRuntimeOptions {
@@ -26,14 +29,26 @@ export interface RoomRuntimeOptions {
   seed?: () => number;
   /** Reconnect token generator; injectable for deterministic tests. */
   token?: () => string;
+  /** Test-only session factory; production sessions come from the content catalog. */
+  sessionFor?: (mode: Mode, seed: number, catalog: BattleCatalog) => BattleSession;
 }
 
 const REPLACEMENT_CLOSE_CODE = 4000;
 const DISPOSAL_MS = 5 * 60 * 1000;
+const MAX_INBOUND_BYTES = 4096;
+const TURN_MS = 60 * 1000;
 
 interface Connection {
   roomId: string;
   seat: number;
+  /** Highest accepted sequence number on this connection. */
+  lastSeq: number;
+}
+
+/** True when the given view/state rests on a living human's MAIN turn. */
+function isHumanTurn(view: { phase: string; activeIndex: number; combatants: ReadonlyArray<{ alive: boolean; controller: string }> }): boolean {
+  const active = view.combatants[view.activeIndex];
+  return view.phase === 'MAIN' && !!active && active.alive && active.controller === 'human';
 }
 
 interface Room {
@@ -44,6 +59,10 @@ interface Room {
   tokens: (string | undefined)[];
   sockets: (RoomSocket | undefined)[];
   session?: BattleSession;
+  /** Timer guard: the `turnNumber:activeIndex` the armed timer belongs to. */
+  timerKey?: string;
+  /** Wall-clock deadline of the armed turn timer, for turnMsRemaining. */
+  turnDeadline?: number;
 }
 
 /** One room-runtime module owning all room lifecycle and seat ownership. */
@@ -54,13 +73,15 @@ export class RoomRuntime {
   private readonly seed: () => number;
   private readonly token: () => string;
   private readonly catalog: RoomRuntimeOptions['catalog'];
+  private readonly sessionFor: (mode: Mode, seed: number, catalog: BattleCatalog) => BattleSession;
   private readonly cards: ReadonlyMap<string, CardDefinition>;
 
   constructor(options: RoomRuntimeOptions) {
     this.catalog = options.catalog;
-    this.clock = options.clock ?? { setTimeout: (fn, ms) => setTimeout(fn, ms) };
+    this.clock = options.clock ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), now: () => performance.now() };
     this.seed = options.seed ?? (() => randomInt(0, 2 ** 31));
     this.token = options.token ?? (() => randomUUID());
+    this.sessionFor = options.sessionFor ?? ((mode, seedValue, cat) => createBattleSession(mode, seedValue, cat, this.cards));
     this.cards = new Map(options.catalog.cards.map(card => [card.id, card]));
   }
 
@@ -69,6 +90,13 @@ export class RoomRuntime {
    * routes it. Malformed input gets an `error` and mutates nothing.
    */
   handleMessage(socket: RoomSocket, input: unknown): void {
+    // The 4 KB inbound cap (SPEC wire protocol): raw socket frames arrive as
+    // strings; already-parsed objects are measured the same way.
+    const size = typeof input === 'string' ? input.length : JSON.stringify(input ?? '').length;
+    if (size > MAX_INBOUND_BYTES) {
+      this.send(socket, { t: 'error', message: 'message too large' });
+      return;
+    }
     let parsed: ClientMsg;
     try {
       parsed = parseClientMsg(input);
@@ -77,7 +105,7 @@ export class RoomRuntime {
       return;
     }
     if (parsed.t === 'join') this.handleJoin(socket, parsed);
-    else this.send(socket, { t: 'error', message: 'intent routing is not wired yet' });
+    else this.handleIntent(socket, parsed);
   }
 
   /**
@@ -137,6 +165,108 @@ export class RoomRuntime {
 
   // --- internals ---
 
+  /**
+   * Serialized mutation path: applies one seat's intent through the Session,
+   * resolves any AI turns inside the same mutation, and broadcasts per-seat
+   * updates. Rejections stay private; nothing leaks the seed or deck order.
+   */
+  private handleIntent(socket: RoomSocket, message: { t: 'intent'; seq: number; intent: Intent }): void {
+    const connection = this.connections.get(socket);
+    if (!connection) {
+      this.send(socket, { t: 'error', message: 'you are not seated in a room' });
+      return;
+    }
+    const room = this.rooms.get(connection.roomId);
+    if (!room?.session) {
+      this.send(socket, { t: 'error', message: 'the battle has not started' });
+      return;
+    }
+    if (message.seq <= connection.lastSeq) {
+      this.send(socket, { t: 'error', message: 'sequence number must increase' });
+      return;
+    }
+    // The sequence number is consumed by this connection whether or not the
+    // intent is accepted, so acknowledgements stay monotonic per connection.
+    connection.lastSeq = message.seq;
+    this.applyIntent(room, connection.seat, message.intent, { socket, seq: message.seq });
+  }
+
+  /**
+   * The one authoritative mutation path, shared by client intents and the turn
+   * timer: submit through the Session, resolve AI turns synchronously, then
+   * broadcast the seat-specific updates.
+   */
+  private applyIntent(room: Room, seat: number, intent: Intent, reply?: { socket: RoomSocket; seq: number }): void {
+    const session = room.session;
+    if (!session) return;
+    const result = session.submitIntent(seat, intent);
+    if (result.rejection !== undefined) {
+      // Rejections are private: the submitting socket only, nothing broadcast.
+      if (reply) this.send(reply.socket, { t: 'rejected', seq: reply.seq, reason: result.rejection });
+      return;
+    }
+    // AI turns are part of the same authoritative mutation: no timers, no
+    // intermediate client-controlled state.
+    session.playAiTurn();
+    // Arm before broadcasting so turnMsRemaining reflects the fresh deadline.
+    this.armTurnTimer(room);
+    this.broadcast(room, result.events, reply ? { seat, seq: reply.seq } : undefined);
+  }
+
+  /** Sends every seated seat its own redacted view of one state change. */
+  private broadcast(room: Room, rawEvents: readonly BattleEvent[], ack?: { seat: number; seq: number }): void {
+    for (const [seatIndex, socket] of room.sockets.entries()) {
+      if (!socket || !room.session) continue;
+      const seat = room.humanSeats[seatIndex]!;
+      const message = this.buildUpdate(room, seat, rawEvents, ack && ack.seat === seat ? ack.seq : null);
+      this.send(socket, message);
+    }
+  }
+
+  /** Builds one seat's update: redacted events, seat view, valid actions, timer. */
+  private buildUpdate(room: Room, seat: number, rawEvents: readonly BattleEvent[], ackSeq: number | null): Extract<ServerMsg, { t: 'update' }> {
+    const session = room.session!;
+    const view = session.viewForSeat(seat);
+    const activeHuman = isHumanTurn(view);
+    return {
+      t: 'update',
+      events: redactEventsForViewer(rawEvents, seat),
+      view,
+      validActions: activeHuman && view.activeIndex === seat ? session.getValidActions(seat) : [],
+      ackSeq,
+      turnMsRemaining: activeHuman && room.turnDeadline !== undefined
+        ? Math.max(0, room.turnDeadline - this.clock.now())
+        : null
+    };
+  }
+
+  /**
+   * Arms the 60-second human-turn timer, keyed to `turnNumber:activeIndex` so
+   * card plays do not reset it. A stale timer is a no-op via the key check.
+   */
+  private armTurnTimer(room: Room): void {
+    const session = room.session;
+    if (!session) return;
+    const state = session.state;
+    if (!isHumanTurn(state)) return;
+    const key = `${state.turnNumber}:${state.activeIndex}`;
+    if (room.timerKey === key) return;
+    room.timerKey = key;
+    room.turnDeadline = this.clock.now() + TURN_MS;
+    this.clock.setTimeout(() => this.onTurnTimer(room.id, key), TURN_MS);
+  }
+
+  /** Timer expiry: submit END_TURN for the active seat through the same mutation path. */
+  private onTurnTimer(roomId: string, key: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room || room.timerKey !== key || !room.session) return;
+    const state = room.session.state;
+    // The key check serializes expiry against reconnects and later turns: a
+    // timer left over from an old turn is a no-op here.
+    if (!isHumanTurn(state) || `${state.turnNumber}:${state.activeIndex}` !== key) return;
+    this.applyIntent(room, state.activeIndex, { kind: 'END_TURN' });
+  }
+
   private createRoom(id: string, mode: Mode): Room {
     const humanSeats: number[] = [];
     const specs = this.catalog.modeSpecs[mode];
@@ -187,30 +317,19 @@ export class RoomRuntime {
       }
       return;
     }
-    room.session = createBattleSession(room.mode, this.seed(), this.catalog, this.cards);
+    room.session = this.sessionFor(room.mode, this.seed(), this.catalog);
     for (const [index, socket] of room.sockets.entries()) {
       if (socket) {
         this.deliverSeat(socket, room, room.humanSeats[index]!, room.session.openingEvents);
       }
     }
+    this.armTurnTimer(room);
   }
 
   /** Builds and sends one seat's update message (initial or reconnect snapshot). */
   private deliverSeat(socket: RoomSocket, room: Room, seat: number, events: readonly BattleEvent[]): void {
-    const session = room.session;
-    if (!session) return;
-    const view = session.viewForSeat(seat);
-    const validActions = view.activeIndex === seat && view.phase === 'MAIN'
-      ? session.getValidActions(seat)
-      : [];
-    this.send(socket, {
-      t: 'update',
-      events: [...events],
-      view,
-      validActions,
-      ackSeq: null,
-      turnMsRemaining: null
-    });
+    if (!room.session) return;
+    this.send(socket, this.buildUpdate(room, seat, events, null));
   }
 
   private sendWaiting(socket: RoomSocket, seatsFilled: number, seatsNeeded: number): void {
@@ -236,7 +355,7 @@ export class RoomRuntime {
         }
       }
     }
-    this.connections.set(socket, { roomId, seat });
+    this.connections.set(socket, { roomId, seat, lastSeq: 0 });
   }
 
   private disposeIfIdle(roomId: string): void {
