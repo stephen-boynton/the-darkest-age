@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseEnemyIntent, createBattle } from '../src/rules/index.js';
-import { BattleSession, replay, type RecordedIntent } from '../src/session/index.js';
+import { BattleSession, replay } from '../src/session/index.js';
 import { loadContentCatalog } from '../src/content/catalog.js';
 import type { BattleEvent, BattleState, CardDefinition, Combatant, RulesConfig} from '../src/rules/types.js';
 
@@ -92,11 +92,8 @@ test('Session plays AI turns through submitIntent with no rejections', () => {
   const session = new BattleSession(s, cards);
   const result = session.playAiTurn();
   // AI plays ember (stage), then attack, then ends; every intent validated cleanly.
-  assert.deepEqual(session.intentLog, [
-    { kind: 'PLAY_CARD', cardIndex: 1, row: 'synergy' },
-    { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 },
-    { kind: 'END_TURN' }
-  ]);
+  // SPEC.md:125: the session records human intents only in intentLog.
+  assert.deepEqual(session.intentLog, []);
   const types = result.events.map(e => e.type);
   assert.ok(types.includes('CardPlayed'));
   assert.ok(types.includes('DamageDealt'));
@@ -131,14 +128,16 @@ test('a full seeded AI vs player battle completes without human input for the AI
   assert.deepEqual(JSON.stringify(first), JSON.stringify(second));
 });
 
-test('replaying a session whose AI intents were logged reproduces the same events', () => {
+test('replay re-drives the deterministic AI: empty human log still reproduces the AI turn', () => {
   const s = state([human(), ai({ hand: ['attack', 'ember'], energy: 5 })], { activeIndex: 1 });
   const session = new BattleSession(s, cards);
-  session.playAiTurn();
-  const intents: RecordedIntent[] = session.intentLog.map(intent => ({ combatantIndex: 1, intent }));
-  const result = replay(s, cards, intents);
+  const live = session.playAiTurn();
+  // Human-only log: the AI turn produced no recorded intents.
+  assert.deepEqual(session.intentLog, []);
+  const result = replay(s, cards, session.intentLog);
   assert.equal(result.state.phase, 'MAIN');
   assert.equal(result.state.activeIndex, 0);
-  // The replayed events contain the same CardPlayed/ComboFired/DamageDealt activity.
-  assert.deepEqual(result.events.filter(e => e.type !== 'TurnStarted').map(e => e.type), ['CardPlayed', 'CardPlayed', 'DamageDealt']);
+  assert.deepEqual(result.events, [...replay(s, cards, session.intentLog).events]);
+  // The replayed events contain the same CardPlayed/ComboFired/DamageDealt activity as the live turn.
+  assert.deepEqual(result.events.filter(e => e.type !== 'TurnStarted').map(e => e.type), live.events.filter(e => e.type !== 'TurnStarted').map(e => e.type));
 });

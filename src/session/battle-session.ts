@@ -2,7 +2,25 @@ import { pairingBlocked, resolve, rowGate } from '../rules/resolve.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
 import { defaultComboScope } from '../rules/types.js';
 import { computeValidActions } from '../rules/valid-actions.js';
-import type { BattleEvent, BattleState, CardDefinition, Intent, RejectReason, RulesConfig, ValidAction } from '../rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, Intent, Phase, RejectReason, RulesConfig, SynergySlot, ValidAction } from '../rules/types.js';
+import type { RecordedIntent } from './replay.js';
+
+/** Public, per-combatant view fields every seat may see (SPEC hidden-information table). */
+export interface PublicCombatantView {
+  id: string; name: string; team: number; controller: string; alive: boolean;
+  hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
+  hand: string[] | null; deckCount: number; handCount: number;
+  discard: string[]; exhaust: string[];
+  statuses: Record<string, { amount: number; duration: number; activated: boolean }>;
+  defended: boolean;
+}
+/** The viewer's own combatant: identical to public plus the hand card ids. */
+export interface OwnCombatantView extends PublicCombatantView { hand: string[] }/** Allow-list battle view: public combat state + synergy info; never deck order, seed, or rng state. */
+export interface BattleView {
+  phase: Phase; turnNumber: number; activeIndex: number; winnerTeam: number | null;
+  synergySlots: Array<SynergySlot | null>;
+  combatants: Array<OwnCombatantView | PublicCombatantView>;
+}
 
 /**
  * Produces the per-viewer event view for a seat: CardsDrawn keeps the full
@@ -19,29 +37,42 @@ export function redactEventsForViewer(events: readonly BattleEvent[], viewerInde
   });
 }
 
+/** The rules seam signature; a test-only override can substitute its own implementation. */
+type ResolveFn = (state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>, config?: RulesConfig) => { state: BattleState; events: BattleEvent[] };
+
+export interface SessionOptions {
+  /** Test-only resolve override; production sessions always use the rules seam. */
+  resolve?: ResolveFn;
+}
+
 /** Pure session seam: owns validation, intent history, and rules advancement. */
 export class BattleSession {
-  readonly intentLog: Intent[] = [];
+  readonly intentLog: RecordedIntent[] = [];
   readonly openingEvents: BattleEvent[];
   private stateValue: BattleState;
   private readonly cards: ReadonlyMap<string, CardDefinition>;
   private readonly config: RulesConfig;
-  constructor(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}) {
+  private readonly resolveOverride?: ResolveFn;
+  constructor(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}, options: SessionOptions = {}) {
     this.stateValue = structuredClone(initial); this.cards = cards; this.config = config;
+    if (options.resolve) this.resolveOverride = options.resolve;
     this.openingEvents = [{ type: 'TurnStarted', turnNumber: initial.turnNumber, activeIndex: initial.activeIndex }];
     if (this.stateValue.phase === 'TURN_START') this.autoAdvance([]);
   }
   get state(): BattleState { return structuredClone(this.stateValue); }
   submitIntent(combatantIndex: number, intent: Intent, viewerIndex?: number): { events: BattleEvent[]; rejection?: RejectReason } {
+    const controller = this.stateValue.combatants[combatantIndex]?.controller;
     const auto: BattleEvent[] = [];
     this.autoAdvance(auto);
     const rejection = this.validate(combatantIndex, intent);
     if (rejection) return { events: viewerIndex === undefined ? auto : redactEventsForViewer(auto, viewerIndex), rejection };
     const events: BattleEvent[] = [...auto];
-    const result = resolve(this.stateValue, intent, this.cards, this.config);
+    const result = this.resolveCall(this.stateValue, intent);
     this.stateValue = result.state; events.push(...result.events);
     this.autoAdvance(events);
-    this.intentLog.push(structuredClone(intent));
+    // SPEC: the session records human intents only in intentLog; the AI is
+    // deterministic, so seed plus the human log replays the battle.
+    if (controller === 'human') this.intentLog.push({ combatantIndex, intent: structuredClone(intent) });
     return { events: viewerIndex === undefined ? events : redactEventsForViewer(events, viewerIndex) };
   }
   /**
@@ -61,12 +92,46 @@ export class BattleSession {
     }
     return { events };
   }
+  private resolveCall(state: BattleState, intent: Intent | null) {
+    return (this.resolveOverride ?? resolve)(state, intent, this.cards, this.config);
+  }
   /** Runs automatic phase transitions until the battle rests on a player-facing phase (MAIN or BATTLE_OVER). */
   private autoAdvance(events: BattleEvent[]): void {
-    while (this.stateValue.phase === 'TURN_START' || this.stateValue.phase === 'TURN_END') {
-      const result = resolve(this.stateValue, null, this.cards, this.config);
+    // Guard against non-terminating phase loops: a broken resolve that never
+    // leaves TURN_START/TURN_END must surface as an error, not a hang.
+    for (let hops = 0; this.stateValue.phase === 'TURN_START' || this.stateValue.phase === 'TURN_END'; hops++) {
+      if (hops >= 10_000) throw new Error(`Phase loop did not terminate after 10,000 hops (phase: ${this.stateValue.phase})`);
+      const result = this.resolveCall(this.stateValue, null);
       this.stateValue = result.state; events.push(...result.events);
     }
+  }
+  /**
+   * Per-seat allow-list view of the battle state (SPEC hidden-information table):
+   * public combat state and synergy slots for everyone, the viewer's own hand
+   * card ids, other hands as handCount only, deck counts instead of deck order,
+   * and never the seed or rngState. Spectator is viewerIndex -1.
+   */
+  viewForSeat(viewerIndex: number): BattleView {
+    const state = this.stateValue;
+    return {
+      phase: state.phase,
+      turnNumber: state.turnNumber,
+      activeIndex: state.activeIndex,
+      winnerTeam: state.winnerTeam,
+      synergySlots: structuredClone(state.synergySlots),
+      combatants: state.combatants.map((combatant, index): OwnCombatantView | PublicCombatantView => {
+        const own = index === viewerIndex;
+        const base: PublicCombatantView = {
+          id: combatant.id, name: combatant.name, team: combatant.team, controller: combatant.controller,
+          alive: combatant.alive, hp: combatant.hp, maxHp: combatant.maxHp,
+          energy: combatant.energy, maxEnergy: combatant.maxEnergy, block: combatant.block,
+          hand: own ? [...combatant.hand] : null, deckCount: combatant.deck.length, handCount: combatant.hand.length,
+          discard: [...combatant.discard], exhaust: [...combatant.exhaust],
+          statuses: structuredClone(combatant.statuses), defended: combatant.defended
+        };
+        return own ? { ...base, hand: [...combatant.hand] } : base;
+      })
+    };
   }
   /** Every card in the active human's hand with per-row availability, rejection reasons, and valid targets. */
   getValidActions(combatantIndex: number): ValidAction[] {
