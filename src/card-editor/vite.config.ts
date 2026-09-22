@@ -5,9 +5,14 @@ import { join } from 'path'
 import type { ServerResponse, IncomingMessage } from 'node:http'
 import {
   extractExpectedHash,
-  readArtFile,
   scanArtFamilies,
 } from './src/lib/api.ts'
+import {
+  serveArtFile,
+  referencedArtFilenames,
+  validateArtPackaging,
+} from './src/lib/art-serving.ts'
+import { readFileSync } from 'node:fs'
 import {
   deleteCanonicalCard,
   loadCanonicalCards,
@@ -70,11 +75,17 @@ async function handleSave(res: ServerResponse, save: (body: unknown) => unknown,
 const APIMiddleware = (): Plugin => ({
   name: 'card-editor-api',
   configureServer(server: ViteDevServer) {
-    // Serve /art/* static files before Vite SPA fallback
-    server.middlewares.use('/art/', (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
-      if (req.method !== 'GET') return next()
-      const file = readArtFile(REPO_ROOT, req.url ?? '')
-      if (!file) {
+    // Serve /art/* through the shared asset-serving boundary (ticket 04) before
+// Vite SPA fallback. Dev and the production build resolve identical filenames
+// from identical URLs via src/content/art.ts + src/server/art-serving.ts.
+    server.middlewares.use('/art/', (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.statusCode = 404
+        res.end('Not found')
+        return
+      }
+      const file = serveArtFile(ART_DIR, `/art/${req.url ?? ''}`)
+      if (file.status !== 200) {
         res.statusCode = 404
         res.end('Not found')
         return
@@ -183,8 +194,34 @@ const APIMiddleware = (): Plugin => ({
   }
 })
 
+// Production parity (ticket 04): the build validates that every canonical
+// art asset referenced by valid content (plus the card-back fallback) exists
+// in the canonical art root — failing the build otherwise — and packages
+// exactly those files at the same public URLs the dev middleware serves.
+const artServingPlugin = (): Plugin => ({
+  name: 'card-editor-art-serving',
+  apply: 'build',
+  generateBundle() {
+    const cards = JSON.parse(readFileSync(CARDS_FILE, 'utf8')) as Array<Record<string, unknown>>
+    const plan = validateArtPackaging(referencedArtFilenames(cards), ART_DIR)
+    if (!plan.ok) {
+      this.error(
+        `Missing canonical art assets referenced by content: ${plan.missing.join(', ')}`,
+      )
+      return
+    }
+    for (const filename of plan.packaged) {
+      this.emitFile({
+        type: 'asset',
+        fileName: `art/base_cards/cut/${filename}`,
+        source: readFileSync(join(ART_DIR, filename)),
+      })
+    }
+  },
+})
+
 export default defineConfig({
-  plugins: [tailwindcss(), svelte(), APIMiddleware()],
+  plugins: [tailwindcss(), svelte(), APIMiddleware(), artServingPlugin()],
   server: {
     // Allow serving files from repo root (so art images and data files are reachable)
     fs: {

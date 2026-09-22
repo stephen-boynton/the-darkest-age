@@ -132,9 +132,50 @@ export function variantUrl(family: string, tier: number, role: ArtVariantRole): 
 	return `${ART_URL_PREFIX}${variantFilename(family, tier, role)}`;
 }
 
+/** Canonical filename for the card-back special asset. */
+export function cardBackFilename(): string {
+	return `${CARD_BACK_FAMILY}_emblem_text_panel.png`;
+}
+
 /** Public URL for the card-back special asset. */
 export function cardBackUrl(): string {
-	return `${ART_URL_PREFIX}${CARD_BACK_FAMILY}_emblem_text_panel.png`;
+	return `${ART_URL_PREFIX}${cardBackFilename()}`;
+}
+
+// ---------------------------------------------------------------------------
+// URL contract: public URL → canonical filename (ticket 04)
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolves a public art URL onto the canonical art filename it must serve.
+ * This is the whole path-safety contract in one pure function: it accepts
+ * only the public prefix ({@link ART_URL_PREFIX}) or the mount-stripped
+ * `/base_cards/cut/` form the dev middleware sees, requires the remainder
+ * to be a single canonical art filename, and returns null — never a guess —
+ * for traversal attempts, absolute-path tricks, encoded segments,
+ * subdirectories, unsupported extensions, unknown files, `copy` artifacts,
+ * and other non-canonical names. Serving reads only files named by this
+ * function, so no filesystem enumeration can influence what a URL resolves
+ * to (duplicate `copy` files are invisible to it).
+ */
+export function artUrlToFilename(requestUrl: string): string | null {
+	if (!requestUrl.startsWith('/')) return null;
+	const publicPath = requestUrl.startsWith(ART_URL_PREFIX)
+		? requestUrl
+		: requestUrl.startsWith('/base_cards/cut/')
+			? `${ART_URL_PREFIX}${requestUrl.slice('/base_cards/cut/'.length)}`
+			: null;
+	if (!publicPath) return null;
+	// No queries, fragments, or encoded separators; decode must not change the name.
+	if (/[?#\\%]/.test(publicPath)) return null;
+	let filename: string;
+	try {
+		filename = decodeURIComponent(publicPath.slice(ART_URL_PREFIX.length));
+	} catch {
+		return null;
+	}
+	if (filename === '' || filename !== decodeURIComponent(filename) || /[\\/:]/.test(filename)) return null;
+	return parseArtFilename(filename) !== null && filename.endsWith('.png') ? filename : null;
 }
 
 // ---------------------------------------------------------------------------

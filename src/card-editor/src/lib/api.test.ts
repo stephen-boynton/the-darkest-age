@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
 	extractExpectedHash,
-	readArtFile,
 	scanArtFamilies,
 } from './api';
 
@@ -70,23 +69,10 @@ describe('art scanning', () => {
 	});
 });
 
-describe('art file serving', () => {
-	const root = join(process.cwd(), '../..');
-
-	it('aliases legacy base_cards/cut URLs onto src/art with correct mime type', () => {
-		const file = readArtFile(root, '/base_cards/cut/Back_Card_emblem_text_panel.png');
-		expect(file).not.toBeNull();
-		expect(file!.contentType).toBe('image/png');
-	});
-
-	it('returns null for missing files', () => {
-		expect(readArtFile(root, '/base_cards/cut/Definitely_Missing_1_emblem_text_panel.png')).toBeNull();
-	});
-
-	it('blocks path traversal outside art/', () => {
-		expect(readArtFile(root, '/../package.json')).toBeNull();
-	});
-});
+// Art file serving now lives in the shared asset-serving boundary
+// (src/server/art-serving.ts, ticket 04); its path-safety, not-found,
+// duplicate-resolution, and dev/prod-parity behaviour is covered by
+// test/art-serving.test.ts in the main test suite.
 
 describe('extractExpectedHash', () => {
 	it('extracts a string _hash', () => {

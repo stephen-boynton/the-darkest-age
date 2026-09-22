@@ -3,8 +3,7 @@
 // in tests — never the real content directory. Canonical card/deck saving
 // lives in canonical-store.ts / canonical-deck-store.ts (tickets 01/02);
 // vite.config.ts wires these into dev-server middleware.
-import { readdirSync, readFileSync } from 'node:fs';
-import { join, extname } from 'node:path';
+import { readdirSync } from 'node:fs';
 import { discoverArtCatalog } from '../../../content/art.js';
 
 // ---------------------------------------------------------------------------
@@ -41,7 +40,10 @@ export function extractExpectedHash(doc: unknown): string | undefined {
 
 // Saving is canonical-only (ticket 01/02): cards via canonical-store.ts,
 // decks via canonical-deck-store.ts — both against src/content/data/*.json.
-// This module keeps art scanning/serve helpers only.
+// Art scanning delegates to the shared contract (src/content/art.ts); art
+// *serving* lives in the shared asset-serving boundary
+// (src/server/art-serving.ts — ticket 04), used by the dev middleware and
+// the production build alike.
 
 // ---------------------------------------------------------------------------
 // Art scanning
@@ -58,33 +60,4 @@ export function scanArtFamilies(artDir: string): ArtTuple[] {
 		return [];
 	}
 	return discoverArtCatalog(entries).selectable;
-}
-
-// ---------------------------------------------------------------------------
-// Static art file serving (used by the /art/ middleware)
-// ---------------------------------------------------------------------------
-
-const MIME: Record<string, string> = {
-	'.png': 'image/png',
-	'.jpg': 'image/jpeg',
-	'.jpeg': 'image/jpeg',
-	'.svg': 'image/svg+xml',
-	'.json': 'application/json',
-};
-
-export function readArtFile(repoRoot: string, url: string): { content: Buffer; contentType: string } | null {
-	// Connect strips the prefix: /art/foo.png arrives as /foo.png
-	let relative = 'art/' + url.replace(/^\//, '');
-	// Temporary migration alias (ticket 01): legacy URLs under
-	// art/base_cards/cut/ map onto the canonical src/art/ directory.
-	relative = relative.replace(/^art\/base_cards\/cut\//, 'src/art/');
-	const abs = join(repoRoot, relative);
-	// Guard against path traversal outside the canonical/legacy art roots
-	if (!abs.startsWith(join(repoRoot, 'src/art')) && !abs.startsWith(join(repoRoot, 'art'))) return null;
-	try {
-		const content = readFileSync(abs);
-		return { content, contentType: MIME[extname(abs).toLowerCase()] || 'application/octet-stream' };
-	} catch {
-		return null;
-	}
 }

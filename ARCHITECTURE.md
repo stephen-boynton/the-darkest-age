@@ -38,6 +38,7 @@ Current files:
 - `src/content/modes.ts`
 - `src/content/catalog.ts`
 - `src/content/art.ts` (pure art-family identifier contract — ADR 0002)
+- `src/server/art-serving.ts` (asset-serving boundary: shared node serving and build packaging — ADR 0003)
 
 ### Rules
 
@@ -224,6 +225,7 @@ Tests cross module interfaces rather than reaching into implementations.
 Current tests are in `test/` (Node test runner) and cover, among others:
 
 - `test/art-catalog.test.ts` — art-family identifier contract (ADR 0002)
+- `test/art-serving.test.ts` — asset-serving boundary: path-safety, not-found behaviour, duplicate resolution, dev/prod parity (ADR 0003)
 
 - Seeded RNG repeatability
 - Seeded shuffle repeatability
