@@ -4,11 +4,11 @@
 
 **Blocked by:** 03: Route authoritative intents through the room runtime
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] An update with events queues one batch and plays its events in order using fixed, injectable per-event timing.
-- [ ] The authoritative view is committed only after the final event in the batch has finished playing.
-- [ ] Input is reported as locked while a batch is animating and becomes available only after the batch commits.
-- [ ] An update with no events, including a reconnect snapshot, commits immediately and produces no fake animation.
-- [ ] Event playback exposes enough information for an event log and temporary damage or effect feedback without mutating or simulating battle state.
-- [ ] Pure tests cover ordering, commit timing, empty batches, input locking, and successive queued updates.
+- [x] An update with events queues one batch and plays its events in order using fixed, injectable per-event timing.
+- [x] The authoritative view is committed only after the final event in the batch has finished playing.
+- [x] Input is reported as locked while a batch is animating and becomes available only after the batch commits.
+- [x] An update with no events, including a reconnect snapshot, commits immediately and produces no fake animation.
+- [x] Event playback exposes enough information for an event log and temporary damage or effect feedback without mutating or simulating battle state.
+- [x] Pure tests cover ordering, commit timing, empty batches, input locking, and successive queued updates.
