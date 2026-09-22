@@ -1,0 +1,40 @@
+import { resolve } from '../rules/resolve.js';
+import type { BattleEvent, BattleState, CardDefinition, Intent, RejectReason, ValidAction } from '../rules/types.js';
+
+/** Pure session seam: owns validation, intent history, and rules advancement. */
+export class BattleSession {
+  readonly intentLog: Intent[] = [];
+  readonly openingEvents: BattleEvent[];
+  private stateValue: BattleState;
+  private readonly cards: ReadonlyMap<string, CardDefinition>;
+  constructor(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>) {
+    this.stateValue = structuredClone(initial); this.cards = cards;
+    this.openingEvents = [{ type: 'TurnStarted', turnNumber: initial.turnNumber, activeIndex: initial.activeIndex }];
+  }
+  get state(): BattleState { return structuredClone(this.stateValue); }
+  submitIntent(combatantIndex: number, intent: Intent): { events: BattleEvent[]; rejection?: RejectReason } {
+    const rejection = this.validate(combatantIndex, intent);
+    if (rejection) return { events: [], rejection };
+    const result = resolve(this.stateValue, intent, this.cards);
+    this.stateValue = result.state; this.intentLog.push(structuredClone(intent)); return result;
+  }
+  getValidActions(combatantIndex: number): ValidAction[] {
+    if (this.stateValue.phase !== 'MAIN' || combatantIndex !== this.stateValue.activeIndex) return [];
+    const actor = this.stateValue.combatants[combatantIndex]!;
+    return actor.hand.map((cardId, cardIndex) => {
+      const card = this.cards.get(cardId); const availableRows = card && actor.energy >= card.actionCost ? ['action' as const] : [];
+      return { cardIndex, availableRows, unavailableReasons: availableRows.length ? {} : { action: 'insufficient_resource' as const }, targetIndices: [] };
+    });
+  }
+  private validate(index: number, intent: Intent): RejectReason | undefined {
+    if (this.stateValue.phase === 'BATTLE_OVER') return 'battle_over';
+    if (index !== this.stateValue.activeIndex || !this.stateValue.combatants[index]?.alive) return 'out_of_turn';
+    if (intent.kind === 'END_TURN') return undefined;
+    const actor = this.stateValue.combatants[index]!; const cardId = actor.hand[intent.cardIndex];
+    if (!Number.isInteger(intent.cardIndex) || !cardId) return 'invalid_card_index';
+    const card = this.cards.get(cardId); if (!card || (intent.row === 'action' ? !card.action : !card.synergy)) return 'row_unavailable';
+    if (actor.energy < (intent.row === 'action' ? card.actionCost : card.synergyCost)) return 'insufficient_resource';
+    if (intent.targetIndex !== undefined && (!this.stateValue.combatants[intent.targetIndex]?.alive || this.stateValue.combatants[intent.targetIndex]!.team === actor.team)) return 'invalid_target';
+    return undefined;
+  }
+}

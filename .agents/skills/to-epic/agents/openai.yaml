@@ -1,0 +1,5 @@
+interface:
+  display_name: "To Epic"
+  short_description: "Define a major implementation milestone that breaks down into specs"
+policy:
+  allow_implicit_invocation: false

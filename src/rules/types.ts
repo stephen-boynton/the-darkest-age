@@ -1,0 +1,51 @@
+export type Mode = 'pve' | 'coop' | 'pvp';
+export type Phase = 'TURN_START' | 'MAIN' | 'TURN_END' | 'BATTLE_OVER';
+export type CardRow = 'action' | 'synergy';
+export type ComboScope = 'team' | 'any';
+export type Controller = 'human' | 'ai';
+
+export interface CardDefinition {
+  id: string;
+  name: string;
+  colour: string;
+  actionCost: number;
+  synergyCost: number;
+  action?: Effect[];
+  synergy?: SynergyDefinition;
+}
+export type Effect =
+  | { kind: 'damage'; amount: number }
+  | { kind: 'defend'; amount: number }
+  | { kind: 'heal'; amount: number }
+  | { kind: 'draw'; amount: number }
+  | { kind: 'poison'; amount: number; duration: number }
+  | { kind: 'strength' | 'frail'; amount: number; duration: number }
+  | { kind: 'shieldTeam'; amount: number };
+export interface SynergyDefinition { effect: Effect; expiresAfterTurn: number; }
+
+export interface Combatant {
+  id: string; name: string; team: number; controller: Controller; alive: boolean;
+  hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
+  deck: string[]; hand: string[]; discard: string[]; exhaust: string[];
+  statuses: Record<string, { amount: number; duration: number }>;
+  defended: boolean;
+}
+export interface SynergySlot { cardId: string; ownerIndex: number; colour: string; stagedTurn: number; }
+export interface BattleState {
+  phase: Phase; turnNumber: number; activeIndex: number; rngState: number;
+  combatants: Combatant[]; synergySlots: Array<SynergySlot | null>; winnerTeam: number | null;
+}
+export type Intent = { kind: 'PLAY_CARD'; cardIndex: number; row: CardRow; targetIndex?: number } | { kind: 'END_TURN' };
+export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target';
+export interface ValidAction { cardIndex: number; availableRows: CardRow[]; unavailableReasons: Partial<Record<CardRow, RejectReason>>; targetIndices: number[]; }
+
+export type BattleEvent =
+  | { type: 'TurnStarted'; turnNumber: number; activeIndex: number }
+  | { type: 'CardPlayed'; combatantIndex: number; cardId: string; row: CardRow; destination: 'discard' | 'exhaust' }
+  | { type: 'DamageDealt'; sourceIndex: number; targetIndex: number; amount: number; blocked: number }
+  | { type: 'BlockGained'; targetId: string; amount: number }
+  | { type: 'CardsDrawn'; combatantIndex: number; cardIds: string[] | null; count: number }
+  | { type: 'SynergyExpired'; ownerIndex: number; cardId: string }
+  | { type: 'SynergyFizzled'; ownerIndex: number; cardId: string }
+  | { type: 'ComboFired'; ownerIndex: number; cardId: string }
+  | { type: 'BattleEnded'; winnerTeam: number };

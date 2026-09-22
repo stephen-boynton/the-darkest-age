@@ -1,0 +1,252 @@
+The Darkest Age: multiplayer TypeScript spec
+Sep 21, 2026 · @Stephen Boynton
+Scope
+Port the Game Logic Reference rules to TypeScript, run them authoritatively on a Node.js WebSocket server, and render on an HTML canvas client. The four-layer structure and import direction are kept unchanged.
+• In scope: 1 human vs AI, 2 humans co-op vs AI, 1v1 PvP; reconnect; turn timer; deterministic replay.
+• Out of scope: matchmaking, accounts, persistence beyond process memory, deckbuilding, spectators (protocol reserves you: -1).
+• Rule behaviour matches the reference unless listed under Rules extensions.
+Layer mapping
+Content and Rules are shared code; Session runs only on the server; Presentation runs only in the browser. Imports point downward only, enforced by a lint rule on src/ paths.
+Reference layer
+TS module
+Runs on
+Notes
+Content
+src/content/
+Server + client
+JSON in data/, loaded and validated once at startup
+Rules
+src/rules/
+Server + client
+Pure, headless, deterministic; no timers, I/O or Math.random
+Session
+src/session/
+Server
+Pure class; seat-aware validation, auto phases, AI turns, per-viewer views
+(new) Net
+src/net/protocol.ts
+Server + client
+Message types and runtime parser
+(new) Transport
+src/server/
+Server
+ws rooms, seats, reconnect, turn timer
+Presentation
+src/client/
+Client
+Canvas renderer, event animator, input, socket client
+flowchart LR
+I[Client input] -->|Intent over WS| R[Room]
+R --> S[BattleSession]
+S -->|resolve| RU[Rules]
+RU --> C[Content]
+S -->|events + view per seat| R
+R -->|update msg| A[Client animator]
+A --> CV[Canvas]
+The client never calls resolve(). It imports Rules only for types and Content for card rendering. BattleController from the reference is replaced by Room (server) plus the client animator, with the WebSocket in place of EventBus.
+Rules layer port and extensions
+The reference types, phases, effects, conditions, combo system and enemy policy port one-to-one, with camelCase field names. Nine extensions are required for more than two combatants and for networking.
+Extension
+Reason
+Combatant.team: number
+"Allies" and "enemy" need a definition beyond index 0 vs 1
+Combatant.alive: boolean
+ActorDied fires once, on the transition, not on every death check
+BattleState.rngState: number
+RNG state in the snapshot makes resolve(state, intent) pure and serialisable
+Intent.targetIndex?: number
+Multiple enemies need an explicit target; omitted = first living enemy
+RulesConfig.comboScope: 'team' | 'any'
+Whether an opponent's slot can pair with yours; default team
+Battle ends when fewer than 2 teams live
+Replaces "fewer than 2 combatants"; identical in 1v1
+BattleEnded.winnerTeam
+Co-op has a winning team, not one winner index
+BlockGained.targetId
+SHIELD_TEAM grants block to allies other than the source
+CardsDrawn.cardIds: string[] | null + count
+Allows redaction for other viewers
+Implementation rules:
+• resolve() deep-clones once at entry (structuredClone); executor, combo and condition helpers mutate that draft. No caller outside rules/ sees mutation.
+• RNG is seeded mulberry32 with Fisher-Yates shuffle. It is used for the initial deck shuffle and discard reshuffles only.
+• Enemy targeting is livingEnemies(src); ally effects use livingAllies(src), which includes the source.
+• Turn number increments when activeIndex wraps to an index less than or equal to the previous one, so a dead combatant 0 does not stall the count.
+• Staging a synergy card while already holding a slot replaces it and emits SynergyExpired for the old slot.
+• CardPlayed is emitted for synergy plays too, with row: 'synergy' and destination: 'exhaust'.
+• getValidActions lives in Rules so EnemyPolicy and BattleSession share it.
+Game modes
+Three modes are defined as static CombatantSpec[] tables; turn order is array order. HP and energy values are placeholders for balancing.
+Mode
+Combatants (index: id, team, controller, deck)
+HP
+Energy/turn
+pve
+0: player, 0, human, player_starter · 1: enemy, 1, ai, enemy_starter
+40 / 40
+3 / 3
+coop
+0: warden, 0, human · 1: pyre, 0, human (both coop_skirmish) · 2: wight, 1, ai, enemy_starter
+35 / 35 / 90
+3 / 3 / 4
+pvp
+0: north, 0, human · 1: south, 1, human (both shared_skirmish)
+40 / 40
+3 / 3
+• coop_skirmish is new: 2× Attack, Defend, Mend, 2× Ember, Fire Strike. Ember and Mend are new synergy cards so allies can combo.
+• shared_skirmish contents are not given in the reference; a placeholder list is used until the real deck is supplied.
+• With comboScope: 'team', synergy cards in pve and pvp can never fire, because a solo team member has no partner. See Open questions.
+Session layer
+BattleSession is the sole caller of resolve(). It is pure: no sockets, no timers. submitIntent(combatantIndex, intent) returns every event produced until a human must act again.
+Construction:
+
+1. Build combatants from specs; shuffle each deck with the seeded RNG, in spec order.
+2. Start at TURN_START, activeIndex 0, turnNumber 1.
+3. Run advance(); store the result as openingEvents.
+   Validation order (first failure wins; state untouched; one IntentRejected returned):
+   Reason
+   Condition
+   battle_over
+   Battle has ended
+   out_of_turn
+   Caller is not the active combatant, is AI-controlled, or phase is not MAIN
+   invalid_card_index
+   Index not an integer inside hand bounds
+   row_unavailable
+   Card lacks the row, or synergy conditions are unmet
+   insufficient_resource
+   Row exists and conditions pass, but energy is short
+   invalid_target
+   targetIndex given and not a living enemy of the caller
+   advance() loop, with a 10,000-step guard:
+   • Battle over: stop.
+   • Phase not MAIN: resolve(state, null).
+   • MAIN and active combatant is human: stop.
+   • MAIN and active combatant is AI: resolve(state, EnemyPolicy.chooseIntent(...)).
+   The AI therefore plays inside the same submitIntent call that ended the human turn. The session records human intents only in intentLog; the AI is deterministic, so seed plus log replays the battle.
+   Hidden information
+   The server is authoritative and sends each seat a BattleView, never the raw BattleState. Lockstep (send seed + intents, simulate on every client) is rejected because the seed reveals every deck order.
+   Field
+   Own combatant
+   Other combatants
+   hand
+   Card ids
+   null, plus handCount
+   deck
+   deckCount only
+   deckCount only
+   discard, exhaust, statuses, HP, block, energy, defended flags
+   Full
+   Full
+   synergySlots
+   Full
+   Full
+   rngState
+   Never sent
+   Never sent
+   Events are redacted per viewer by redactEvents(): CardsDrawn.cardIds becomes null unless the viewer drew. All other events are public. Client-side prediction is not implemented; the view is replaced only by server updates.
+   Wire protocol
+   JSON text frames over one WebSocket per client; maximum inbound payload 4 KB. The discriminant field is t.
+   type ClientMsg =
+   | { t: 'join'; roomId: string; mode: 'pve' | 'coop' | 'pvp'; token?: string }
+   | { t: 'intent'; seq: number; intent: Intent };
+
+type ServerMsg =
+| { t: 'joined'; roomId: string; you: number; token: string }
+| { t: 'waiting'; seatsFilled: number; seatsNeeded: number }
+| { t: 'update'; events: BattleEvent[]; view: BattleView;
+validActions: ValidAction[]; ackSeq: number | null;
+turnMsRemaining: number | null }
+| { t: 'rejected'; seq: number; reason: RejectReason }
+| { t: 'error'; message: string };
+• roomId matches ^[\w-]{1,32}$. Every inbound message is checked by parseClientMsg(); failures return error and change nothing.
+• seq is client-chosen and monotonic per connection. ackSeq echoes it only to the submitting seat.
+• A rejected intent sends rejected to the submitter only; no broadcast.
+• update always carries the full view for that seat, so a lost or reordered event batch never desyncs state.
+• validActions is computed by the server; it is empty when it is not that seat's turn.
+• turnMsRemaining is relative to send time, avoiding client clock skew.
+Server
+One Node.js process using the ws package on port 8787 (PORT env). Rooms live in memory, keyed by roomId; the first join creates the room with its mode.
+sequenceDiagram
+participant A as Client A
+participant R as Room
+participant S as BattleSession
+participant B as Client B
+A->>R: join(roomId, mode)
+R-->>A: joined(you, token), waiting
+B->>R: join(roomId, mode)
+R->>S: new BattleSession(specs, seed)
+R-->>A: update(opening events, view A)
+R-->>B: update(opening events, view B)
+A->>R: intent(seq, PLAY_CARD)
+R->>S: submitIntent(0, intent)
+R-->>A: update(events, ackSeq)
+R-->>B: update(redacted events)
+Rooms and seats:
+• Seats are assigned to human combatant indices in spec order. A full room rejects new joins with error.
+• Each seat gets a random UUID token in joined. Rejoining with that token rebinds the seat, closes the old socket with code 4000, and sends a snapshot update with no events.
+• A socket close frees the socket, not the seat. The room is disposed 5 minutes after its last socket closes.
+• The battle seed is drawn from crypto.randomInt at start. Seed and intentLog are retained for replay.
+Turn timer:
+• 60 seconds per human turn. The timer is keyed on turnNumber:activeIndex, so playing cards does not reset it.
+• On expiry the server submits END_TURN for the active seat and broadcasts the result.
+• AI turns have no timer; they resolve synchronously inside submitIntent.
+Client
+A single full-window <canvas> sized to devicePixelRatio, redrawn every requestAnimationFrame. Built with Vite; room, mode and server URL come from query parameters (?room=abc&mode=coop).
+Layout, top to bottom:
+
+1. Turn header: turn number, active combatant, seconds remaining.
+2. Enemy team panels: name, HP bar, block, energy, status chips (type, magnitude, duration), deck and discard counts.
+3. Synergy strip: every staged slot with owner, card and colour, and expiresOnTurn.
+4. Ally team panels, same format; the viewer's own panel is outlined.
+5. Hand: up to 5 cards showing name, art-family colour band, Action and Synergy costs and effect summaries.
+6. End turn button and a 6-line event log.
+   Event animation:
+   • Each update is queued as a batch. The animator steps through its events at fixed delays (for example DamageDealt 320 ms, ComboFired 700 ms, TurnStarted 450 ms) and spawns floating numbers on the affected panels.
+   • The batch's view is committed only after its last event plays, so HP bars and floaters stay in sync.
+   • Input is ignored while a batch is playing. A snapshot update with no events commits immediately.
+   Input flow:
+7. Tap a card to select it; it lifts and shows Action and Synergy buttons. Each is enabled from validActions.availableRows; disabled buttons show unavailableReasons.
+8. Tap a row button. If the Action effect targets an enemy and more than one enemy lives, enter targeting mode; otherwise send immediately.
+9. In targeting mode, tap a living enemy panel to send PLAY_CARD with targetIndex. Tap elsewhere to cancel.
+10. Tap End turn to send END_TURN.
+    Connection: seat token stored in sessionStorage per room; reconnect with exponential backoff, capped at 10 s.
+    Determinism and testing
+    Same seed plus same human intent log must produce byte-identical BattleState and event log. Rules and Session tests run headless under node:test via tsx, with no socket.
+    Required tests:
+    [ ] Replay: two sessions, same seed and intents, deep-equal final state and events.
+    [ ] Poison magnitude 3, duration 2: tick count and total damage match the reference's stated behaviour.
+    [ ] Block absorbs before health: 6 damage into 5 block yields amount 1, blocked 5.
+    [ ] Strength and frail modify attack and defend; results floor at 0.
+    [ ] Status clamp at ±99.
+    [ ] Combo: two allies stage same-colour cards; slot A's combo effect fires with slot A's owner as source.
+    [ ] Fizzle: a condition that turns false before pairing emits SynergyFizzled for both slots.
+    [ ] Expiry: slot staged on turn T survives the other combatants' turns and expires at T+1.
+    [ ] Each RejectReason returned for its condition, state untouched.
+    [ ] Redaction: other seats receive CardsDrawn.cardIds === null and hand === null.
+    [ ] EnemyPolicy pass order: close combo, open slot, action, end turn.
+    [ ] Simultaneous death yields winnerIndex -1.
+    A lint rule forbids Math.random, Date and timers inside src/rules/ and src/session/.
+    Open questions
+    The reference is ambiguous or silent on these points. Each has a provisional answer in this spec; confirm against the Godot implementation.
+    Question
+    Provisional answer
+    In 1v1, can the enemy close the player's synergy slot? EnemyPolicy pass 1 says "ally" but only one other combatant exists.
+    comboScope: 'team' forbids it. 'any' restores the literal reading, where the enemy firing your slot-A effect damages itself.
+    If opponents cannot pair, synergy cards in pve and pvp never fire. Intended?
+    Unresolved; blocks balancing of those modes.
+    Does a newly applied, unactivated strength or frail status modify cards played the same turn?
+    Yes: modifiers sum all statuses; only poison ticking requires activated.
+    Poison duration 2: 2 ticks or 3? "Exactly N ticks" and "persists two full turns after activation" conflict.
+    The listed algorithm is followed, giving 2 ticks: activation turn, then duration 1.
+    Whose stats apply to a combo effect, and who is its target?
+    Slot A's owner is source; target is slot A owner's first living enemy.
+    Does SHIELD_TEAM apply frail?
+    No; only DEFEND applies frail.
+    Is the deck shuffled at battle start?
+    Yes, with the seeded RNG, in spec order.
+    Is CardPlayed emitted for synergy plays?
+    Yes, row: 'synergy', destination: 'exhaust'.
+    What happens when a combatant stages a second slot while holding one?
+    The old slot is replaced and SynergyExpired emitted.
+    Contents of shared_skirmish
+    Not given; placeholder deck used.

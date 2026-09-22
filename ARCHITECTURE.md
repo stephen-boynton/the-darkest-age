@@ -1,0 +1,296 @@
+# The Darkest Age Architecture
+
+## Purpose
+
+This document describes the initial infrastructure for The Darkest Age multiplayer TypeScript game. It is based on `SPEC.md`, the Core Rules Engine epic, and the Combat Systems epic.
+
+The architecture preserves the four-layer structure from the reference implementation while adding explicit networking infrastructure:
+
+```text
+Content  -> Rules  -> Session  -> Transport/Server
+    \         \         \
+     \         \         -> Net protocol
+      \         \         -> Client presentation
+```
+
+The client receives authoritative views from the server. It does not call `resolve()` and does not simulate the battle locally.
+
+## Layers
+
+### Content
+
+Location: `src/content/`
+
+Content contains static, shared game data:
+
+- Card definitions and effects
+- Mode specifications
+- Deck identifiers
+- Content validation
+
+Content is designed to load and validate data once at startup. Cards are represented by `CardDefinition` values and indexed by ID for efficient lookup.
+
+Current files:
+
+- `src/content/data/cards.ts`
+- `src/content/modes.ts`
+
+### Rules
+
+Location: `src/rules/`
+
+Rules is the pure, deterministic battle engine. It must remain independent of sockets, timers, filesystem access, and browser APIs.
+
+The primary seam is:
+
+```ts
+resolve(
+  state: BattleState,
+  intent: Intent | null,
+  cards: ReadonlyMap<string, CardDefinition>
+): { state: BattleState; events: BattleEvent[] }
+```
+
+The rules implementation clones state at the seam and returns a new state plus events. Callers never observe mutations to their input state.
+
+Rules currently defines:
+
+- `BattleState`
+- `Combatant`
+- `Intent`
+- `BattleEvent`
+- `SynergySlot`
+- Card and effect types
+- Phase, mode, controller, and rejection types
+- Seeded mulberry32-style RNG
+- Fisher-Yates shuffle
+- Initial card validation
+- Initial action resolution and turn advancement
+
+Current files:
+
+- `src/rules/types.ts`
+- `src/rules/rng.ts`
+- `src/rules/content.ts`
+- `src/rules/resolve.ts`
+- `src/rules/index.ts`
+
+Rules must not use `Math.random`, wall-clock time, or timers. Randomness must come from `BattleState.rngState` and deterministic helpers.
+
+### Session
+
+Location: `src/session/`
+
+Session is a pure orchestration module around the rules seam. It is responsible for player-facing battle flow, not network transport.
+
+`BattleSession` currently provides:
+
+- Immutable state reads
+- Intent validation
+- Intent history for replay
+- Rules advancement through `resolve()`
+- Valid-action discovery
+- Opening events
+
+The session is the intended future home for:
+
+- Automatic phase advancement
+- AI turns
+- Turn-loop guards
+- Battle completion handling
+- Per-seat battle views
+- Event redaction
+- Replay construction
+
+Current files:
+
+- `src/session/battle-session.ts`
+- `src/session/index.ts`
+
+### Net
+
+Location: `src/net/`
+
+Net contains shared wire-level types and runtime parsing. It is usable by both the server and browser client but must not contain room state or battle rules.
+
+The initial protocol defines:
+
+- `ClientMsg`
+- `ServerMsg`
+- Join messages
+- Intent messages
+- Joined, waiting, update, rejection, and error messages
+- Room ID validation
+- Runtime inbound message validation
+
+Current file:
+
+- `src/net/protocol.ts`
+
+Inbound WebSocket payloads are limited to 4 KB by the server bootstrap.
+
+### Server / Transport
+
+Location: `src/server/`
+
+The server is the authoritative runtime. It owns sockets, rooms, seats, timers, reconnect tokens, and message delivery. It must call the Session module rather than calling Rules directly.
+
+The current bootstrap provides:
+
+- Node HTTP server
+- WebSocket server
+- `PORT` environment variable support, defaulting to `8787`
+- 4 KB WebSocket payload limit
+
+Current file:
+
+- `src/server/index.ts`
+
+The following server infrastructure remains to be implemented:
+
+- Room collection keyed by room ID
+- Seat assignment
+- Reconnect tokens
+- Socket replacement on reconnect
+- Five-minute disconnected-room disposal
+- Per-seat view generation
+- Event redaction
+- Turn timers keyed by `turnNumber:activeIndex`
+- Update acknowledgements and monotonic sequence handling
+
+### Client / Presentation
+
+Location: `src/client/`
+
+The browser client is presentation-only. It renders server-provided views and events and sends intents over the wire.
+
+The current client bootstrap creates a device-pixel-ratio-aware full-window canvas and redraws it through `requestAnimationFrame`.
+
+Current file:
+
+- `src/client/main.ts`
+
+The following presentation infrastructure remains to be implemented:
+
+- WebSocket client and reconnect backoff
+- Session-storage token handling
+- Server update animator
+- Delayed view commits after event batches
+- Enemy, ally, synergy, and hand panels
+- Card selection and targeting mode
+- Valid-action affordances
+- Event log and floating damage numbers
+- End-turn controls
+
+## Core Domain Seams
+
+### Rules seam
+
+`resolve()` is the only rules entry point used by Session. This keeps mutation, phase transitions, effect execution, and event generation localized inside Rules.
+
+### Session seam
+
+`BattleSession.submitIntent()` is the only operation required by a caller to submit a human intent. Validation failures return a rejection without changing state.
+
+### Protocol seam
+
+`parseClientMsg()` is the only entry point for converting unknown inbound JSON into a trusted client message. Invalid messages must produce an error without changing room or battle state.
+
+### Room seam
+
+The future `Room` module will translate protocol messages into Session operations and Session results into per-seat protocol updates. It should not implement card rules.
+
+## Determinism and Replay
+
+A replay is defined by:
+
+1. Initial mode/specification
+2. Initial battle seed
+3. Human intent log
+
+AI decisions must be derived entirely from deterministic state. The same seed and human intent log must produce byte-identical state and event sequences.
+
+The session stores human intents in `intentLog`. The seed is stored in `BattleState.rngState` during rules execution and should also be retained by the eventual room/replay infrastructure.
+
+## Testing Strategy
+
+Tests cross module interfaces rather than reaching into implementations.
+
+Current tests are in `test/rules.test.ts` and cover:
+
+- Seeded RNG repeatability
+- Seeded shuffle repeatability
+- Rejection without state mutation
+- Rules immutability at the Session seam
+
+Required future test groups include:
+
+- Status ticking and clamping
+- Block-before-health damage
+- Strength and frail modifiers
+- Synergy staging, replacement, expiry, and fizzle
+- Team-scoped and globally-scoped combos
+- Cooperative shielding and healing
+- EnemyPolicy pass ordering
+- Simultaneous death
+- Replay equivalence
+- Per-seat event redaction
+- Protocol parsing and payload limits
+- Room seat assignment and reconnect behavior
+- Turn timer behavior
+
+## Tooling
+
+Project commands:
+
+```bash
+npm install
+npm run build       # TypeScript type-check
+npm test            # node:test through tsx
+npm run lint        # ESLint
+npm run dev:server  # Start the WebSocket server
+npm run dev:client  # Start the Vite client
+```
+
+Project configuration:
+
+- `package.json`: scripts and dependencies
+- `tsconfig.json`: strict TypeScript configuration
+- `eslint.config.js`: lint configuration and deterministic-code restrictions
+- `index.html`: Vite browser entry point
+
+## Import Direction
+
+Imports should point downward only:
+
+```text
+Client -> Net -> Session -> Rules -> Content
+Server -> Net -> Session -> Rules -> Content
+```
+
+In particular:
+
+- Rules must not import Session, Net, Server, or Client.
+- Session must not import Net, Server, or Client.
+- Content must not import Rules or higher layers.
+- Client may import Net types and Content card data for rendering, but never invokes `resolve()`.
+- Server owns transport concerns and delegates battle behavior to Session.
+
+The lint configuration and directory discipline should be extended with an explicit import-direction rule before the first production release.
+
+## Implementation Status
+
+The repository currently contains the architectural foundation and minimal working seams. The complete game described in `SPEC.md` is not yet implemented.
+
+Implemented foundation:
+
+- Strict TypeScript project
+- Deterministic RNG and shuffle
+- Core domain types
+- Pure rules entry point
+- Content validation
+- Mode tables
+- Session validation and intent logging
+- Protocol types and parser
+- Server and browser bootstraps
+- Initial tests and linting

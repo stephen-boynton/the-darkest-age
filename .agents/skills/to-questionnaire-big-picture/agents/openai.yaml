@@ -1,0 +1,5 @@
+interface:
+  display_name: "To Questionnaire (Big Picture)"
+  short_description: "Surface strategic constraints before writing a spec"
+policy:
+  allow_implicit_invocation: false
