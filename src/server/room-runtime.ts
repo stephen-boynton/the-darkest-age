@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { parseClientMsg, type ClientMsg } from '../net/protocol.js';
 import { createBattleSession } from '../session/index.js';
 import { BattleSession, redactEventsForViewer } from '../session/battle-session.js';
+import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions.js';
+import type { PlayerSession } from './player-sessions.js';
 import type { BattleCatalog } from '../session/index.js';
 import type { BattleFactory } from '../rules/battle.js';
 import type { BattleEvent, CardDefinition, Intent, Mode } from '../rules/types.js';
@@ -31,6 +33,10 @@ export interface RoomRuntimeOptions {
   token?: () => string;
   /** Test-only session factory; production sessions come from the content catalog. */
   sessionFor?: (mode: Mode, seed: number, catalog: BattleCatalog) => BattleSession;
+  /** Session lifetime in milliseconds; sessions never expire when null. */
+  sessionLifetimeMs?: number | null;
+  /** Test-only player-session registry; production uses the default. */
+  sessions?: PlayerSessionRegistry;
 }
 
 const REPLACEMENT_CLOSE_CODE = 4000;
@@ -74,6 +80,7 @@ export class RoomRuntime {
   private readonly token: () => string;
   private readonly catalog: RoomRuntimeOptions['catalog'];
   private readonly sessionFor: (mode: Mode, seed: number, catalog: BattleCatalog) => BattleSession;
+  private readonly sessions: PlayerSessionRegistry;
   private readonly cards: ReadonlyMap<string, CardDefinition>;
 
   constructor(options: RoomRuntimeOptions) {
@@ -82,6 +89,12 @@ export class RoomRuntime {
     this.seed = options.seed ?? (() => randomInt(0, 2 ** 31));
     this.token = options.token ?? (() => randomUUID());
     this.sessionFor = options.sessionFor ?? ((mode, seedValue, cat) => createBattleSession(mode, seedValue, cat, this.cards));
+    this.sessions = options.sessions ?? new PlayerSessionRegistry({
+      clock: this.clock,
+      newPlayerId: this.token,
+      newCredential: this.token,
+      sessionLifetimeMs: options.sessionLifetimeMs ?? null
+    });
     this.cards = new Map(options.catalog.cards.map(card => [card.id, card]));
   }
 
@@ -101,7 +114,22 @@ export class RoomRuntime {
     try {
       parsed = parseClientMsg(input);
     } catch {
-      this.send(socket, { t: 'error', message: 'invalid client message' });
+      // Identity messages fail with an explicit identity error; other
+      // malformed input keeps the existing generic room/battle error shape.
+      const kind = typeof input === 'object' && input !== null ? (input as { t?: unknown }).t : null;
+      if (kind === 'session_establish' || kind === 'session_resume') {
+        this.send(socket, { t: 'identity_error', reason: 'invalid_message', message: 'invalid client message' });
+      } else {
+        this.send(socket, { t: 'error', message: 'invalid client message' });
+      }
+      return;
+    }
+    if (parsed.t === 'session_establish') {
+      this.handleSessionEstablish(socket, parsed);
+      return;
+    }
+    if (parsed.t === 'session_resume') {
+      this.handleSessionResume(socket, parsed);
       return;
     }
     if (parsed.t === 'join') this.handleJoin(socket, parsed);
@@ -147,8 +175,9 @@ export class RoomRuntime {
     }
   }
 
-  /** Socket closed: clear its seat and arm idle disposal if the room is empty. */
+  /** Socket closed: hand off to the session registry, then clear the seat. */
   disconnect(socket: RoomSocket): void {
+    this.sessions.disconnect(socket);
     const connection = this.connections.get(socket);
     if (!connection) return;
     this.connections.delete(socket);
@@ -161,6 +190,33 @@ export class RoomRuntime {
   }
 
   // --- internals ---
+
+  /** Serialized mutation path: establishes (or idempotently re-returns) the socket's session. */
+  private handleSessionEstablish(socket: RoomSocket, message: Extract<ClientMsg, { t: 'session_establish' }>): void {
+    const session = this.sessions.establish(socket, message.displayName ?? null);
+    this.sendSessionEstablished(socket, session);
+  }
+
+  /** Serialized mutation path: resumes a session by credential; failures are explicit identity errors. */
+  private handleSessionResume(socket: RoomSocket, message: Extract<ClientMsg, { t: 'session_resume' }>): void {
+    // Shape was validated by the protocol parser; re-check defensively so a
+    // direct runtime caller cannot bypass the wire grammar.
+    if (!isValidCredentialShape(message.credential)) {
+      this.send(socket, { t: 'identity_error', reason: 'invalid_message', message: 'invalid credential shape' });
+      return;
+    }
+    const result = this.sessions.resume(socket, message.credential);
+    if (result.ok) {
+      this.send(socket, { t: 'session_resumed', playerId: result.session.playerId });
+    } else {
+      this.send(socket, { t: 'identity_error', reason: result.reason, message: result.message });
+    }
+  }
+
+  /** The established reply carries identifiers only — never presentation data. */
+  private sendSessionEstablished(socket: RoomSocket, session: PlayerSession): void {
+    this.send(socket, { t: 'session_established', playerId: session.playerId, credential: session.credential });
+  }
 
   /**
    * Serialized mutation path: applies one seat's intent through the Session,
