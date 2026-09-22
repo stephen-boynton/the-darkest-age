@@ -29,7 +29,7 @@ export interface Combatant {
   id: string; name: string; team: number; controller: Controller; alive: boolean;
   hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
   deck: string[]; hand: string[]; discard: string[]; exhaust: string[];
-  statuses: Record<string, { amount: number; duration: number }>;
+  statuses: Record<string, { amount: number; duration: number; activated: boolean }>;
   defended: boolean;
 }
 export interface SynergySlot { cardId: string; ownerIndex: number; colour: string; stagedTurn: number; }

@@ -135,8 +135,8 @@ test('status effects land in the combatant status record', () => {
   const local = new Map(cards); local.set(...poisoner);
   const s = state({ combatants: [combatant('a', 0, { hand: ['venom'] }), combatant('b', 1)] });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, local);
-  assert.deepEqual(result.state.combatants[1]!.statuses.poison, { amount: 2, duration: 3 });
-  assert.deepEqual(result.state.combatants[0]!.statuses.strength, { amount: 1, duration: 2 });
+  assert.deepEqual(result.state.combatants[1]!.statuses.poison, { amount: 2, duration: 3, activated: false });
+  assert.deepEqual(result.state.combatants[0]!.statuses.strength, { amount: 1, duration: 2, activated: false });
 });
 
 test('invalid play card leaves the state unchanged', () => {

@@ -52,6 +52,8 @@ function advanceAutomatic(draft: BattleState, events: BattleEvent[]): BattleStat
     next.energy = next.maxEnergy;
     draft.phase = 'TURN_START';
     events.push({ type: 'TurnStarted', turnNumber: draft.turnNumber, activeIndex: draft.activeIndex });
+    tickStatuses(draft, next, events);
+    checkBattleCompletion(draft, events);
   }
   return draft;
 }
@@ -73,6 +75,7 @@ export function livingAllies(state: BattleState, actor: Combatant): Combatant[] 
   return state.combatants.filter(c => c.alive && c.team === actor.team);
 }
 
+/** Living combatants hostile to `actor`, in array order. */
 /** Enemy-targeted effects use an explicit living enemy when given, else the first living enemy; else none. */
 function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: number | undefined): Combatant | undefined {
   if (targetIndex !== undefined) {
@@ -82,6 +85,45 @@ function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: n
   return livingEnemies(state, actor)[0];
 }
 
+/**
+ * Applies status effects at the owner's turn start: poison ticks (bypassing block), then every status's
+ * duration decrements and exhausted statuses are removed. Statuses applied this same turn are not yet
+ * activated, so a poison just applied never ticks on the applying turn's own turn start.
+ */
+function tickStatuses(state: BattleState, owner: Combatant, events: BattleEvent[]): void {
+  for (const [name, status] of Object.entries(owner.statuses)) {
+    status.activated = true;
+    if (name === 'poison' && status.amount > 0) {
+      dealDamage(state, owner, owner, status.amount, events);
+    }
+  }
+  for (const [name, status] of Object.entries(owner.statuses)) {
+    status.duration--;
+    if (status.duration <= 0) delete owner.statuses[name];
+  }
+}
+
+/** Applies damage through the target's block first; emits the hp loss and blocked amounts. */
+function dealDamage(state: BattleState, source: Combatant, target: Combatant, amount: number, events: BattleEvent[]): void {
+  const blocked = Math.min(Math.max(target.block, 0), Math.max(amount, 0));
+  const hpLoss = Math.max(amount, 0) - blocked;
+  target.block -= blocked;
+  target.hp -= hpLoss;
+  events.push({ type: 'DamageDealt', sourceIndex: state.combatants.indexOf(source), targetIndex: state.combatants.indexOf(target), amount: hpLoss, blocked });
+  if (target.hp <= 0) die(state, target, events);
+}
+
+/** Sums the owner's amounts for a status kind, regardless of activation. */
+function statusAmount(owner: Combatant, kind: 'strength' | 'frail'): number {
+  return owner.statuses[kind]?.amount ?? 0;
+}
+
+/** Stacks a status onto a combatant, clamping the total amount at ±99. */
+function applyStatus(target: Combatant, kind: string, amount: number, duration: number): void {
+  const existing = target.statuses[kind];
+  const total = Math.max(-99, Math.min(99, (existing?.amount ?? 0) + amount));
+  target.statuses[kind] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration), activated: existing?.activated ?? false };
+}
 /** Transitions a combatant to dead exactly once, emitting ActorDied on the transition. */
 function die(state: BattleState, combatant: Combatant, events: BattleEvent[]): void {
   if (!combatant.alive) return;
@@ -108,15 +150,15 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
       case 'damage': {
         const target = resolveEnemyTarget(state, actor, targetIndex);
         if (!target) break;
-        target.hp -= effect.amount;
-        events.push({ type: 'DamageDealt', sourceIndex: state.combatants.indexOf(actor), targetIndex: state.combatants.indexOf(target), amount: effect.amount, blocked: 0 });
-        if (target.hp <= 0) die(state, target, events);
+        dealDamage(state, actor, target, Math.max(0, effect.amount + statusAmount(actor, 'strength')), events);
         break;
       }
-      case 'defend':
-        actor.block += effect.amount;
-        events.push({ type: 'BlockGained', targetId: actor.id, amount: effect.amount });
+      case 'defend': {
+        const gain = Math.max(0, effect.amount - statusAmount(actor, 'frail'));
+        actor.block += gain;
+        events.push({ type: 'BlockGained', targetId: actor.id, amount: gain });
         break;
+      }
       case 'heal':
         actor.hp = Math.min(actor.maxHp, actor.hp + effect.amount);
         break;
@@ -129,10 +171,7 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
         // Poison targets enemies (defaulting to the first living enemy); self-buffs land on the actor.
         const target = effect.kind === 'poison' ? resolveEnemyTarget(state, actor, targetIndex) : actor;
         if (!target) break;
-        const existing = target.statuses[effect.kind];
-        target.statuses[effect.kind] = existing
-          ? { amount: existing.amount + effect.amount, duration: Math.max(existing.duration, effect.duration) }
-          : { amount: effect.amount, duration: effect.duration };
+        applyStatus(target, effect.kind, effect.amount, effect.duration);
         break;
       }
       case 'shieldTeam':
