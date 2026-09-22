@@ -153,12 +153,14 @@ The current bootstrap provides:
 
 - Node HTTP server
 - WebSocket server
+- Endpoint configuration seam (`src/server/endpoint-config.ts`): one pure, injectable resolver turning environment/CLI-style input into the effective LAN endpoint contract (bind host, port, protocol, browser origin, WebSocket endpoint). Precedence is documented and deterministic: `TDA_WS_URL` (explicit ws endpoint override) > `TDA_CLIENT_ORIGIN` (split-deployment browser origin override) > `TDA_BIND_HOST` (explicit bind host) > `TDA_LOOPBACK_ONLY=1` (loopback bind `127.0.0.1`) > `TDA_PORT`/`PORT` > defaults. Defaults: bind `0.0.0.0` (LAN-capable), port `8787`, plain `http` development contract, ws endpoint at `/ws`. Invalid ports, malformed hosts/origins/ws endpoints, ws-port disagreement, and protocol mismatches (`ws://` against an https page, `wss://` against plain http) fail with actionable `EndpointConfigError` messages before any listener opens. Validation wiring into the listener and startup diagnostics is LAN-playtest tickets 02/03.
 - `PORT` environment variable support, defaulting to `8787`
 - 4 KB WebSocket payload limit
 
-Current file:
+Current files:
 
 - `src/server/index.ts`
+- `src/server/endpoint-config.ts` — pure endpoint configuration seam (LAN playtest ticket 01)
 
 The following server infrastructure remains to be implemented:
 
@@ -229,6 +231,7 @@ Current tests are in `test/` (Node test runner) and cover, among others:
 
 - `test/art-catalog.test.ts` — art-family identifier contract (ADR 0002)
 - `test/art-serving.test.ts` — asset-serving boundary: path-safety, not-found behaviour, duplicate resolution, dev/prod parity (ADR 0003)
+- `test/endpoint-config.test.ts` — pure endpoint configuration seam: defaults, explicit LAN host/port, loopback override, split client/server override, malformed values, invalid ports, protocol mismatch (LAN playtest ticket 01)
 - `test/card-art.test.ts` — client art-resolution seam: server metadata → contract URLs, card-back fallbacks (ticket 05)
 - `test/card-view.test.ts` — accessible card/hand views under jsdom: authored art, fallbacks, image-error degradation, hover/emblem variants (ticket 05)
 - `test/battle-screen.test.ts` — battle screen presentation under jsdom: turn header, combatant panels, synergy strip, hand costs/reasons, targeting and tap-to-cancel, end turn, event floats, animation locking (ticket 06)

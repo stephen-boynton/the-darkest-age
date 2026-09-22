@@ -78,7 +78,7 @@ function readPort(env: Record<string, string | undefined>): number {
   return value;
 }
 
-const BIND_HOST_PATTERN = /^[A-Za-z0-9._-]+$/;
+const BIND_HOST_PATTERN = /^[A-Za-z0-9._-]+$|^[0-9A-Fa-f:]+$/;
 
 function readBindHost(env: Record<string, string | undefined>): { bindHost: string; bindScope: BindScope } {
   const explicit = env['TDA_BIND_HOST'];
@@ -90,7 +90,7 @@ function readBindHost(env: Record<string, string | undefined>): { bindHost: stri
     }
     return { bindHost: explicit, bindScope: isLoopback(explicit) ? 'loopback' : 'lan' };
   }
-  if (env['TDA_LOOPBACK_ONLY'] === '1' || env['TDA_LOOPBACK_ONLY'] === 'true') {
+  if (env['TDA_LOOPBACK_ONLY'] === '1') {
     return { bindHost: LOOPBACK_HOST, bindScope: 'loopback' };
   }
   return { bindHost: WILDCARD_HOST, bindScope: 'lan' };
@@ -108,23 +108,42 @@ function parsePortIn(origin: URL, label: string): number | undefined {
   return port;
 }
 
+const DEFAULT_PORTS: Record<'http' | 'https', number> = { http: 80, https: 443 };
+
+function defaultPort(protocol: 'http' | 'https'): number {
+  return DEFAULT_PORTS[protocol];
+}
+
+/** Parse `raw` as an absolute URL on one of `schemes`, with an actionable message on failure. */
+function parseAbsoluteUrl(
+  raw: string,
+  label: 'TDA_CLIENT_ORIGIN' | 'TDA_WS_URL',
+  schemes: string[],
+  example: string
+): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new EndpointConfigError(`${label} must be an absolute ${schemes.join('/')} URL (e.g. '${example}'), got '${raw}'`);
+  }
+  if (!schemes.includes(parsed.protocol)) {
+    throw new EndpointConfigError(`${label} must be an absolute ${schemes.join('/')} URL (e.g. '${example}'), got '${raw}'`);
+  }
+  return parsed;
+}
+
 function readClientOrigin(
   env: Record<string, string | undefined>
 ): { origin?: URL; protocol: 'http' | 'https' } {
   const raw = env['TDA_CLIENT_ORIGIN'];
   if (raw === undefined) return { protocol: 'http' };
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new EndpointConfigError(
-      `TDA_CLIENT_ORIGIN must be an absolute http:// or https:// origin (e.g. 'http://192.168.1.10:5173'), got '${raw}'`
-    );
+  const parsed = parseAbsoluteUrl(raw, 'TDA_CLIENT_ORIGIN', ['http:', 'https:'], 'http://192.168.1.10:5173');
+  if (parsed.pathname !== '/' && parsed.pathname !== '') {
+    throw new EndpointConfigError(`TDA_CLIENT_ORIGIN must be an origin only (no path or query), got '${raw}'`);
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new EndpointConfigError(
-      `TDA_CLIENT_ORIGIN must be an absolute http:// or https:// origin (e.g. 'http://192.168.1.10:5173'), got '${raw}'`
-    );
+  if (parsed.search !== '' || parsed.hash !== '') {
+    throw new EndpointConfigError(`TDA_CLIENT_ORIGIN must be an origin only (no path or query), got '${raw}'`);
   }
   return { origin: parsed, protocol: parsed.protocol === 'https:' ? 'https' : 'http' };
 }
@@ -136,19 +155,7 @@ function readWsUrl(
 ): { url?: URL } {
   const raw = env['TDA_WS_URL'];
   if (raw === undefined) return {};
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new EndpointConfigError(
-      `TDA_WS_URL must be an absolute ws:// or wss:// endpoint (e.g. 'ws://192.168.1.10:8787/ws'), got '${raw}'`
-    );
-  }
-  if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
-    throw new EndpointConfigError(
-      `TDA_WS_URL must be an absolute ws:// or wss:// endpoint (e.g. 'ws://192.168.1.10:8787/ws'), got '${raw}'`
-    );
-  }
+  const parsed = parseAbsoluteUrl(raw, 'TDA_WS_URL', ['ws:', 'wss:'], 'ws://192.168.1.10:8787/ws');
   if (parsed.pathname.split('/').filter(Boolean).length > 1) {
     throw new EndpointConfigError(`TDA_WS_URL must have a single path segment (e.g. 'ws://host:8787/ws'), got '${raw}'`);
   }
@@ -172,14 +179,9 @@ function readWsUrl(
   return { url: parsed };
 }
 
-function originOf(config: {
-  protocol: 'http' | 'https';
-  port: number;
-  host: string;
-}): string {
+function originOf(config: { protocol: 'http' | 'https'; port: number; host: string }): string {
   const scheme = config.protocol === 'https' ? 'https' : 'http';
-  const defaultPort = config.protocol === 'https' ? 443 : 80;
-  const portPart = config.port === defaultPort ? '' : `:${config.port}`;
+  const portPart = config.port === defaultPort(config.protocol) ? '' : `:${config.port}`;
   return `${scheme}://${config.host}${portPart}`;
 }
 
@@ -203,8 +205,10 @@ export function resolveEndpointConfig(
 
   const wsScheme = protocol === 'https' ? 'wss' : 'ws';
   const wsHost = wsOverride ? wsOverride.hostname : advertiseHost;
-  const wsPort = wsOverride ? (wsOverride.port === '' ? (protocol === 'https' ? 443 : 80) : Number(wsOverride.port)) : port;
-  const wsPortPart = wsPort === (protocol === 'https' ? 443 : 80) ? '' : `:${wsPort}`;
+  const wsPort = wsOverride
+    ? (wsOverride.port === '' ? defaultPort(protocol) : Number(wsOverride.port))
+    : port;
+  const wsPortPart = wsPort === defaultPort(protocol) ? '' : `:${wsPort}`;
   const wsPath = wsOverride ? (wsOverride.pathname === '/' ? DEFAULT_WS_PATH : wsOverride.pathname) : DEFAULT_WS_PATH;
   const wsUrl = `${wsScheme}://${wsHost}${wsPortPart}${wsPath}`;
 
