@@ -35,11 +35,15 @@ export interface RoomRuntimeOptions {
   sessionFor?: (mode: Mode, seed: number, catalog: BattleCatalog) => BattleSession;
   /** Session lifetime in milliseconds; sessions never expire when null. */
   sessionLifetimeMs?: number | null;
+  ///** Reconnect grace period for a disconnected session; registry default when unset. */
+  reconnectWindowMs?: number;
   /** Test-only player-session registry; production uses the default. */
   sessions?: PlayerSessionRegistry;
 }
 
 const REPLACEMENT_CLOSE_CODE = 4000;
+/** Socket close code when the owning session expired or was terminated. */
+const SESSION_ENDED_CLOSE_CODE = 4001;
 const DISPOSAL_MS = 5 * 60 * 1000;
 const MAX_INBOUND_BYTES = 4096;
 const TURN_MS = 60 * 1000;
@@ -65,6 +69,8 @@ interface Room {
   tokens: (string | undefined)[];
   /** Seat i is owned by the player session with this playerId (ticket 02). */
   owners: (string | undefined)[];
+  /** Seat i is owned by the session with this credential, for termination. */
+  credentials: (string | undefined)[];
   sockets: (RoomSocket | undefined)[];
   session?: BattleSession;
   /** Timer guard: the `turnNumber:activeIndex` the armed timer belongs to. */
@@ -95,7 +101,12 @@ export class RoomRuntime {
       clock: this.clock,
       newPlayerId: this.token,
       newCredential: this.token,
-      sessionLifetimeMs: options.sessionLifetimeMs ?? null
+      sessionLifetimeMs: options.sessionLifetimeMs ?? null,
+      // Explicit cleanup handoff (ticket 03): when a session ends by expiry
+      // or termination, its owned Room state is released right here — seats
+      // it owned cannot be reclaimed, and empty rooms arm idle disposal.
+      onLifecycleEnd: session => this.releaseSessionSeats(session.playerId),
+      ...(options.reconnectWindowMs !== undefined ? { reconnectWindowMs: options.reconnectWindowMs } : {})
     });
     this.cards = new Map(options.catalog.cards.map(card => [card.id, card]));
   }
@@ -175,6 +186,7 @@ export class RoomRuntime {
     // Seat ownership binds to the validated session's playerId, not to the
     // socket or any client-claimed identity.
     room.owners[seatIndex] = session.playerId;
+    room.credentials[seatIndex] = session.credential;
     this.track(socket, room.id, seat);
     this.send(socket, { t: 'joined', roomId: room.id, you: seat, token });
     if (room.session) {
@@ -184,7 +196,11 @@ export class RoomRuntime {
     }
   }
 
-  /** Socket closed: hand off to the session registry, then clear the seat. */
+  /**
+   * Socket closed: hand off to the session registry, then clear the seat's
+   * socket only. Ownership (owner, token, credential) survives so the same
+   * player can reconnect within the session's reconnect grace period.
+   */
   disconnect(socket: RoomSocket): void {
     this.sessions.disconnect(socket);
     const connection = this.connections.get(socket);
@@ -372,6 +388,7 @@ export class RoomRuntime {
       humanSeats,
       tokens: new Array(humanSeats.length),
       owners: new Array<string | undefined>(humanSeats.length),
+      credentials: new Array<string | undefined>(humanSeats.length),
       sockets: new Array<RoomSocket | undefined>(humanSeats.length)
     };
     this.rooms.set(id, room);
@@ -390,6 +407,7 @@ export class RoomRuntime {
       return;
     }
     const seat = room.humanSeats[seatIndex]!;
+    room.credentials[seatIndex] = session.credential;
     const previous = room.sockets[seatIndex];
     if (previous && previous !== socket) {
       previous.close(REPLACEMENT_CLOSE_CODE, 'seat replaced');
@@ -461,9 +479,43 @@ export class RoomRuntime {
     }
   }
 
+  /**
+   * Cleanup handoff for an ended (expired or terminated) session: every seat
+   * it owns is fully released — socket, owner, token, and credential — so a
+   * stale rejoin can never reclaim them. An emptied room arms idle disposal.
+   */
+  private releaseSessionSeats(playerId: string): void {
+    for (const room of this.rooms.values()) {
+      let released = false;
+      for (const [seatIndex, owner] of room.owners.entries()) {
+        if (owner !== playerId) continue;
+        const socket = room.sockets[seatIndex];
+        if (socket) {
+          this.send(socket, { t: 'error', message: 'your session has ended' });
+          socket.close(SESSION_ENDED_CLOSE_CODE, 'session ended');
+          this.connections.delete(socket);
+        }
+        room.sockets[seatIndex] = undefined;
+        room.owners[seatIndex] = undefined;
+        room.tokens[seatIndex] = undefined;
+        room.credentials[seatIndex] = undefined;
+        released = true;
+      }
+      if (released && room.sockets.every(s => s === undefined)) {
+        this.clock.setTimeout(() => this.disposeIfIdle(room.id), DISPOSAL_MS);
+      }
+    }
+  }
+
   private disposeIfIdle(roomId: string): void {
     const room = this.rooms.get(roomId);
     if (!room || room.sockets.some(Boolean)) return;
+    // Process-local restart behavior (ticket 03): a disposed room is session
+    // loss, not durable recovery. Every session still owning a seat here is
+    // terminated explicitly, tombstoning it so resume reports the reason.
+    for (const credential of room.credentials) {
+      if (credential !== undefined) this.sessions.terminate(credential);
+    }
     this.rooms.delete(roomId);
   }
 }

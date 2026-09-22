@@ -22,10 +22,16 @@ export interface PlayerSession {
   /** Client-provided presentation data; never used for ownership. */
   readonly displayName: string | null;
   state: PlayerSessionState;
+  /** Mutation epoch; bumped on every resume so stale reconnect-grace
+   *  timers are no-ops instead of ending the wrong generation. */
+  epoch: number;
 }
 
+/** Why a session can no longer be resumed (tombstone reason). */
+export type SessionEndReason = 'expired' | 'terminated';
+
 /** Identity-level resume failures; distinct from room or battle errors. */
-export type IdentityFailureReason = 'invalid_credential' | 'session_expired';
+export type IdentityFailureReason = 'invalid_credential' | 'session_expired' | 'session_terminated';
 
 export type ResumeResult =
   | { ok: true; session: PlayerSession }
@@ -39,6 +45,14 @@ export interface PlayerSessionRegistryOptions {
   newCredential?: () => string;
   /** Session lifetime in milliseconds; sessions never expire when null. */
   sessionLifetimeMs?: number | null;
+  /** Reconnect grace period: how long a disconnected session stays resumeable. */
+  reconnectWindowMs?: number;
+  /**
+   * Explicit cleanup handoff: invoked exactly once when a session ends by
+   * expiry or termination so the owner of Room state can release it. Never
+   * invoked for a disconnect — that state stays owned within the grace period.
+   */
+  onLifecycleEnd?: (session: PlayerSession, reason: SessionEndReason) => void;
 }
 
 /** True when the credential is well-formed (shared wire grammar, protocol layer). */
@@ -47,24 +61,32 @@ export { isValidCredentialShape } from '../net/protocol.js';
 /**
  * Owns every player identity/session on this server process. Establish binds
  * one session per socket (retry-safe); resume rebinds the same session to a
- * new socket without minting a second identity. Expiry removes the session
- * and keeps an expired tombstone so the failure reason stays explicit.
+ * new socket without minting a second identity. A disconnected session stays
+ * reconnectable only within the reconnect grace period; expiry and termination
+ * remove the session and keep a tombstone so the failure reason stays
+ * explicit, and both fire the lifecycle-end handoff.
  */
 export class PlayerSessionRegistry {
+  /** Default reconnect grace period for a disconnected session. */
+  static readonly DEFAULT_RECONNECT_WINDOW_MS = 5 * 60 * 1000;
   private readonly sessions = new Map<string, PlayerSession>(); // credential → session
   private readonly socketCredentials = new Map<RoomSocket, string>();
-  /** Expired credentials kept as tombstones so resume reports `session_expired`. */
-  private readonly expired = new Set<string>();
+  /** Ended credentials kept as tombstones so resume reports the explicit reason. */
+  private readonly ended = new Map<string, SessionEndReason>();
   private readonly clock: Clock;
   private readonly newPlayerId: () => string;
   private readonly newCredential: () => string;
   private readonly sessionLifetimeMs: number | null;
+  private readonly reconnectWindowMs: number;
+  private readonly onLifecycleEnd: (session: PlayerSession, reason: SessionEndReason) => void;
 
   constructor(options: PlayerSessionRegistryOptions = {}) {
     this.clock = options.clock ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), now: () => performance.now() };
     this.newPlayerId = options.newPlayerId ?? (() => crypto.randomUUID());
     this.newCredential = options.newCredential ?? (() => crypto.randomUUID());
     this.sessionLifetimeMs = options.sessionLifetimeMs ?? null;
+    this.reconnectWindowMs = options.reconnectWindowMs ?? PlayerSessionRegistry.DEFAULT_RECONNECT_WINDOW_MS;
+    this.onLifecycleEnd = options.onLifecycleEnd ?? (() => undefined);
   }
 
   /**
@@ -84,7 +106,8 @@ export class PlayerSessionRegistry {
       playerId: this.newPlayerId(),
       credential: this.newCredential(),
       displayName,
-      state: 'active'
+      state: 'active',
+      epoch: 0
     };
     this.sessions.set(session.credential, session);
     this.socketCredentials.set(socket, session.credential);
@@ -104,15 +127,19 @@ export class PlayerSessionRegistry {
 
   /**
    * Resumes the session owning this credential: rebinds it to the given
-   * socket (socket replacement, never duplication) and marks it active.
+   * socket (socket replacement, never duplication), marks it active, and
+   * cancels any pending reconnect-grace expiry by bumping the epoch.
    * Idempotent for repeated resumes of the same credential.
    */
   resume(socket: RoomSocket, credential: string): ResumeResult {
     const session = this.sessions.get(credential);
     if (!session) {
-      return this.expired.has(credential)
+      const ended = this.ended.get(credential);
+      return ended === 'expired'
         ? { ok: false, reason: 'session_expired', message: 'this session has expired; establish a new one' }
-        : { ok: false, reason: 'invalid_credential', message: 'unknown session credential' };
+        : ended === 'terminated'
+          ? { ok: false, reason: 'session_terminated', message: 'this session was terminated; establish a new one' }
+          : { ok: false, reason: 'invalid_credential', message: 'unknown session credential' };
     }
     // Socket replacement: the previous binding loses ownership.
     for (const [boundSocket, boundCredential] of this.socketCredentials) {
@@ -120,19 +147,57 @@ export class PlayerSessionRegistry {
     }
     this.socketCredentials.set(socket, credential);
     session.state = 'active';
+    session.epoch += 1;
     return { ok: true, session };
   }
 
   /**
    * Disconnect handoff: the session survives as disconnected/reconnectable
-   * within its lifetime, but no longer owns the closing socket.
+   * only within the reconnect grace period; a grace-period timer ends it as expired if
+   * it stays disconnected. The closing socket stops owning the session, but
+   * Room ownership is untouched until the grace period actually elapses.
    */
   disconnect(socket: RoomSocket): void {
     const credential = this.socketCredentials.get(socket);
-    if (credential === undefined) return;
+    if (credential === undefined) {
+      // A stale close for an already-rebound session changes nothing: the
+      // newer binding (and its state) survives untouched.
+      return;
+    }
     this.socketCredentials.delete(socket);
     const session = this.sessions.get(credential);
-    if (session) session.state = 'disconnected';
+    if (!session) return;
+    session.state = 'disconnected';
+    const grace = this.reconnectWindowMs;
+    const epoch = session.epoch;
+    this.clock.setTimeout(() => {
+      // Keyed on state + epoch like the turn timer: a resumed (or re-bound)
+      // session makes this stale timer a no-op.
+      const current = this.sessions.get(credential);
+      if (!current || current.epoch !== epoch || current.state !== 'disconnected') return;
+      this.endSession(current, 'expired');
+    }, grace);
+  }
+
+  /**
+   * Server-initiated termination: the session ends immediately, tombstoned
+   * with an explicit reason, and the lifecycle-end handoff fires so owned
+   * Room state is released. Unknown credentials are a no-op.
+   */
+  terminate(credential: string): void {
+    const session = this.sessions.get(credential);
+    if (!session) return;
+    this.endSession(session, 'terminated');
+  }
+
+  /** The single end-of-life path: tombstone, unbind, handoff. */
+  private endSession(session: PlayerSession, reason: SessionEndReason): void {
+    this.sessions.delete(session.credential);
+    for (const [boundSocket, boundCredential] of this.socketCredentials) {
+      if (boundCredential === session.credential) this.socketCredentials.delete(boundSocket);
+    }
+    this.ended.set(session.credential, reason);
+    this.onLifecycleEnd(session, reason);
   }
 
   private armExpiry(credential: string): void {
@@ -141,11 +206,7 @@ export class PlayerSessionRegistry {
     this.clock.setTimeout(() => {
       const session = this.sessions.get(credential);
       if (!session) return;
-      this.sessions.delete(credential);
-      for (const [boundSocket, boundCredential] of this.socketCredentials) {
-        if (boundCredential === credential) this.socketCredentials.delete(boundSocket);
-      }
-      this.expired.add(credential);
+      this.endSession(session, 'expired');
     }, lifetime);
   }
 }

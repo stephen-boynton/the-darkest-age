@@ -12,7 +12,7 @@ export type ServerMsg =
   | { t: 'error'; message: string }
   | { t: 'session_established'; playerId: string; credential: string }
   | { t: 'session_resumed'; playerId: string }
-  | { t: 'identity_error'; reason: 'invalid_message' | 'invalid_credential' | 'session_expired' | 'no_session'; message: string };
+  | { t: 'identity_error'; reason: 'invalid_message' | 'invalid_credential' | 'session_expired' | 'session_terminated' | 'no_session'; message: string };
 /** Shared wire-level room-id grammar; the client validates the same URL config. */
 export const roomPattern = /^[\w-]{1,32}$/;
 export const validModes: readonly Mode[] = ['pve', 'coop', 'pvp'];
