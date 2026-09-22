@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Construct seeded battles from mode specifications; 03: Resolve the core turn and card flow; 04: Resolve multi-combatant targeting and battle completion; 05: Apply status effects and defensive modifiers; 06: Expose complete human-turn validation
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Two sessions with the same mode, seed, and human intents produce deeply equal final states.
 - [ ] The same replay also produces an identical event sequence.
