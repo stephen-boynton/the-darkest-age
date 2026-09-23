@@ -16,7 +16,7 @@ import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, Effect, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { createHandElement, type CardElementOptions } from './card-view.js';
-import { computeBattleViewModel, computeTurnState, NO_LAST_PLAYED_CARDS, recordLastPlayedCard, type BattleViewModel, type CombatantPanel, type PanelRegionKind, type TurnState } from './battle-view-model.js';
+import { computeBattleViewModel, computeTurnState, NO_LAST_PLAYED_CARDS, recordLastPlayedCard, type BattleViewModel, type CombatantPanel, type PanelRegionKind, type SynergySlotState, type TurnState } from './battle-view-model.js';
 
 export interface BattleScreenOptions {
 	doc: Document;
@@ -128,13 +128,13 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	function commit(view: BattleView, validActions: readonly ValidAction[], turnMsRemaining: number | null, seatIndex: number): void {
 		seat = seatIndex;
-		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards });
+		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, cards });
 		current = { view, validActions, model };
 		targeting = null;
 		root.querySelector('[data-role="targeting-hint"]')?.remove();
 
 		renderHeader(model.turn);
-		renderSynergyStrip(view);
+		renderSynergyStrip(model.synergySlots);
 		renderPanels(model.panels);
 		renderHand(view);
 		renderTurnEndState(view);
@@ -189,19 +189,17 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		for (const panel of panels) regions[panel.region.kind].append(panelFor(panel));
 	}
 
-	function renderSynergyStrip(view: BattleView): void {
+	function renderSynergyStrip(slots: SynergySlotState[]): void {
 		synergyStrip.replaceChildren();
-		for (const slot of view.synergySlots) {
+		for (const slot of slots) {
 			const slotEl = doc.createElement('div');
 			slotEl.dataset.role = 'synergy-slot';
-			if (!slot) {
+			if (slot.kind === 'empty') {
 				slotEl.dataset.empty = 'true';
 				slotEl.textContent = '—';
 			} else {
-				const card = cards.get(slot.cardId);
-				const expiry = slot.stagedTurn + (card?.synergy?.expiresAfterTurn ?? 0);
 				slotEl.dataset.colour = slot.colour;
-				slotEl.textContent = `${view.combatants[slot.ownerIndex]?.name ?? '?'}: ${card?.name ?? slot.cardId} (${slot.colour}, expires turn ${expiry})`;
+				slotEl.textContent = `${slot.ownerName}: ${slot.cardName} (${slot.colour}, expires turn ${slot.expiryTurn})`;
 			}
 			synergyStrip.append(slotEl);
 		}

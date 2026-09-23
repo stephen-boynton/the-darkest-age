@@ -8,6 +8,7 @@
  * animation lock, targeting mode) stays with the renderer.
  */
 import type { BattleView } from '../session/battle-session.js';
+import type { CardDefinition } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 
 export interface TurnState {
@@ -68,18 +69,30 @@ export type LastPlayedCards = Readonly<Record<number, string>>;
 
 export const NO_LAST_PLAYED_CARDS: LastPlayedCards = Object.freeze({});
 
+/**
+ * One synergy slot as the strip shows it: empty, or the staged card with its
+ * owner, colour, and the turn it expires (`stagedTurn + synergy.expiresAfterTurn`).
+ */
+export type SynergySlotState =
+	| { kind: 'empty' }
+	| { kind: 'staged'; ownerName: string; cardName: string; colour: string; expiryTurn: number };
+
 export interface BattleViewModelInput {
 	view: BattleView;
 	turnMsRemaining: number | null;
 	seat: number;
 	/** Tracked via `recordLastPlayedCard`. */
 	lastPlayedCards: LastPlayedCards;
+	/** Catalog for synergy card names and expiry offsets. */
+	cards: ReadonlyMap<string, CardDefinition>;
 }
 
 export interface BattleViewModel {
 	turn: TurnState;
 	/** One panel per living combatant, in seat order. */
 	panels: CombatantPanel[];
+	/** One entry per `BattleView.synergySlots` slot, in order. */
+	synergySlots: SynergySlotState[];
 	lastPlayedCards: LastPlayedCards;
 }
 
@@ -88,6 +101,7 @@ export function computeBattleViewModel(input: BattleViewModelInput): BattleViewM
 	return {
 		turn: computeTurnState(input.view, input.seat, input.turnMsRemaining),
 		panels: computeCombatantPanels(input.view, input.seat),
+		synergySlots: computeSynergySlots(input.view, input.cards),
 		lastPlayedCards: input.lastPlayedCards
 	};
 }
@@ -136,6 +150,24 @@ export function computeCombatantPanels(view: BattleView, seat: number): Combatan
 		});
 	});
 	return panels;
+}
+
+/**
+ * The synergy strip, slot by slot. An unknown owner shows as '?', an unknown
+ * card by its id with no expiry offset.
+ */
+export function computeSynergySlots(view: BattleView, cards: ReadonlyMap<string, CardDefinition>): SynergySlotState[] {
+	return view.synergySlots.map(slot => {
+		if (!slot) return { kind: 'empty' };
+		const card = cards.get(slot.cardId);
+		return {
+			kind: 'staged',
+			ownerName: view.combatants[slot.ownerIndex]?.name ?? '?',
+			cardName: card?.name ?? slot.cardId,
+			colour: slot.colour,
+			expiryTurn: slot.stagedTurn + (card?.synergy?.expiresAfterTurn ?? 0)
+		};
+	});
 }
 
 /**

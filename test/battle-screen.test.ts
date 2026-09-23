@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { loadContentCatalog } from '../src/content/catalog.js';
 import { createBattleScreen, type BattleScreen } from '../src/client/battle-screen.js';
-import { computeBattleViewModel, computeCombatantPanels, computeTurnState, NO_LAST_PLAYED_CARDS, recordLastPlayedCard } from '../src/client/battle-view-model.js';
+import { computeBattleViewModel, computeCombatantPanels, computeSynergySlots, computeTurnState, NO_LAST_PLAYED_CARDS, recordLastPlayedCard } from '../src/client/battle-view-model.js';
 import type { BattleView, PublicCombatantView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { ValidAction, Intent } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -156,7 +156,7 @@ test('a seat with no combatant sees every living combatant in the enemy row', ()
 });
 
 test('the screen view-model carries the combatant panels for the committed seat', () => {
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS });
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards });
 	assert.deepEqual(model.panels, computeCombatantPanels(makeView(0), 0));
 });
 
@@ -208,7 +208,7 @@ test('recording a played card does not mutate the prior tracked state', () => {
 
 test('the screen view-model carries the last played card per combatant', () => {
 	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, 'strike')));
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards });
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards });
 	assert.deepEqual(model.lastPlayedCards, { 1: 'strike' });
 });
 
@@ -221,15 +221,27 @@ test('synergy strip shows each staged slot owner, card, colour, and expiry turn'
 			null
 		]
 	});
-	const { root } = makeScreen(view);
-	const strip = root.querySelector('[data-role="synergy-strip"]')!;
-	const slots = Array.from(strip.querySelectorAll('[data-role="synergy-slot"]')) as HTMLElement[];
-	const slot = slots.find(el => el.dataset.empty !== 'true')!;
-	assert.match(slot.textContent ?? '', /Hero/);
-	assert.match(slot.textContent ?? '', new RegExp(cards.get('ember')!.name));
-	assert.equal(slot.dataset.colour, 'red');
-	// kindle's synergy expiresAfterTurn is added to stagedTurn for expiry.
-	assert.match(slot.textContent ?? '', new RegExp(`turn ${2 + (cards.get('ember')!.synergy!.expiresAfterTurn)}`));
+	const ember = cards.get('ember')!;
+	assert.deepEqual(computeSynergySlots(view, cards), [
+		// ember's synergy expiresAfterTurn is added to stagedTurn for expiry.
+		{ kind: 'staged', ownerName: 'Hero', cardName: ember.name, colour: 'red', expiryTurn: 2 + ember.synergy!.expiresAfterTurn },
+		{ kind: 'empty' }
+	]);
+});
+
+test('a synergy slot with an unknown owner or card falls back to placeholders and no expiry offset', () => {
+	const view = makeView(0, {
+		synergySlots: [{ cardId: 'no-such-card', ownerIndex: 9, colour: 'blue', stagedTurn: 3 }]
+	});
+	assert.deepEqual(computeSynergySlots(view, cards), [
+		{ kind: 'staged', ownerName: '?', cardName: 'no-such-card', colour: 'blue', expiryTurn: 3 }
+	]);
+});
+
+test('the screen view-model carries the synergy strip', () => {
+	const view = makeView(0, { synergySlots: [{ cardId: 'ember', ownerIndex: 1, colour: 'red', stagedTurn: 1 }, null] });
+	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards });
+	assert.deepEqual(model.synergySlots, computeSynergySlots(view, cards));
 });
 
 // --- hand ---
