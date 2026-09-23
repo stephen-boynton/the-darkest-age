@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { ContentCatalogCache, loadContentCatalog, resetContentCatalogForTests, validateContent, type RawContent } from '../src/content/catalog.js';
 import { cards as tsCards } from '../src/content/data/cards.js';
 import type { BattleEvent, BattleState } from '../src/rules/index.js';
+import { referencedArtFilenames, validateArtPackaging } from '../src/server/art-serving.js';
+
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ART_DIR = join(REPO_ROOT, 'src', 'art');
 
 const validContent = (): RawContent => ({
   cards: [
@@ -32,6 +38,17 @@ test('catalog loads shipped content without throwing', () => {
 test('shipped card data matches the TypeScript module', () => {
   const catalog = loadContentCatalog();
   assert.deepEqual(catalog.cards, tsCards);
+});
+
+test('every shipped card has authored art that packages to a real file, not the universal fallback', () => {
+  const catalog = loadContentCatalog();
+  for (const card of catalog.cards) {
+    assert.ok(card.art_family, `${card.id} has an art_family`);
+    assert.ok(card.art_tier, `${card.id} has an art_tier`);
+  }
+  const referenced = referencedArtFilenames(catalog.cards);
+  const plan = validateArtPackaging(referenced, ART_DIR);
+  assert.ok(plan.ok, plan.ok ? '' : `missing art files: ${plan.missing.join(', ')}`);
 });
 
 test('every mode spec is present for pve, coop and pvp', () => {

@@ -426,12 +426,12 @@ test('input is ignored while the presentation is animation-locked', () => {
 
 // --- art fallback ---
 
-test('hand cards keep the existing art-serving boundary with fallback behavior', () => {
+test('hand cards render authored art, degrading to the card back exactly once on a runtime load failure', () => {
 	const { root } = makeScreen(viewWithHand([catalog.cards[0]!.id]));
 	const cardButton = root.querySelector('button.game-card') as HTMLButtonElement;
 	assert.ok(cardButton, 'hand renders the card-view seam');
-	// Cards.json carries no art metadata yet, so the card back renders from the start.
-	assert.equal(cardButton.dataset.art, 'fallback');
+	// cards.json now carries real art_family/art_tier metadata (ticket 06), so authored art renders.
+	assert.equal(cardButton.dataset.art, 'authored');
 	const img = cardButton.querySelector('img')!;
 	img.dispatchEvent(new doc.defaultView!.Event('error'));
 	// Runtime failure degrades to the card back exactly once (card-view seam).

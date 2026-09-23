@@ -10,7 +10,9 @@
         "kind": "damage",
         "amount": 6
       }
-    ]
+    ],
+    "art_family": "Attack_Card",
+    "art_tier": 1
   },
   {
     "id": "defend",
@@ -23,7 +25,9 @@
         "kind": "defend",
         "amount": 5
       }
-    ]
+    ],
+    "art_family": "Defense_Card",
+    "art_tier": 1
   },
   {
     "id": "ward",
@@ -36,7 +40,9 @@
         "kind": "shieldTeam",
         "amount": 4
       }
-    ]
+    ],
+    "art_family": "Defense_Card",
+    "art_tier": 2
   },
   {
     "id": "ember",
@@ -50,7 +56,9 @@
         "amount": 8
       },
       "expiresAfterTurn": 1
-    }
+    },
+    "art_family": "Fire_Card",
+    "art_tier": 1
   },
   {
     "id": "mend",
@@ -64,7 +72,9 @@
         "amount": 5
       },
       "expiresAfterTurn": 1
-    }
+    },
+    "art_family": "Heal_Card",
+    "art_tier": 1
   },
   {
     "id": "fire_strike",
@@ -77,7 +87,9 @@
         "kind": "damage",
         "amount": 12
       }
-    ]
+    ],
+    "art_family": "Fire_Card",
+    "art_tier": 2
   },
   {
     "id": "second_wind",
@@ -91,6 +103,8 @@
         "kind": "heal",
         "amount": 3
       }
-    ]
+    ],
+    "art_family": "Heal_Card",
+    "art_tier": 2
   }
 ]

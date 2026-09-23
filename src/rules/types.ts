@@ -14,6 +14,9 @@ export interface CardDefinition {
   exhaust?: boolean;
   action?: Effect[];
   synergy?: SynergyDefinition;
+  /** Authored art family/tier (see src/content/art.ts, ADR 0002); absent falls back to the card back. */
+  art_family?: string;
+  art_tier?: number;
 }
 export type Effect =
   | { kind: 'damage'; amount: number }
