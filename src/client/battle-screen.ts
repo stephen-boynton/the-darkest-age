@@ -12,11 +12,11 @@
  * Input is ignored while the event-batch animator holds the presentation
  * lock; event playback drives the event log and floating damage numbers.
  */
-import type { BattleView, PublicCombatantView } from '../session/battle-session.js';
+import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, Effect, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { createHandElement, type CardElementOptions } from './card-view.js';
-import { computeBattleViewModel, computeTurnState, type BattleViewModel, type TurnState } from './battle-view-model.js';
+import { computeBattleViewModel, computeTurnState, type BattleViewModel, type CombatantPanel, type PanelRegionKind, type TurnState } from './battle-view-model.js';
 
 export interface BattleScreenOptions {
 	doc: Document;
@@ -134,7 +134,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 		renderHeader(model.turn);
 		renderSynergyStrip(view);
-		renderPanels(view);
+		renderPanels(model.panels);
 		renderHand(view);
 		renderTurnEndState(view);
 		refreshInputEnabled();
@@ -160,22 +160,20 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	// --- panels and synergy strip ---
 
-	function panelFor(view: BattleView, index: number): HTMLElement {
-		const combatant = view.combatants[index] as PublicCombatantView;
+	function panelFor(combatant: CombatantPanel): HTMLElement {
 		const panel = doc.createElement('article');
 		panel.dataset.combatantId = combatant.id;
-		panel.dataset.combatantIndex = String(index);
-		panel.dataset.own = String(index === seat);
-		panel.className = index === seat ? 'combatant own' : 'combatant';
+		panel.dataset.combatantIndex = String(combatant.index);
+		panel.dataset.own = String(combatant.isOwn);
+		panel.className = combatant.isOwn ? 'combatant own' : 'combatant';
 
 		const name = doc.createElement('h3');
-		name.textContent = `${combatant.name}${index === seat ? ' (you)' : ''}`;
+		name.textContent = `${combatant.name}${combatant.isOwn ? ' (you)' : ''}`;
 		const stats = doc.createElement('p');
 		stats.textContent = `HP ${combatant.hp}/${combatant.maxHp}`
 			+ ` · block ${combatant.block} · energy ${combatant.energy}/${combatant.maxEnergy}`
-			+ ` · deck ${combatant.deckCount} · discard ${combatant.discard.length}`;
-		const statuses = Object.entries(combatant.statuses)
-			.map(([key, value]) => `${key} ${value.amount}`).join(', ');
+			+ ` · deck ${combatant.deckCount} · discard ${combatant.discardCount}`;
+		const statuses = combatant.statuses.map(status => `${status.name} ${status.amount}`).join(', ');
 		const statusLine = doc.createElement('p');
 		statusLine.dataset.role = 'statuses';
 		statusLine.textContent = statuses === '' ? '' : `status: ${statuses}`;
@@ -183,17 +181,11 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		return panel;
 	}
 
-	function renderPanels(view: BattleView): void {
+	function renderPanels(panels: CombatantPanel[]): void {
+		const regions: Record<PanelRegionKind, HTMLElement> = { 'enemy-row': enemyRegion, 'own-cluster': allyRegion };
 		enemyRegion.replaceChildren();
 		allyRegion.replaceChildren();
-		const ownTeam = view.combatants[seat]?.team ?? -1;
-		for (let index = 0; index < view.combatants.length; index++) {
-			const combatant = view.combatants[index];
-			if (!combatant || !combatant.alive) continue;
-			const panel = panelFor(view, index);
-			if (combatant.team === ownTeam) allyRegion.append(panel);
-			else enemyRegion.append(panel);
-		}
+		for (const panel of panels) regions[panel.region.kind].append(panelFor(panel));
 	}
 
 	function renderSynergyStrip(view: BattleView): void {

@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { loadContentCatalog } from '../src/content/catalog.js';
 import { createBattleScreen, type BattleScreen } from '../src/client/battle-screen.js';
-import { computeTurnState } from '../src/client/battle-view-model.js';
+import { computeBattleViewModel, computeCombatantPanels, computeTurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, PublicCombatantView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { ValidAction, Intent } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -88,30 +88,76 @@ test('turn state names an unknown active combatant when the active index is out 
 
 // --- combatant panels ---
 
-test('combatant panels show name, hp, block, energy, statuses, and deck/discard counts', () => {
+test('combatant panels carry name, hp, block, energy, statuses, and deck/discard counts', () => {
 	const view = makeView(0, {
 		combatants: [
 			combatant({ id: 'hero', name: 'Hero', hp: 22, block: 4, energy: 2, deckCount: 7, discard: ['a', 'b'], statuses: { poison: { amount: 3, duration: 2, activated: false } } }),
-			combatant({ id: 'goblin', name: 'Goblin', hp: 15, deckCount: 8, discard: ['x'] })
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, hp: 15, deckCount: 8, discard: ['x'] })
 		]
 	});
-	const { root } = makeScreen(view);
-	const hero = root.querySelector('[data-combatant-id="hero"]') as HTMLElement;
-	assert.match(hero.textContent ?? '', /Hero/);
-	assert.match(hero.textContent ?? '', /22\s*\/\s*30/);
-	assert.match(hero.textContent ?? '', /block 4/);
-	assert.match(hero.textContent ?? '', /poison/);
-	const goblin = root.querySelector('[data-combatant-id="goblin"]') as HTMLElement;
-	assert.match(goblin.textContent ?? '', /deck 8/);
-	assert.match(goblin.textContent ?? '', /discard 1/);
+	const [hero, goblin] = computeCombatantPanels(view, 0);
+	assert.deepEqual(hero, {
+		index: 0, id: 'hero', name: 'Hero', isOwn: true,
+		hp: 22, maxHp: 30, block: 4, energy: 2, maxEnergy: 3,
+		statuses: [{ name: 'poison', amount: 3 }],
+		deckCount: 7, discardCount: 2,
+		region: { kind: 'own-cluster', slot: 0 }
+	});
+	assert.equal(goblin!.hp, 15);
+	assert.equal(goblin!.deckCount, 8);
+	assert.equal(goblin!.discardCount, 1);
+	assert.deepEqual(goblin!.statuses, []);
 });
 
-test('the local seat is visibly distinguished', () => {
-	const { root } = makeScreen(makeView(0));
-	const hero = root.querySelector('[data-combatant-id="hero"]') as HTMLElement;
-	assert.equal(hero.dataset.own, 'true');
-	const goblin = root.querySelector('[data-combatant-id="goblin"]') as HTMLElement;
-	assert.notEqual(goblin.dataset.own, 'true');
+test('the local seat is distinguished from every other combatant', () => {
+	const [hero, goblin] = computeCombatantPanels(makeView(0), 0);
+	assert.equal(hero!.isOwn, true);
+	assert.equal(goblin!.isOwn, false);
+	const [heroFromSeat1, goblinFromSeat1] = computeCombatantPanels(makeView(1), 1);
+	assert.equal(heroFromSeat1!.isOwn, false);
+	assert.equal(goblinFromSeat1!.isOwn, true);
+});
+
+test('enemies fill the enemy row and the own team fills the own-status cluster, in seat order', () => {
+	const view = makeView(0, {
+		combatants: [
+			combatant({ id: 'orc', name: 'Orc', team: 1 }),
+			combatant({ id: 'hero', name: 'Hero', team: 0 }),
+			combatant({ id: 'goblin', name: 'Goblin', team: 1 }),
+			combatant({ id: 'ally', name: 'Ally', team: 0 })
+		]
+	});
+	const regions = computeCombatantPanels(view, 1).map(panel => [panel.id, panel.region]);
+	assert.deepEqual(regions, [
+		['orc', { kind: 'enemy-row', slot: 0 }],
+		['hero', { kind: 'own-cluster', slot: 0 }],
+		['goblin', { kind: 'enemy-row', slot: 1 }],
+		['ally', { kind: 'own-cluster', slot: 1 }]
+	]);
+});
+
+test('dead combatants get no panel and take no region slot', () => {
+	const view = makeView(0, {
+		combatants: [
+			combatant({ id: 'hero', name: 'Hero', team: 0 }),
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, alive: false }),
+			combatant({ id: 'orc', name: 'Orc', team: 1 })
+		]
+	});
+	const panels = computeCombatantPanels(view, 0);
+	assert.deepEqual(panels.map(panel => panel.id), ['hero', 'orc']);
+	assert.deepEqual(panels[1]!.region, { kind: 'enemy-row', slot: 0 });
+});
+
+test('a seat with no combatant sees every living combatant in the enemy row', () => {
+	const panels = computeCombatantPanels(makeView(0), 5);
+	assert.deepEqual(panels.map(panel => panel.region.kind), ['enemy-row', 'enemy-row']);
+	assert.ok(panels.every(panel => !panel.isOwn));
+});
+
+test('the screen view-model carries the combatant panels for the committed seat', () => {
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0 });
+	assert.deepEqual(model.panels, computeCombatantPanels(makeView(0), 0));
 });
 
 // --- synergy strip ---

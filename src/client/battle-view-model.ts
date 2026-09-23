@@ -23,6 +23,41 @@ export interface TurnState {
 	canEndTurn: boolean;
 }
 
+/**
+ * Where a combatant's panel sits: the enemy row across the top, or the
+ * own-status + ally cluster above the hand. Slots count left-to-right within
+ * the region in seat order, living combatants only.
+ */
+export type PanelRegionKind = 'enemy-row' | 'own-cluster';
+
+export interface PanelRegion {
+	kind: PanelRegionKind;
+	slot: number;
+}
+
+export interface PanelStatus {
+	name: string;
+	amount: number;
+}
+
+export interface CombatantPanel {
+	/** Seat index into `BattleView.combatants`; targeting and floats key off it. */
+	index: number;
+	id: string;
+	name: string;
+	/** Whether this combatant is this seat. */
+	isOwn: boolean;
+	hp: number;
+	maxHp: number;
+	block: number;
+	energy: number;
+	maxEnergy: number;
+	statuses: PanelStatus[];
+	deckCount: number;
+	discardCount: number;
+	region: PanelRegion;
+}
+
 export interface BattleViewModelInput {
 	view: BattleView;
 	turnMsRemaining: number | null;
@@ -31,12 +66,15 @@ export interface BattleViewModelInput {
 
 export interface BattleViewModel {
 	turn: TurnState;
+	/** One panel per living combatant, in seat order. */
+	panels: CombatantPanel[];
 }
 
 /** The whole screen's view-model for one authoritative commit. */
 export function computeBattleViewModel(input: BattleViewModelInput): BattleViewModel {
 	return {
-		turn: computeTurnState(input.view, input.seat, input.turnMsRemaining)
+		turn: computeTurnState(input.view, input.seat, input.turnMsRemaining),
+		panels: computeCombatantPanels(input.view, input.seat)
 	};
 }
 
@@ -53,4 +91,35 @@ export function computeTurnState(view: BattleView, seat: number, turnMsRemaining
 			+ (secondsRemaining !== null ? ` (${secondsRemaining}s left)` : ''),
 		canEndTurn: isOwnTurn && view.phase === 'MAIN' && view.winnerTeam === null
 	};
+}
+
+/**
+ * Panel data for every living combatant, split by team: the seat's own team
+ * (itself plus any coop ally) goes to the own-status cluster, everyone else to
+ * the enemy row. A seat with no combatant has no team, so all are enemies.
+ */
+export function computeCombatantPanels(view: BattleView, seat: number): CombatantPanel[] {
+	const ownTeam = view.combatants[seat]?.team ?? -1;
+	const nextSlot: Record<PanelRegionKind, number> = { 'enemy-row': 0, 'own-cluster': 0 };
+	const panels: CombatantPanel[] = [];
+	view.combatants.forEach((combatant, index) => {
+		if (!combatant.alive) return;
+		const kind: PanelRegionKind = combatant.team === ownTeam ? 'own-cluster' : 'enemy-row';
+		panels.push({
+			index,
+			id: combatant.id,
+			name: combatant.name,
+			isOwn: index === seat,
+			hp: combatant.hp,
+			maxHp: combatant.maxHp,
+			block: combatant.block,
+			energy: combatant.energy,
+			maxEnergy: combatant.maxEnergy,
+			statuses: Object.entries(combatant.statuses).map(([name, value]) => ({ name, amount: value.amount })),
+			deckCount: combatant.deckCount,
+			discardCount: combatant.discard.length,
+			region: { kind, slot: nextSlot[kind]++ }
+		});
+	});
+	return panels;
 }
