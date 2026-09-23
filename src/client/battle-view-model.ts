@@ -1,13 +1,14 @@
 /**
  * Battle screen view-model (battle-screen-view-model epic). Computes, as
- * plain data derived from the authoritative `BattleView`, everything the
- * battle screen's rendering layer draws — so that state is testable without
+ * plain data derived from the authoritative `BattleView` and client-side
+ * played-event history, everything the battle screen's rendering layer draws — so that state is testable without
  * a DOM or canvas, and a DOM or Konva renderer only maps data onto nodes.
  *
  * Pure: no DOM, no Konva, no rules resolver. Screen-local UI state (the
  * animation lock, targeting mode) stays with the renderer.
  */
 import type { BattleView } from '../session/battle-session.js';
+import type { PlayedEvent } from './event-batch-animator.js';
 
 export interface TurnState {
 	turnNumber: number;
@@ -58,23 +59,36 @@ export interface CombatantPanel {
 	region: PanelRegion;
 }
 
+/**
+ * The most recently played card id per combatant, keyed by combatant index — the
+ * center play area's content. Client-side event history only: derived from
+ * played `CardPlayed` events, never from server state.
+ */
+export type LastPlayedCards = Readonly<Record<number, string>>;
+
+export const NO_LAST_PLAYED_CARDS: LastPlayedCards = Object.freeze({});
+
 export interface BattleViewModelInput {
 	view: BattleView;
 	turnMsRemaining: number | null;
 	seat: number;
+	/** Tracked via `recordLastPlayedCard`. */
+	lastPlayedCards: LastPlayedCards;
 }
 
 export interface BattleViewModel {
 	turn: TurnState;
 	/** One panel per living combatant, in seat order. */
 	panels: CombatantPanel[];
+	lastPlayedCards: LastPlayedCards;
 }
 
 /** The whole screen's view-model for one authoritative commit. */
 export function computeBattleViewModel(input: BattleViewModelInput): BattleViewModel {
 	return {
 		turn: computeTurnState(input.view, input.seat, input.turnMsRemaining),
-		panels: computeCombatantPanels(input.view, input.seat)
+		panels: computeCombatantPanels(input.view, input.seat),
+		lastPlayedCards: input.lastPlayedCards
 	};
 }
 
@@ -122,4 +136,15 @@ export function computeCombatantPanels(view: BattleView, seat: number): Combatan
 		});
 	});
 	return panels;
+}
+
+/**
+ * Folds one played event into the last-played-card history: a `CardPlayed`
+ * overwrites that combatant's entry; any other event returns `state` as is.
+ */
+export function recordLastPlayedCard(state: LastPlayedCards, played: PlayedEvent): LastPlayedCards {
+	const event = played.event as { type?: unknown; combatantIndex?: unknown; cardId?: unknown } | null;
+	if (!event || typeof event !== 'object' || event.type !== 'CardPlayed') return state;
+	if (typeof event.combatantIndex !== 'number' || typeof event.cardId !== 'string') return state;
+	return { ...state, [event.combatantIndex]: event.cardId };
 }

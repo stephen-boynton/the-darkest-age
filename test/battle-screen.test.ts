@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { loadContentCatalog } from '../src/content/catalog.js';
 import { createBattleScreen, type BattleScreen } from '../src/client/battle-screen.js';
-import { computeBattleViewModel, computeCombatantPanels, computeTurnState } from '../src/client/battle-view-model.js';
+import { computeBattleViewModel, computeCombatantPanels, computeTurnState, NO_LAST_PLAYED_CARDS, recordLastPlayedCard } from '../src/client/battle-view-model.js';
 import type { BattleView, PublicCombatantView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { ValidAction, Intent } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -156,8 +156,60 @@ test('a seat with no combatant sees every living combatant in the enemy row', ()
 });
 
 test('the screen view-model carries the combatant panels for the committed seat', () => {
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0 });
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS });
 	assert.deepEqual(model.panels, computeCombatantPanels(makeView(0), 0));
+});
+
+// --- center play area: last played card per combatant ---
+
+function played(event: unknown, index = 0, batchIndex = 0): PlayedEvent {
+	return { event, index, batchIndex };
+}
+
+function cardPlayed(combatantIndex: number, cardId: string) {
+	return { type: 'CardPlayed', combatantIndex, cardId, row: 'action', destination: 'discard' };
+}
+
+test('no combatant has a last played card before any card is played', () => {
+	assert.deepEqual(NO_LAST_PLAYED_CARDS, {});
+});
+
+test('a played card is recorded against its combatant', () => {
+	const tracked = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, 'strike')));
+	assert.deepEqual(tracked, { 1: 'strike' });
+});
+
+test('each combatant keeps only its most recently played card', () => {
+	const tracked = [
+		cardPlayed(0, 'strike'),
+		cardPlayed(1, 'defend'),
+		cardPlayed(0, 'bash')
+	].reduce((state, event, index) => recordLastPlayedCard(state, played(event, index)), NO_LAST_PLAYED_CARDS);
+	assert.deepEqual(tracked, { 0: 'bash', 1: 'defend' });
+});
+
+test('events other than a played card leave the tracked cards unchanged', () => {
+	const before = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(0, 'strike')));
+	for (const event of [
+		{ type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 6, blocked: 0 },
+		{ type: 'CardPlayed', combatantIndex: 'zero', cardId: 'bash' },
+		null,
+		'CardPlayed'
+	]) {
+		assert.equal(recordLastPlayedCard(before, played(event)), before);
+	}
+});
+
+test('recording a played card does not mutate the prior tracked state', () => {
+	const before = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(0, 'strike')));
+	recordLastPlayedCard(before, played(cardPlayed(0, 'bash')));
+	assert.deepEqual(before, { 0: 'strike' });
+});
+
+test('the screen view-model carries the last played card per combatant', () => {
+	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, 'strike')));
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards });
+	assert.deepEqual(model.lastPlayedCards, { 1: 'strike' });
 });
 
 // --- synergy strip ---

@@ -16,7 +16,7 @@ import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, Effect, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { createHandElement, type CardElementOptions } from './card-view.js';
-import { computeBattleViewModel, computeTurnState, type BattleViewModel, type CombatantPanel, type PanelRegionKind, type TurnState } from './battle-view-model.js';
+import { computeBattleViewModel, computeTurnState, NO_LAST_PLAYED_CARDS, recordLastPlayedCard, type BattleViewModel, type CombatantPanel, type PanelRegionKind, type TurnState } from './battle-view-model.js';
 
 export interface BattleScreenOptions {
 	doc: Document;
@@ -103,6 +103,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	let locked = false;
 	let seat = 0;
 	let targeting: { cardIndex: number; row: 'action' | 'synergy'; targets: number[] } | null = null;
+	let lastPlayedCards = NO_LAST_PLAYED_CARDS;
 
 	/** Every interactive control, disabled while locked or not actionable. */
 	function refreshInputEnabled(): void {
@@ -127,7 +128,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	function commit(view: BattleView, validActions: readonly ValidAction[], turnMsRemaining: number | null, seatIndex: number): void {
 		seat = seatIndex;
-		const model = computeBattleViewModel({ view, turnMsRemaining, seat });
+		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards });
 		current = { view, validActions, model };
 		targeting = null;
 		root.querySelector('[data-role="targeting-hint"]')?.remove();
@@ -310,6 +311,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	// --- event feedback ---
 
 	function showEvent(played: PlayedEvent): void {
+		lastPlayedCards = recordLastPlayedCard(lastPlayedCards, played);
 		const item = doc.createElement('li');
 		item.textContent = `#${played.batchIndex}.${played.index} ${describeEvent(played.event)}`;
 		eventLog.append(item);
