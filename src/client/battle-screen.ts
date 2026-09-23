@@ -16,6 +16,7 @@ import type { BattleView, PublicCombatantView } from '../session/battle-session.
 import type { CardDefinition, Effect, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { createHandElement, type CardElementOptions } from './card-view.js';
+import { computeBattleViewModel, computeTurnState, type BattleViewModel, type TurnState } from './battle-view-model.js';
 
 export interface BattleScreenOptions {
 	doc: Document;
@@ -105,7 +106,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	/** Every interactive control, disabled while locked or not actionable. */
 	function refreshInputEnabled(): void {
-		endTurn.disabled = locked || !current || current.view.activeIndex !== seat || current.view.phase !== 'MAIN' || current.view.winnerTeam !== null;
+		endTurn.disabled = locked || !current?.model.turn.canEndTurn;
 		for (const button of Array.from(root.querySelectorAll('button[data-role="play"]'))) {
 			(button as HTMLButtonElement).disabled = locked || !isRowAvailable(Number((button.closest('[data-card-index]') as HTMLElement).dataset.cardIndex), (button as HTMLElement).dataset.row as 'action' | 'synergy');
 		}
@@ -114,6 +115,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	let current: {
 		view: BattleView;
 		validActions: readonly ValidAction[];
+		model: BattleViewModel;
 	} | null = null;
 
 	function isRowAvailable(cardIndex: number, row: string): boolean {
@@ -125,11 +127,12 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	function commit(view: BattleView, validActions: readonly ValidAction[], turnMsRemaining: number | null, seatIndex: number): void {
 		seat = seatIndex;
-		current = { view, validActions };
+		const model = computeBattleViewModel({ view, turnMsRemaining, seat });
+		current = { view, validActions, model };
 		targeting = null;
 		root.querySelector('[data-role="targeting-hint"]')?.remove();
 
-		renderHeader(view, turnMsRemaining);
+		renderHeader(model.turn);
 		renderSynergyStrip(view);
 		renderPanels(view);
 		renderHand(view);
@@ -137,11 +140,8 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		refreshInputEnabled();
 	}
 
-	function renderHeader(view: BattleView, turnMsRemaining: number | null): void {
-		const active = view.combatants[view.activeIndex];
-		const seconds = turnMsRemaining !== null ? Math.ceil(turnMsRemaining / 1000) : null;
-		header.textContent = `Turn ${view.turnNumber} — ${active ? active.name : 'unknown'}'s turn`
-			+ (seconds !== null ? ` (${seconds}s left)` : '');
+	function renderHeader(turn: TurnState): void {
+		header.textContent = turn.headerText;
 	}
 
 	/** Battle-over projection: when the battle ended, only the outcome shows. */
@@ -352,7 +352,8 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	function updateTurnTime(msRemaining: number | null): void {
 		if (!current) return;
-		renderHeader(current.view, msRemaining);
+		current.model.turn = computeTurnState(current.view, seat, msRemaining);
+		renderHeader(current.model.turn);
 	}
 
 	// --- locking and wiring ---

@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { loadContentCatalog } from '../src/content/catalog.js';
 import { createBattleScreen, type BattleScreen } from '../src/client/battle-screen.js';
+import { computeTurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, PublicCombatantView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { ValidAction, Intent } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -64,12 +65,25 @@ function makeScreen(view: BattleView, validActions: ValidAction[] = []): Harness
 
 // --- turn header ---
 
-test('header shows turn number, active combatant name, and remaining turn time', () => {
-	const { root } = makeScreen(makeView(0), []);
-	const header = root.querySelector('[data-role="turn-header"]')!;
-	assert.match(header.textContent ?? '', /Turn 2/);
-	assert.match(header.textContent ?? '', /Hero/);
-	assert.match(header.textContent ?? '', /45/);
+test('turn state carries turn number, active combatant name, and remaining turn time', () => {
+	const turn = computeTurnState(makeView(0), 0, 45_000);
+	assert.equal(turn.turnNumber, 2);
+	assert.equal(turn.activeName, 'Hero');
+	assert.equal(turn.secondsRemaining, 45);
+	assert.equal(turn.headerText, 'Turn 2 — Hero\'s turn (45s left)');
+});
+
+test('turn state rounds remaining time up and omits it when unknown', () => {
+	assert.equal(computeTurnState(makeView(0), 0, 44_001).secondsRemaining, 45);
+	const untimed = computeTurnState(makeView(0), 0, null);
+	assert.equal(untimed.secondsRemaining, null);
+	assert.equal(untimed.headerText, 'Turn 2 — Hero\'s turn');
+});
+
+test('turn state names an unknown active combatant when the active index is out of range', () => {
+	const turn = computeTurnState(makeView(0, { activeIndex: 5 }), 0, null);
+	assert.equal(turn.activeName, 'unknown');
+	assert.equal(turn.headerText, 'Turn 2 — unknown\'s turn');
 });
 
 // --- combatant panels ---
@@ -219,20 +233,33 @@ test('a single valid target submits directly without targeting mode', () => {
 
 // --- end turn ---
 
-test('end-turn control submits the authoritative end-turn intent for the active player', () => {
-	const { root, intents } = makeScreen(makeView(0));
-	const button = root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!;
-	assert.equal(button.disabled, false);
-	button.click();
-	assert.deepEqual(intents, [{ kind: 'END_TURN' }]);
+test('end turn is available on this seat\'s MAIN-phase turn of a live battle', () => {
+	const turn = computeTurnState(makeView(0), 0, null);
+	assert.equal(turn.isOwnTurn, true);
+	assert.equal(turn.canEndTurn, true);
 });
 
-test('end turn is disabled when it is not this seat\'s turn', () => {
-	const { root, intents } = makeScreen(makeView(0, { activeIndex: 1 }));
-	const button = root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!;
-	assert.equal(button.disabled, true);
-	button.click();
-	assert.deepEqual(intents, []);
+test('end turn is unavailable when it is not this seat\'s turn', () => {
+	const turn = computeTurnState(makeView(0, { activeIndex: 1 }), 0, null);
+	assert.equal(turn.isOwnTurn, false);
+	assert.equal(turn.canEndTurn, false);
+});
+
+test('end turn is unavailable outside the MAIN phase', () => {
+	const turn = computeTurnState(makeView(0, { phase: 'TURN_END' }), 0, null);
+	assert.equal(turn.isOwnTurn, true);
+	assert.equal(turn.canEndTurn, false);
+});
+
+test('end turn is unavailable once the battle is over', () => {
+	assert.equal(computeTurnState(makeView(0, { winnerTeam: 0 }), 0, null).canEndTurn, false);
+	assert.equal(computeTurnState(makeView(0, { winnerTeam: -1 }), 0, null).canEndTurn, false);
+});
+
+test('end-turn control submits the authoritative end-turn intent', () => {
+	const { root, intents } = makeScreen(makeView(0));
+	root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.click();
+	assert.deepEqual(intents, [{ kind: 'END_TURN' }]);
 });
 
 // --- event feedback ---
