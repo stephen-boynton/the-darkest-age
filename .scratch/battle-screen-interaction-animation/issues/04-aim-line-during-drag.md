@@ -13,3 +13,7 @@ Reuse ticket 03's snapping function rather than adding a second one; extend its 
 - [x] Line clears on drop (valid or invalid)
 - [x] Click-mode aim line behaviour is unchanged
 - [ ] Manually verified on the LAN playtest client in a browser
+
+## Comments
+
+- Implemented in `bf4a1fd` with the "first valid target" fallback in both modes. Review note: while dragging over empty space the line points at a panel even though dropping there would return the card. Switching drag mode to "nothing" would break the ticket's "same fallback" rule, so this needs a product decision. Every legal target of a multi-target card is still a valid drop, as in ticket 01, which contradicts spec.md.

@@ -376,7 +376,10 @@ export type DropTarget =
  */
 export function validDropTargets(validActions: readonly ValidAction[], cardIndex: number, seat: number): DropTarget[] {
 	const action = validActions.find(a => a.cardIndex === cardIndex);
-	if (!action) return [];
+	return action ? dropTargetsOf(action, seat) : [];
+}
+
+function dropTargetsOf(action: ValidAction, seat: number): DropTarget[] {
 	const targets: DropTarget[] = [];
 	if (action.availableRows.includes('action')) {
 		const panels = action.targetIndices.length === 0 ? [seat] : action.targetIndices;
@@ -394,12 +397,13 @@ export function validDropTargets(validActions: readonly ValidAction[], cardIndex
  * against it, and the own panel plays an untargeted action row.
  */
 export function resolveCardDrop(validActions: readonly ValidAction[], cardIndex: number, target: DropTarget | null, seat: number): PlayCardIntent | null {
-	if (target === null || !validDropTargets(validActions, cardIndex, seat).some(valid => sameDropTarget(valid, target))) return null;
+	const action = validActions.find(a => a.cardIndex === cardIndex);
+	if (!action || target === null || !dropTargetsOf(action, seat).some(valid => sameDropTarget(valid, target))) return null;
 	if (target.kind === 'synergy-strip') return { kind: 'PLAY_CARD', cardIndex, row: 'synergy' };
-	const untargeted = validActions.find(a => a.cardIndex === cardIndex)!.targetIndices.length === 0;
-	return untargeted ? { kind: 'PLAY_CARD', cardIndex, row: 'action' } : { kind: 'PLAY_CARD', cardIndex, row: 'action', targetIndex: target.combatantIndex };
+	return action.targetIndices.length === 0 ? { kind: 'PLAY_CARD', cardIndex, row: 'action' } : { kind: 'PLAY_CARD', cardIndex, row: 'action', targetIndex: target.combatantIndex };
 }
 
+/** Whether two drop targets (or none) are the same place. */
 export function sameDropTarget(a: DropTarget | null, b: DropTarget | null): boolean {
 	if (a === null || b === null) return a === b;
 	if (a.kind === 'panel') return b.kind === 'panel' && a.combatantIndex === b.combatantIndex;

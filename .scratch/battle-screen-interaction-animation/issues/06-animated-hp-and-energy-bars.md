@@ -16,3 +16,7 @@ Fill tweens use `Konva.Tween` with fixed easing, and must complete comfortably w
 - [x] Bar tweens use `Konva.Tween`; no new animation dependency
 - [x] Existing tests still pass
 - [ ] Manually verified on the LAN playtest client in a browser
+
+## Comments
+
+- Implemented in `540f216`. Panels only redraw on commit, so bars tween once after a batch's last event, not per event. Input is unlocked during that 0.4s tween. Making bars move per event would need per-event HP/energy tracking in the view-model. Not done here.

@@ -3,9 +3,9 @@
  * A `Konva.Stage` at the fixed logical resolution from `stage-layout.ts`,
  * scaled to fit the window and refitted on resize, with a backdrop layer, one
  * layer per region, a chrome layer, and a drag layer (aim line and dragged
- * card) on top. Maps view-model
- * data onto nodes and reports clicks and drags; every state decision stays
- * with the battle screen.
+ * card) on top. Maps view-model data onto nodes, plays feedback tweens, and
+ * reports clicks, drags, and the drop target under the pointer; every state
+ * decision stays with the battle screen.
  *
  * Deliberately not unit-tested (Konva cannot render under jsdom without a
  * native canvas binding); the data it draws is covered by the view-model tests.
@@ -303,7 +303,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		dragLayer.batchDraw();
 	}
 
-	function aimSource(cardIndex: number): { x: number; y: number } | null {
+	function aimSource(cardIndex: number): Point | null {
 		if (dragging?.cardIndex === cardIndex) {
 			const { node } = dragging;
 			return { x: node.x() + node.width() * node.scaleX() / 2, y: node.y() };
@@ -314,7 +314,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		return { x: slot.x + slot.width / 2, y: slot.y - (card.selected ? SELECTED_LIFT : 0) };
 	}
 
-	function aimTargetPoint(target: DropTarget): { x: number; y: number } | null {
+	function aimTargetPoint(target: DropTarget): Point | null {
 		const rect = target.kind === 'synergy-strip' ? REGIONS.synergyStrip : panelRectOf(target.combatantIndex);
 		return rect ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
 	}
@@ -331,7 +331,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	}
 
 	/** The drawn panel, or the synergy strip, under a stage-space point, if any. */
-	function dropTargetAt(point: { x: number; y: number }): DropTarget | null {
+	function dropTargetAt(point: Point): DropTarget | null {
 		for (const combatantIndex of panelGroups.keys()) {
 			if (contains(panelRectOf(combatantIndex)!, point)) return { kind: 'panel', combatantIndex };
 		}
@@ -374,12 +374,19 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	}
 	// Konva holds back stage pointer events mid-drag; the dragged card reports then.
 	stage.on('mousemove touchmove', reportPointerTarget);
-	stage.on('mouseleave', () => pointerTargetHandler(null));
+	// Nothing hovers once the pointer leaves or a finger lifts.
+	stage.on('mouseleave touchend', () => pointerTargetHandler(null));
 
 	return { renderTurn, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn, renderAimLine, onPointerTarget };
 }
 
-function contains(rect: Rect, point: { x: number; y: number }): boolean {
+/** A stage-space point, in logical pixels. */
+interface Point {
+	x: number;
+	y: number;
+}
+
+function contains(rect: Rect, point: Point): boolean {
 	return point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
 }
 

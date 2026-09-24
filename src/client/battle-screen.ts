@@ -3,7 +3,8 @@
  * composed from server-provided authoritative views only: a turn header,
  * enemy and ally panels, the center play area, the synergy strip, the hand,
  * the chrome (end-turn control, event log, battle-over note), and the aim
- * line while targeting or dragging, all drawn on the injected `BattleStage` (Konva in the browser).
+ * line while targeting or dragging, all drawn on the injected `BattleStage`
+ * (Konva in the browser).
  * Effect summaries and expiry turns are read from the shared canonical
  * content catalog for rendering only.
  *
