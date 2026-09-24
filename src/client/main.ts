@@ -48,6 +48,7 @@ document.body.append(statusLine);
 // the final event finishes, and input stays locked while a batch animates.
 // Empty updates (e.g. reconnect snapshots) commit immediately with no fake
 // animation. The animator is pure presentation: it never mutates battle state.
+// Each event's feedback tweens (battle-stage.ts) finish inside this window.
 const EVENT_MS = 600;
 let activeState: Extract<BattleClientState, { status: 'active' }> | null = null;
 let lastSeenView: unknown = null;

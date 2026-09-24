@@ -38,6 +38,18 @@ const SYNERGY_COLOURS: Record<string, { stroke: string; fill: string }> = {
 	green: { stroke: '#27ae60', fill: 'rgba(39, 174, 96, 0.22)' }
 };
 const FLOAT_TONES: Record<FloatEffect['tone'], string> = { damage: '#ff6b6b', effect: '#7ad97a' };
+/*
+ * Event feedback tweens, in seconds. Each must finish well inside the event
+ * batch animator's per-event window (`EVENT_MS` in main.ts) so events never
+ * overlap their feedback.
+ */
+/** How far a float rises while it fades out, and how long that takes. */
+const FLOAT_RISE = 36;
+const FLOAT_SECONDS = 0.5;
+/** A panel's reaction: a tone-coloured flash fading out, plus a sideways shake on damage. */
+const REACTION_FLASH_OPACITY = 0.35;
+const REACTION_SECONDS = 0.3;
+const REACTION_SHAKE = 8;
 /** How far the card being played rises out of the hand. */
 const SELECTED_LIFT = 14;
 const HAND_ROW_WIDTH = HAND_CARD_WIDTH - 12;
@@ -143,15 +155,40 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		drawAimLine();
 	}
 
+	/** A float rises and fades out over its panel, and the panel reacts. */
 	function showFloat(float: FloatEffect): void {
 		const group = panelGroups.get(float.target.index);
 		if (!group) return;
 		const stacked = group.find('.float').length;
-		group.add(new Konva.Text({
-			name: 'float', text: float.text, x: group.width() - 90, y: 8 + stacked * 26, width: 80, align: 'right',
-			fontFamily: FONT, fontSize: 22, fontStyle: 'bold', fill: FLOAT_TONES[float.tone]
-		}));
-		group.getLayer()?.batchDraw();
+		const y = 8 + stacked * 26;
+		const text = new Konva.Text({
+			name: 'float', text: float.text, x: group.width() - 90, y, width: 80, align: 'right',
+			fontFamily: FONT, fontSize: 22, fontStyle: 'bold', fill: FLOAT_TONES[float.tone], listening: false
+		});
+		group.add(text);
+		new Konva.Tween({
+			node: text, duration: FLOAT_SECONDS, easing: Konva.Easings.EaseOut,
+			y: y - FLOAT_RISE, opacity: 0,
+			onFinish: () => text.destroy()
+		}).play();
+		reactPanel(group, float.tone);
+	}
+
+	function reactPanel(group: Konva.Group, tone: FloatEffect['tone']): void {
+		const flash = new Konva.Rect({
+			width: group.width(), height: group.height(), cornerRadius: 8,
+			fill: FLOAT_TONES[tone], opacity: REACTION_FLASH_OPACITY, listening: false
+		});
+		group.add(flash);
+		new Konva.Tween({
+			node: flash, duration: REACTION_SECONDS, easing: Konva.Easings.EaseOut, opacity: 0,
+			onFinish: () => flash.destroy()
+		}).play();
+		if (tone !== 'damage') return;
+		// Shaken from its laid-out spot, so back-to-back hits never drift it.
+		const restX = group.getAttr('restX') as number;
+		group.x(restX + REACTION_SHAKE);
+		new Konva.Tween({ node: group, duration: REACTION_SECONDS, easing: Konva.Easings.ElasticEaseOut, x: restX }).play();
 	}
 
 	function renderCenterPlay(slots: readonly CenterPlaySlot[]): void {
@@ -384,6 +421,7 @@ function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
 	const rect = panelRect(panel.region, slotCount);
 	const group = new Konva.Group({ name: 'panel', x: rect.x, y: rect.y, width: rect.width, height: rect.height });
 	group.setAttr('combatantIndex', panel.index);
+	group.setAttr('restX', rect.x);
 	const text = (config: Konva.TextConfig): Konva.Text => new Konva.Text({ fontFamily: FONT, fill: TEXT, fontSize: 16, x: 12, width: rect.width - 24, ...config });
 	const statuses = panel.statuses.map(status => `${status.name} ${status.amount}`).join(', ');
 

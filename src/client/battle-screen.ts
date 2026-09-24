@@ -27,7 +27,10 @@ export interface BattleStage {
 	renderTurn(turn: TurnState): void;
 	/** Redraws every panel from scratch, dropping any floats shown on them. */
 	renderPanels(panels: readonly CombatantPanel[]): void;
-	/** Shows a float on its target panel until the next `renderPanels`. */
+	/**
+	 * Shows a float on its target panel, which reacts; the float fades out on
+	 * its own, or with the panel at the next `renderPanels`.
+	 */
 	showFloat(float: FloatEffect): void;
 	/** Redraws the synergy strip from scratch, one slot per entry. */
 	renderSynergyStrip(slots: readonly SynergySlotState[]): void;
