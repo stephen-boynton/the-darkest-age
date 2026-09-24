@@ -17,7 +17,7 @@
 import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
-import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, setHoveredCard, setSelectedCard, startCardDrag, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
 
 /**
  * The canvas side of the screen: draws view-model data and reports clicks.
@@ -73,10 +73,18 @@ export interface HandInput {
 	play(cardIndex: number, row: CardRow): void;
 	enter(cardIndex: number): void;
 	leave(cardIndex: number): void;
+	/** A drag-eligible card was lifted. */
+	dragStart(cardIndex: number): void;
+	/**
+	 * A dragged card was dropped on a combatant panel, or anywhere else for
+	 * null. Returns whether the drop played the card; if not, the stage
+	 * returns the card to its hand slot.
+	 */
+	drop(cardIndex: number, combatantIndex: number | null): boolean;
 }
 
 /** Hand input that ignores everything, until the screen sets its handlers. */
-export const NO_HAND_INPUT: HandInput = Object.freeze({ play: () => {}, enter: () => {}, leave: () => {} });
+export const NO_HAND_INPUT: HandInput = Object.freeze({ play: () => {}, enter: () => {}, leave: () => {}, dragStart: () => {}, drop: () => false });
 
 export interface BattleScreenOptions {
 	/** Where the whole screen draws. */
@@ -226,6 +234,20 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		}
 	}
 
+	/** Lifting a card cancels any click-then-click targeting in progress. */
+	function dragCard(): void {
+		if (!locked && targeting.isTargeting) applyTargeting(startCardDrag());
+	}
+
+	/** Submits the play a drop resolves to, if any; reports whether it did. */
+	function dropCard(cardIndex: number, combatantIndex: number | null): boolean {
+		if (locked || !current) return false;
+		const intent = resolveCardDrop(current.validActions, cardIndex, combatantIndex, seat);
+		if (!intent) return false;
+		submit(intent);
+		return true;
+	}
+
 	function cancelTargeting(): void {
 		if (targeting.isTargeting) applyTargeting({ state: NOT_TARGETING, intent: null });
 	}
@@ -284,7 +306,9 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		enter: cardIndex => hoverCard(cardIndex),
 		leave: cardIndex => {
 			if (handInteraction.hoveredIndex === cardIndex) hoverCard(null);
-		}
+		},
+		dragStart: dragCard,
+		drop: dropCard
 	});
 	stage.onEndTurn(() => {
 		if (!endTurnEnabled) return;

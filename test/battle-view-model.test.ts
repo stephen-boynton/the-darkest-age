@@ -4,7 +4,7 @@
 // never the battle screen — so this coverage survives any rendering change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, startCardDrag, setHoveredCard, setSelectedCard, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView } from '../src/session/battle-session.js';
 import type { ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -369,6 +369,48 @@ test('choosing an invalid target cancels targeting without submitting', () => {
 
 test('choosing a target outside targeting mode does nothing', () => {
 	assert.deepEqual(chooseTarget(NOT_TARGETING, 1), { state: NOT_TARGETING, intent: null });
+});
+
+// --- drag-to-play ---
+
+test('a hand card is drag-eligible exactly when its action row is playable', () => {
+	const [actionOnly, synergyOnly, none] = handCards(viewWithHand(['ember', 'ember', 'ember']), [
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] },
+		{ cardIndex: 1, availableRows: ['synergy'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: [] }
+	]);
+	assert.equal(isDragEligible(actionOnly!), true);
+	assert.equal(isDragEligible(synergyOnly!), false);
+	assert.equal(isDragEligible(none!), false);
+});
+
+const dragActions: ValidAction[] = [
+	{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1, 2] },
+	{ cardIndex: 1, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] },
+	{ cardIndex: 2, availableRows: ['synergy'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: [1] }
+];
+
+test('dropping a card on a legal target panel plays its action row against that target', () => {
+	assert.deepEqual(resolveCardDrop(dragActions, 0, 2, 0), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 });
+});
+
+test('dropping a card on a panel that is not one of its targets, or on no panel, plays nothing', () => {
+	assert.equal(resolveCardDrop(dragActions, 0, 0, 0), null);
+	assert.equal(resolveCardDrop(dragActions, 0, null, 0), null);
+});
+
+test('an untargeted card plays with no target only when dropped on the seat\'s own panel', () => {
+	assert.deepEqual(resolveCardDrop(dragActions, 1, 0, 0), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' });
+	assert.equal(resolveCardDrop(dragActions, 1, 1, 0), null);
+	assert.equal(resolveCardDrop(dragActions, 1, null, 0), null);
+});
+
+test('a card whose action row is unavailable, or with no valid action, plays nothing wherever it drops', () => {
+	assert.equal(resolveCardDrop(dragActions, 2, 1, 0), null);
+	assert.equal(resolveCardDrop(dragActions, 5, 0, 0), null);
+});
+
+test('starting a drag cancels click-then-click targeting without submitting', () => {
+	assert.deepEqual(startCardDrag(), { state: NOT_TARGETING, intent: null });
 });
 
 // --- end turn ---

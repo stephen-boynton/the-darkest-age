@@ -349,6 +349,36 @@ export function chooseTarget(state: TargetingState, targetIndex: number): Target
 }
 
 /**
+ * Whether a hand card can be picked up and dragged: exactly when its action
+ * row is playable, since a drop only ever plays the action row.
+ */
+export function isDragEligible(card: HandCardState): boolean {
+	return card.rows.action.playable;
+}
+
+/**
+ * Starting a drag on any hand card cancels click-then-click targeting without
+ * submitting, the same as clicking elsewhere.
+ */
+export function startCardDrag(): TargetingTransition {
+	return { state: NOT_TARGETING, intent: null };
+}
+
+/**
+ * The play a dragged hand card's drop submits, or null for an invalid drop.
+ * The drop location resolves the target: a panel among the card's valid
+ * targets plays the action row against it, and a card with no targets plays
+ * untargeted only when dropped on the seat's own panel. `combatantIndex` is
+ * the panel dropped on, or null for anywhere else.
+ */
+export function resolveCardDrop(validActions: readonly ValidAction[], cardIndex: number, combatantIndex: number | null, seat: number): PlayCardIntent | null {
+	const action = validActions.find(a => a.cardIndex === cardIndex);
+	if (!action || !action.availableRows.includes('action') || combatantIndex === null) return null;
+	if (action.targetIndices.length === 0) return combatantIndex === seat ? { kind: 'PLAY_CARD', cardIndex, row: 'action' } : null;
+	return action.targetIndices.includes(combatantIndex) ? { kind: 'PLAY_CARD', cardIndex, row: 'action', targetIndex: combatantIndex } : null;
+}
+
+/**
  * Folds one played event into the last-played-card history: a `CardPlayed`
  * overwrites that combatant's entry; any other event returns `state` as is.
  */

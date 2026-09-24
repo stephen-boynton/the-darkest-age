@@ -18,9 +18,9 @@ import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
 import { cards, catalog, combatant, makeView, ownHand, viewWithHand } from './battle-view-fixtures.js';
 
 /**
- * Records what the screen draws on the stage; `click`, `play`, `enter` and
- * `leave` stand in for stage hits on a panel or elsewhere, a hand row, and
- * pointer movement over a hand card.
+ * Records what the screen draws on the stage; `click`, `play`, `enter`,
+ * `leave`, `dragStart` and `drop` stand in for stage hits on a panel or
+ * elsewhere, a hand row, pointer movement over a hand card, and dragging one.
  */
 interface FakeStage extends BattleStage {
 	turn: TurnState | null;
@@ -38,6 +38,9 @@ interface FakeStage extends BattleStage {
 	play(cardIndex: number, row: CardRow): void;
 	enter(cardIndex: number): void;
 	leave(cardIndex: number): void;
+	dragStart(cardIndex: number): void;
+	/** Drops a dragged card on a panel, or elsewhere for null; true when the screen took it. */
+	drop(cardIndex: number, combatantIndex: number | null): boolean;
 	endTurn(): void;
 }
 
@@ -72,6 +75,8 @@ function fakeStage(): FakeStage {
 		play: (cardIndex, row) => hand.play(cardIndex, row),
 		enter: cardIndex => hand.enter(cardIndex),
 		leave: cardIndex => hand.leave(cardIndex),
+		dragStart: cardIndex => hand.dragStart(cardIndex),
+		drop: (cardIndex, combatantIndex) => hand.drop(cardIndex, combatantIndex),
 		endTurn: () => endTurn()
 	};
 	return stage;
@@ -265,6 +270,56 @@ test('the screen cancels targeting when a non-target panel is clicked on the sta
 	stage.click(0);
 	assert.equal(screen.isTargeting(), false);
 	assert.equal(stage.chrome?.notice, null);
+	assert.deepEqual(intents, []);
+});
+
+// --- drag-to-play ---
+
+test('dropping a dragged card on a target panel submits its action row against that target', () => {
+	const { stage, intents } = targetingSetup();
+	stage.dragStart(0);
+	assert.equal(stage.drop(0, 2), true);
+	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }]);
+});
+
+test('an untargeted card dropped on the own panel submits with no target, and elsewhere returns to hand', () => {
+	const { stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] }
+	]);
+	stage.dragStart(0);
+	assert.equal(stage.drop(0, 1), false);
+	assert.equal(stage.drop(0, null), false);
+	assert.deepEqual(intents, []);
+	stage.dragStart(0);
+	assert.equal(stage.drop(0, 0), true);
+	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }]);
+});
+
+test('a dragged card dropped on a non-target panel or empty space submits nothing', () => {
+	const { stage, intents } = targetingSetup();
+	stage.dragStart(0);
+	assert.equal(stage.drop(0, 0), false);
+	assert.equal(stage.drop(0, null), false);
+	assert.deepEqual(intents, []);
+});
+
+test('starting a drag cancels click-then-click targeting', () => {
+	const { screen, stage, intents } = targetingSetup();
+	stage.play(0, 'action');
+	assert.equal(screen.isTargeting(), true);
+	stage.dragStart(0);
+	assert.equal(screen.isTargeting(), false);
+	assert.equal(stage.hand[0]!.selected, false);
+	assert.equal(stage.handBlock, 'open');
+	assert.equal(stage.chrome?.notice, null);
+	assert.deepEqual(intents, []);
+});
+
+test('drops are ignored while the presentation is animation-locked', () => {
+	const { screen, stage, intents } = targetingSetup();
+	screen.setLocked(true);
+	stage.dragStart(0);
+	assert.equal(stage.drop(0, 2), false);
 	assert.deepEqual(intents, []);
 });
 

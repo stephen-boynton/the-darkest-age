@@ -2,8 +2,9 @@
  * Konva rendering of the battle stage (battle-screen-konva-rendering epic).
  * A `Konva.Stage` at the fixed logical resolution from `stage-layout.ts`,
  * scaled to fit the window and refitted on resize, with a backdrop layer, one
- * layer per region, and a chrome layer on top. Maps view-model data onto
- * nodes and reports clicks; every state decision stays with the battle screen.
+ * layer per region, a chrome layer, and a drag layer on top. Maps view-model
+ * data onto nodes and reports clicks and drags; every state decision stays
+ * with the battle screen.
  *
  * Deliberately not unit-tested (Konva cannot render under jsdom without a
  * native canvas binding); the data it draws is covered by the view-model tests.
@@ -11,7 +12,7 @@
 import Konva from 'konva';
 import type { CardRow } from '../rules/types.js';
 import { NO_HAND_INPUT, type BattleStage, type ChromeState, type HandBlock, type HandInput } from './battle-screen.js';
-import type { CenterPlaySlot, CombatantPanel, FloatEffect, HandCardState, SynergySlotState, TurnState } from './battle-view-model.js';
+import { isDragEligible, type CenterPlaySlot, type CombatantPanel, type FloatEffect, type HandCardState, type SynergySlotState, type TurnState } from './battle-view-model.js';
 import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
 import { centerPlaySlotRect, CHROME, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
 
@@ -40,6 +41,13 @@ const FLOAT_TONES: Record<FloatEffect['tone'], string> = { damage: '#ff6b6b', ef
 const SELECTED_LIFT = 14;
 const HAND_ROW_WIDTH = HAND_CARD_WIDTH - 12;
 const HAND_ROW_HEIGHT = 22;
+/** How far the pointer moves before a press on a hand card becomes a drag, so row clicks survive a shaky trackpad. */
+const DRAG_DISTANCE = 6;
+/** The lift a dragged card shows: a slight scale-up and a soft drop shadow. */
+const DRAG_LIFT_SCALE = 1.05;
+const DRAG_SHADOW = { shadowColor: '#000', shadowBlur: 18, shadowOffsetX: 0, shadowOffsetY: 8, shadowOpacity: 0.6 };
+/** How long an invalid drop takes to slide back to its hand slot, in seconds. */
+const DRAG_RETURN_SECONDS = 0.2;
 /** The whole hand fades while animation-locked. */
 const LOCKED_HAND_OPACITY = 0.55;
 const EVENT_LOG_FONT_SIZE = 12;
@@ -50,8 +58,9 @@ const EVENT_LOG_VISIBLE_LINES = Math.floor(CHROME.eventLog.height / (EVENT_LOG_F
 export function createKonvaBattleStage(container: HTMLDivElement, win: Window): BattleStage {
 	const stage = new Konva.Stage({ container, width: win.innerWidth, height: win.innerHeight });
 
-	// Bottom to top: backdrop (with the header), the five regions, then the
-	// chrome (end turn, event log, notice) over everything.
+	// Bottom to top: backdrop (with the header), the five regions, the chrome
+	// (end turn, event log, notice), then the hand card being dragged over
+	// everything.
 	const backdrop = new Konva.Layer({ listening: false });
 	const enemyRow = new Konva.Layer();
 	const centerPlay = new Konva.Layer({ listening: false });
@@ -59,7 +68,8 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	const ownCluster = new Konva.Layer();
 	const hand = new Konva.Layer();
 	const chrome = new Konva.Layer();
-	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, hand, chrome);
+	const dragLayer = new Konva.Layer();
+	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, hand, chrome, dragLayer);
 
 	backdrop.add(new Konva.Rect({ x: 0, y: 0, width: LOGICAL_WIDTH, height: LOGICAL_HEIGHT, fill: '#0b0b10' }));
 	const header = new Konva.Text({
@@ -95,6 +105,14 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 
 	/** The drawn panel group per combatant index, where its floats attach. */
 	let panelGroups = new Map<number, Konva.Group>();
+
+	/** The hand as last drawn, redrawn once a dragged card settles. */
+	let lastHand: { cards: readonly HandCardState[]; block: HandBlock } = { cards: [], block: 'open' };
+	/**
+	 * The hand card being dragged or returning to its slot. It lives on the
+	 * drag layer until it settles, so hand redraws skip it rather than destroy it.
+	 */
+	let dragging: { cardIndex: number; node: Konva.Group } | null = null;
 
 	function renderTurn(turn: TurnState): void {
 		header.text(turn.headerText);
@@ -140,12 +158,77 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	}
 
 	function renderHand(cards: readonly HandCardState[], block: HandBlock): void {
+		lastHand = { cards, block };
 		hand.destroyChildren();
-		if (!endTurn.isHovered()) container.style.cursor = '';
+		if (!endTurn.isHovered() && !dragging) container.style.cursor = '';
 		hand.opacity(block === 'locked' ? LOCKED_HAND_OPACITY : 1);
 		const draw: HandDraw = { cardCount: cards.length, inputBlocked: block !== 'open', cardArt, input: handInput, container };
-		for (const card of cards) hand.add(handCardNode(card, draw));
+		for (const card of cards) {
+			if (card.cardIndex === dragging?.cardIndex) continue;
+			const node = handCardNode(card, draw);
+			// Only a card whose action row plays can be lifted at all; locked,
+			// nothing can.
+			if (block !== 'locked' && isDragEligible(card)) makeDraggable(node, card.cardIndex);
+			hand.add(node);
+		}
 		hand.batchDraw();
+	}
+
+	/**
+	 * Lifting moves the card onto the drag layer before the screen hears of
+	 * it, since the screen may redraw the hand. A drop resolves the panel under
+	 * the pointer; one the screen rejects slides back to its hand slot.
+	 */
+	function makeDraggable(node: Konva.Group, cardIndex: number): void {
+		node.draggable(true);
+		node.dragDistance(DRAG_DISTANCE);
+		node.on('dragstart', () => {
+			dragging = { cardIndex, node };
+			node.moveTo(dragLayer);
+			const { width, height } = node.size();
+			node.scale({ x: DRAG_LIFT_SCALE, y: DRAG_LIFT_SCALE });
+			node.position({ x: node.x() - width * (DRAG_LIFT_SCALE - 1) / 2, y: node.y() - height * (DRAG_LIFT_SCALE - 1) / 2 });
+			node.findOne('.card-face')?.setAttrs(DRAG_SHADOW);
+			container.style.cursor = 'grabbing';
+			// The lifted card leaves the hand, so it no longer counts as hovered.
+			handInput.leave(cardIndex);
+			handInput.dragStart(cardIndex);
+			dragLayer.batchDraw();
+		});
+		node.on('dragend', () => {
+			// Settled or sliding back, the card can't be grabbed again until redrawn.
+			node.draggable(false);
+			const pointer = stage.getRelativePointerPosition();
+			if (handInput.drop(cardIndex, pointer ? panelAt(pointer) : null)) {
+				settleDrag();
+				return;
+			}
+			// The slot in the hand as last drawn, which may have changed mid-drag.
+			const slot = handCardRect(cardIndex, lastHand.cards.length);
+			new Konva.Tween({
+				node, duration: DRAG_RETURN_SECONDS, easing: Konva.Easings.EaseOut,
+				x: slot.x, y: slot.y, scaleX: 1, scaleY: 1,
+				onFinish: settleDrag
+			}).play();
+		});
+	}
+
+	/** Drops the dragged card's node and redraws the hand with it back in its slot, unlifted. */
+	function settleDrag(): void {
+		dragging?.node.destroy();
+		dragging = null;
+		dragLayer.batchDraw();
+		renderHand(lastHand.cards, lastHand.block);
+	}
+
+	/** The combatant index of the drawn panel under a stage-space point, if any. */
+	function panelAt(point: { x: number; y: number }): number | null {
+		for (const [combatantIndex, group] of panelGroups) {
+			const { x, y } = group.position();
+			const { width, height } = group.size();
+			if (point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height) return combatantIndex;
+		}
+		return null;
 	}
 
 	function renderChrome(state: ChromeState): void {
@@ -317,7 +400,7 @@ function handCardNode(card: HandCardState, draw: HandDraw): Konva.Group {
 
 	group.add(
 		new Konva.Rect({
-			width: rect.width, height: rect.height, cornerRadius: 8,
+			name: 'card-face', width: rect.width, height: rect.height, cornerRadius: 8,
 			fill: card.hovered ? CARD_HOVER_FILL : CARD_FILL,
 			stroke: card.selected ? GOLD : card.hovered ? HOVER_STROKE : STROKE, strokeWidth: card.selected ? 3 : 1
 		}),
