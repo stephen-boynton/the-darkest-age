@@ -11,7 +11,7 @@
 // No rules resolver, no sockets, no invented battle state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBattleScreen, type BattleScreen, type BattleStage, type ChromeState, type HandBlock, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
+import { createBattleScreen, type AimLine, type BattleScreen, type BattleStage, type ChromeState, type HandBlock, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
 import type { CenterPlaySlot, CombatantPanel, DropTarget, FloatEffect, HandCardState, SynergySlotState, TurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
@@ -19,8 +19,9 @@ import { cards, catalog, combatant, makeView, ownHand, viewWithHand } from './ba
 
 /**
  * Records what the screen draws on the stage; `click`, `play`, `enter`,
- * `leave`, `dragStart` and `drop` stand in for stage hits on a panel or
- * elsewhere, a hand row, pointer movement over a hand card, and dragging one.
+ * `leave`, `dragStart`, `drop` and `hover` stand in for stage hits on a panel
+ * or elsewhere, a hand row, pointer movement over a hand card, dragging one,
+ * and pointer movement over the drop targets.
  */
 interface FakeStage extends BattleStage {
 	turn: TurnState | null;
@@ -34,6 +35,7 @@ interface FakeStage extends BattleStage {
 	handBlock: HandBlock;
 	chrome: ChromeState | null;
 	eventLog: readonly string[];
+	aimLine: AimLine | null;
 	click(combatantIndex: number | null): void;
 	play(cardIndex: number, row: CardRow): void;
 	enter(cardIndex: number): void;
@@ -42,12 +44,14 @@ interface FakeStage extends BattleStage {
 	/** Drops a dragged card on a panel or the synergy strip, or elsewhere for null; true when the screen took it. */
 	drop(cardIndex: number, target: DropTarget | null): boolean;
 	endTurn(): void;
+	hover(target: DropTarget | null): void;
 }
 
 function fakeStage(): FakeStage {
 	let handler: (combatantIndex: number | null) => void = () => {};
 	let hand: HandInput = NO_HAND_INPUT;
 	let endTurn = () => {};
+	let pointerTarget: (target: DropTarget | null) => void = () => {};
 	const stage: FakeStage = {
 		turn: null,
 		panels: [],
@@ -59,6 +63,7 @@ function fakeStage(): FakeStage {
 		handBlock: 'open',
 		chrome: null,
 		eventLog: [],
+		aimLine: null,
 		renderTurn: turn => { stage.turn = turn; },
 		// Rendering panels redraws them from scratch, dropping any floats.
 		renderPanels: panels => { stage.panels = panels; stage.floats = []; },
@@ -71,13 +76,16 @@ function fakeStage(): FakeStage {
 		renderChrome: chrome => { stage.chrome = chrome; },
 		renderEventLog: lines => { stage.eventLog = lines; },
 		onEndTurn: next => { endTurn = next; },
+		renderAimLine: aim => { stage.aimLine = aim; },
+		onPointerTarget: next => { pointerTarget = next; },
 		click: combatantIndex => handler(combatantIndex),
 		play: (cardIndex, row) => hand.play(cardIndex, row),
 		enter: cardIndex => hand.enter(cardIndex),
 		leave: cardIndex => hand.leave(cardIndex),
 		dragStart: cardIndex => hand.dragStart(cardIndex),
 		drop: (cardIndex, target) => hand.drop(cardIndex, target),
-		endTurn: () => endTurn()
+		endTurn: () => endTurn(),
+		hover: target => pointerTarget(target)
 	};
 	return stage;
 }
@@ -229,12 +237,10 @@ function targetingSetup(): Harness {
 	return makeScreen(view, actions);
 }
 
-test('the screen shows the targeting hint and submits the target panel clicked on the stage', () => {
+test('the screen submits the target panel clicked on the stage', () => {
 	const { screen, stage, intents } = targetingSetup();
-	assert.equal(stage.chrome?.notice, null);
 	stage.play(0, 'action');
 	assert.equal(screen.isTargeting(), true);
-	assert.equal(stage.chrome?.notice, 'Choose a target (tap elsewhere to cancel)');
 	stage.click(2);
 	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }]);
 	assert.equal(screen.isTargeting(), false);
@@ -273,10 +279,76 @@ test('the screen cancels targeting when a non-target panel is clicked on the sta
 	assert.deepEqual(intents, []);
 });
 
-// --- drag-to-play ---
-
 const panel = (combatantIndex: number): DropTarget => ({ kind: 'panel', combatantIndex });
 const SYNERGY_STRIP: DropTarget = { kind: 'synergy-strip' };
+
+// --- aim line ---
+
+test('selecting a card with several targets draws an aim line to the first target instead of a hint', () => {
+	const { stage } = targetingSetup();
+	assert.equal(stage.aimLine, null);
+	stage.play(0, 'action');
+	assert.deepEqual(stage.aimLine, { cardIndex: 0, target: panel(1) });
+	assert.equal(stage.chrome?.notice, null);
+});
+
+test('while targeting, the aim line snaps to a hovered target and falls back to the first on anything else', () => {
+	const { stage } = targetingSetup();
+	stage.play(0, 'action');
+	stage.hover(panel(2));
+	assert.deepEqual(stage.aimLine, { cardIndex: 0, target: panel(2) });
+	stage.hover(panel(0));
+	assert.deepEqual(stage.aimLine, { cardIndex: 0, target: panel(1) });
+	stage.hover(panel(2));
+	stage.hover(null);
+	assert.deepEqual(stage.aimLine, { cardIndex: 0, target: panel(1) });
+});
+
+test('the aim line clears when a target is chosen or targeting is cancelled', () => {
+	const { stage } = targetingSetup();
+	stage.play(0, 'action');
+	stage.click(2);
+	assert.equal(stage.aimLine, null);
+	const other = targetingSetup();
+	other.stage.play(0, 'action');
+	other.stage.click(null);
+	assert.equal(other.stage.aimLine, null);
+});
+
+test('hovering draws no aim line while neither targeting nor dragging', () => {
+	const { stage } = targetingSetup();
+	stage.hover(panel(2));
+	assert.equal(stage.aimLine, null);
+});
+
+test('dragging a card aims at its hovered valid drop, falls back like click targeting, and clears on drop', () => {
+	const { stage } = targetingSetup();
+	stage.dragStart(0);
+	assert.deepEqual(stage.aimLine, { cardIndex: 0, target: panel(1) });
+	stage.hover(panel(2));
+	assert.deepEqual(stage.aimLine, { cardIndex: 0, target: panel(2) });
+	stage.hover(panel(0));
+	assert.deepEqual(stage.aimLine, { cardIndex: 0, target: panel(1) });
+	stage.drop(0, null);
+	assert.equal(stage.aimLine, null);
+	stage.dragStart(0);
+	stage.drop(0, panel(2));
+	assert.equal(stage.aimLine, null);
+});
+
+test('dragging from click targeting re-aims from the dragged card', () => {
+	const { stage } = makeScreen(viewWithHand([catalog.cards[0]!.id, catalog.cards[0]!.id]), [
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1, 2] },
+		{ cardIndex: 1, availableRows: ['action', 'synergy'], unavailableReasons: {}, targetIndices: [] }
+	]);
+	stage.play(0, 'action');
+	stage.dragStart(1);
+	assert.deepEqual(stage.aimLine, { cardIndex: 1, target: panel(0) });
+	stage.hover(SYNERGY_STRIP);
+	assert.deepEqual(stage.aimLine, { cardIndex: 1, target: SYNERGY_STRIP });
+});
+
+// --- drag-to-play ---
 
 test('dropping a dragged card on a target panel submits its action row against that target', () => {
 	const { stage, intents } = targetingSetup();

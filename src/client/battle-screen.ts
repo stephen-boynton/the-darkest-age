@@ -2,8 +2,8 @@
  * Battle screen presentation (ticket 06). The full-window canvas surface is
  * composed from server-provided authoritative views only: a turn header,
  * enemy and ally panels, the center play area, the synergy strip, the hand,
- * and the chrome (end-turn control, event log, targeting hint, battle-over
- * note), all drawn on the injected `BattleStage` (Konva in the browser).
+ * the chrome (end-turn control, event log, battle-over note), and the aim
+ * line while targeting or dragging, all drawn on the injected `BattleStage` (Konva in the browser).
  * Effect summaries and expiry turns are read from the shared canonical
  * content catalog for rendering only.
  *
@@ -17,7 +17,7 @@
 import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
-import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, setHoveredCard, setSelectedCard, startCardDrag, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, sameDropTarget, selectCardToPlay, setHoveredCard, setSelectedCard, snapAimTarget, startCardDrag, validDropTargets, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
 
 /**
  * The canvas side of the screen: draws view-model data and reports clicks.
@@ -51,12 +51,25 @@ export interface BattleStage {
 	renderEventLog(lines: readonly string[]): void;
 	/** Sets the one handler for end-turn clicks, whether or not it is drawn enabled. */
 	onEndTurn(handler: () => void): void;
+	/** Draws the aim line from a hand card to a drop target, or removes it for null. */
+	renderAimLine(aim: AimLine | null): void;
+	/**
+	 * Sets the one handler for pointer movement over the stage, dragging or
+	 * not: the combatant panel or synergy strip under the pointer, or null.
+	 */
+	onPointerTarget(handler: (target: DropTarget | null) => void): void;
+}
+
+/** The aim line: from the selected or dragged hand card to the target it would play on. */
+export interface AimLine {
+	cardIndex: number;
+	target: DropTarget;
 }
 
 /** What the stage's chrome shows. */
 export interface ChromeState {
 	endTurnEnabled: boolean;
-	/** The targeting hint or battle-over note, if either shows. */
+	/** The battle-over note, if it shows. */
 	notice: string | null;
 }
 
@@ -112,8 +125,6 @@ export interface BattleScreen {
 /** How many of the most recent event log entries the screen keeps. */
 const EVENT_LOG_LIMIT = 50;
 
-const TARGETING_HINT = 'Choose a target (tap elsewhere to cancel)';
-
 export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	const { stage, cards, onIntent } = options;
 
@@ -127,6 +138,11 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	let eventLogLines: readonly string[] = [];
 	/** As last drawn: a submitted intent leaves it until the next commit. */
 	let endTurnEnabled = false;
+	/** The hand card being dragged, until it drops. */
+	let draggingIndex: number | null = null;
+	/** The drop target the pointer is over, as the stage last reported it. */
+	let pointerTarget: DropTarget | null = null;
+	let aimLine: AimLine | null = null;
 
 	let current: {
 		view: BattleView;
@@ -146,9 +162,26 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		renderHand();
 	}
 
-	/** The battle-over note shows over the targeting hint. */
 	function renderChrome(): void {
-		stage.renderChrome({ endTurnEnabled, notice: battleOverNote() ?? (targeting.isTargeting ? TARGETING_HINT : null) });
+		stage.renderChrome({ endTurnEnabled, notice: battleOverNote() });
+	}
+
+	/**
+	 * Points the aim line from the dragged card, else the card being
+	 * targeted, at its snapped target. Redraws only on a real change, since
+	 * the pointer reports on every move.
+	 */
+	function renderAim(): void {
+		const source = draggingIndex !== null && current
+			? { cardIndex: draggingIndex, targets: validDropTargets(current.validActions, draggingIndex, seat) }
+			: targeting.isTargeting
+				? { cardIndex: targeting.cardIndex, targets: targeting.validTargets.map((combatantIndex): DropTarget => ({ kind: 'panel', combatantIndex })) }
+				: null;
+		const target = source ? snapAimTarget(source.targets, pointerTarget) : null;
+		const next = source && target ? { cardIndex: source.cardIndex, target } : null;
+		if (next?.cardIndex === aimLine?.cardIndex && sameDropTarget(next?.target ?? null, aimLine?.target ?? null)) return;
+		aimLine = next;
+		stage.renderAimLine(aimLine);
 	}
 
 	function battleOverNote(): string | null {
@@ -187,6 +220,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		stage.renderSynergyStrip(model.synergySlots);
 		stage.renderPanels(model.panels);
 		refreshControls();
+		renderAim();
 	}
 
 	// --- hand ---
@@ -219,13 +253,14 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	/**
 	 * Adopts a targeting transition: the selected hand card follows the pending
-	 * play and the hint follows targeting. A resulting intent is submitted with
+	 * play and the aim line follows targeting. A resulting intent is submitted with
 	 * the controls left as they are until the next commit; otherwise the
 	 * controls follow targeting.
 	 */
 	function applyTargeting({ state, intent }: TargetingTransition): void {
 		targeting = state;
 		updateHandInteraction(setSelectedCard(handInteraction, state.isTargeting ? state.cardIndex : null));
+		renderAim();
 		if (intent) {
 			renderChrome();
 			submit(intent);
@@ -234,13 +269,24 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		}
 	}
 
-	/** Lifting a card cancels any click-then-click targeting in progress. */
-	function dragCard(): void {
-		if (!locked && targeting.isTargeting) applyTargeting(startCardDrag());
+	/**
+	 * Lifting a card cancels any click-then-click targeting in progress and
+	 * aims from the lifted card.
+	 */
+	function dragCard(cardIndex: number): void {
+		if (locked) return;
+		draggingIndex = cardIndex;
+		if (targeting.isTargeting) applyTargeting(startCardDrag());
+		renderAim();
 	}
 
-	/** Submits the play a drop resolves to, if any; reports whether it did. */
+	/**
+	 * Submits the play a drop resolves to, if any; reports whether it did.
+	 * Either way the drag is over and the aim line clears.
+	 */
 	function dropCard(cardIndex: number, target: DropTarget | null): boolean {
+		draggingIndex = null;
+		renderAim();
 		if (locked || !current) return false;
 		const intent = resolveCardDrop(current.validActions, cardIndex, target, seat);
 		if (!intent) return false;
@@ -309,6 +355,10 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		},
 		dragStart: dragCard,
 		drop: dropCard
+	});
+	stage.onPointerTarget(target => {
+		pointerTarget = target;
+		renderAim();
 	});
 	stage.onEndTurn(() => {
 		if (!endTurnEnabled) return;

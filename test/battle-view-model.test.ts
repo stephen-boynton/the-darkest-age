@@ -4,7 +4,7 @@
 // never the battle screen — so this coverage survives any rendering change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView } from '../src/session/battle-session.js';
 import type { ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -424,6 +424,32 @@ test('dropping a card whose synergy row is unplayable on the synergy strip plays
 
 test('starting a drag cancels click-then-click targeting without submitting', () => {
 	assert.deepEqual(startCardDrag(), { state: NOT_TARGETING, intent: null });
+});
+
+// --- aim line ---
+
+test('the aim line snaps to a hovered valid target', () => {
+	assert.deepEqual(snapAimTarget([panel(1), panel(2)], panel(2)), panel(2));
+	assert.deepEqual(snapAimTarget([panel(0), SYNERGY_STRIP], SYNERGY_STRIP), SYNERGY_STRIP);
+});
+
+test('the aim line falls back to the first valid target when hovering an invalid target or nothing', () => {
+	assert.deepEqual(snapAimTarget([panel(1), panel(2)], panel(0)), panel(1));
+	assert.deepEqual(snapAimTarget([panel(1), panel(2)], SYNERGY_STRIP), panel(1));
+	assert.deepEqual(snapAimTarget([panel(1), panel(2)], null), panel(1));
+});
+
+test('there is no aim line without valid targets, as when not targeting', () => {
+	assert.equal(snapAimTarget([], panel(1)), null);
+	assert.equal(snapAimTarget([], null), null);
+});
+
+test('a dragged card\'s valid drops are its target panels, or the own panel when untargeted, plus the synergy strip when that row plays', () => {
+	assert.deepEqual(validDropTargets(dragActions, 0, 0), [panel(1), panel(2)]);
+	assert.deepEqual(validDropTargets(dragActions, 1, 0), [panel(0)]);
+	assert.deepEqual(validDropTargets(dragActions, 2, 0), [SYNERGY_STRIP]);
+	assert.deepEqual(validDropTargets(dragActions, 3, 0), [panel(1), SYNERGY_STRIP]);
+	assert.deepEqual(validDropTargets(dragActions, 5, 0), []);
 });
 
 // --- end turn ---

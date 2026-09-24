@@ -52,7 +52,7 @@ export const REGIONS = {
 /**
  * The chrome, anchored to the stage's corners clear of the regions' rows:
  * end turn bottom-right, the event log bottom-left beside the own cluster and
- * hand, and the notice (targeting hint, battle-over note) across the center
+ * hand, and the notice (the battle-over note) across the center
  * play area.
  */
 export const CHROME = {

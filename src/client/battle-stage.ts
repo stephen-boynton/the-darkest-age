@@ -2,7 +2,8 @@
  * Konva rendering of the battle stage (battle-screen-konva-rendering epic).
  * A `Konva.Stage` at the fixed logical resolution from `stage-layout.ts`,
  * scaled to fit the window and refitted on resize, with a backdrop layer, one
- * layer per region, a chrome layer, and a drag layer on top. Maps view-model
+ * layer per region, a chrome layer, and a drag layer (aim line and dragged
+ * card) on top. Maps view-model
  * data onto nodes and reports clicks and drags; every state decision stays
  * with the battle screen.
  *
@@ -11,7 +12,7 @@
  */
 import Konva from 'konva';
 import type { CardRow } from '../rules/types.js';
-import { NO_HAND_INPUT, type BattleStage, type ChromeState, type HandBlock, type HandInput } from './battle-screen.js';
+import { NO_HAND_INPUT, type AimLine, type BattleStage, type ChromeState, type HandBlock, type HandInput } from './battle-screen.js';
 import { isDragEligible, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type SynergySlotState, type TurnState } from './battle-view-model.js';
 import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
 import { centerPlaySlotRect, CHROME, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
@@ -48,6 +49,7 @@ const DRAG_LIFT_SCALE = 1.05;
 const DRAG_SHADOW = { shadowColor: '#000', shadowBlur: 18, shadowOffsetX: 0, shadowOffsetY: 8, shadowOpacity: 0.6 };
 /** How long an invalid drop takes to slide back to its hand slot, in seconds. */
 const DRAG_RETURN_SECONDS = 0.2;
+const AIM_LINE = { stroke: GOLD, fill: GOLD, strokeWidth: 4, pointerLength: 16, pointerWidth: 16, dash: [14, 8], opacity: 0.9, lineCap: 'round' as const };
 /** The whole hand fades while animation-locked. */
 const LOCKED_HAND_OPACITY = 0.55;
 const EVENT_LOG_FONT_SIZE = 12;
@@ -59,8 +61,8 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	const stage = new Konva.Stage({ container, width: win.innerWidth, height: win.innerHeight });
 
 	// Bottom to top: backdrop (with the header), the five regions, the chrome
-	// (end turn, event log, notice), then the hand card being dragged over
-	// everything.
+	// (end turn, event log, notice), then the aim line and the hand card being
+	// dragged over everything.
 	const backdrop = new Konva.Layer({ listening: false });
 	const enemyRow = new Konva.Layer();
 	const centerPlay = new Konva.Layer({ listening: false });
@@ -70,6 +72,9 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	const chrome = new Konva.Layer();
 	const dragLayer = new Konva.Layer();
 	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, hand, chrome, dragLayer);
+	// Added first, so a card lifted onto the drag layer draws over it.
+	const aimArrow = new Konva.Arrow({ ...AIM_LINE, points: [], visible: false, listening: false });
+	dragLayer.add(aimArrow);
 
 	backdrop.add(new Konva.Rect({ x: 0, y: 0, width: LOGICAL_WIDTH, height: LOGICAL_HEIGHT, fill: '#0b0b10' }));
 	const header = new Konva.Text({
@@ -113,6 +118,9 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	 * drag layer until it settles, so hand redraws skip it rather than destroy it.
 	 */
 	let dragging: { cardIndex: number; node: Konva.Group } | null = null;
+	/** The aim line as the screen last set it; its ends follow the drawn nodes. */
+	let aim: AimLine | null = null;
+	let pointerTargetHandler: (target: DropTarget | null) => void = () => {};
 
 	function renderTurn(turn: TurnState): void {
 		header.text(turn.headerText);
@@ -132,6 +140,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		}
 		enemyRow.batchDraw();
 		ownCluster.batchDraw();
+		drawAimLine();
 	}
 
 	function showFloat(float: FloatEffect): void {
@@ -172,6 +181,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 			hand.add(node);
 		}
 		hand.batchDraw();
+		drawAimLine();
 	}
 
 	/**
@@ -194,6 +204,10 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 			handInput.leave(cardIndex);
 			handInput.dragStart(cardIndex);
 			dragLayer.batchDraw();
+		});
+		node.on('dragmove', () => {
+			reportPointerTarget();
+			drawAimLine();
 		});
 		node.on('dragend', () => {
 			// Settled or sliding back, the card can't be grabbed again until redrawn.
@@ -221,10 +235,55 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		renderHand(lastHand.cards, lastHand.block);
 	}
 
+	function renderAimLine(next: AimLine | null): void {
+		aim = next;
+		drawAimLine();
+	}
+
+	/**
+	 * Draws the aim line from the top edge of its card — the dragged node, or
+	 * the card in its hand slot — to the centre of its target, hidden when
+	 * either end isn't drawn.
+	 */
+	function drawAimLine(): void {
+		const from = aim ? aimSource(aim.cardIndex) : null;
+		const to = aim ? aimTargetPoint(aim.target) : null;
+		aimArrow.visible(!!from && !!to);
+		if (from && to) aimArrow.points([from.x, from.y, to.x, to.y]);
+		dragLayer.batchDraw();
+	}
+
+	function aimSource(cardIndex: number): { x: number; y: number } | null {
+		if (dragging?.cardIndex === cardIndex) {
+			const { node } = dragging;
+			return { x: node.x() + node.width() * node.scaleX() / 2, y: node.y() };
+		}
+		const card = lastHand.cards.find(c => c.cardIndex === cardIndex);
+		if (!card) return null;
+		const slot = handCardRect(cardIndex, lastHand.cards.length);
+		return { x: slot.x + slot.width / 2, y: slot.y - (card.selected ? SELECTED_LIFT : 0) };
+	}
+
+	function aimTargetPoint(target: DropTarget): { x: number; y: number } | null {
+		const rect = target.kind === 'synergy-strip' ? REGIONS.synergyStrip : panelRectOf(target.combatantIndex);
+		return rect ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
+	}
+
+	function panelRectOf(combatantIndex: number): Rect | null {
+		const group = panelGroups.get(combatantIndex);
+		return group ? { ...group.position(), ...group.size() } : null;
+	}
+
+	/** Reports the drop target under the pointer; the screen ignores repeats. */
+	function reportPointerTarget(): void {
+		const pointer = stage.getRelativePointerPosition();
+		pointerTargetHandler(pointer ? dropTargetAt(pointer) : null);
+	}
+
 	/** The drawn panel, or the synergy strip, under a stage-space point, if any. */
 	function dropTargetAt(point: { x: number; y: number }): DropTarget | null {
-		for (const [combatantIndex, group] of panelGroups) {
-			if (contains({ ...group.position(), ...group.size() }, point)) return { kind: 'panel', combatantIndex };
+		for (const combatantIndex of panelGroups.keys()) {
+			if (contains(panelRectOf(combatantIndex)!, point)) return { kind: 'panel', combatantIndex };
 		}
 		return contains(REGIONS.synergyStrip, point) ? { kind: 'synergy-strip' } : null;
 	}
@@ -260,7 +319,14 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		});
 	}
 
-	return { renderTurn, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn };
+	function onPointerTarget(handler: (target: DropTarget | null) => void): void {
+		pointerTargetHandler = handler;
+	}
+	// Konva holds back stage pointer events mid-drag; the dragged card reports then.
+	stage.on('mousemove touchmove', reportPointerTarget);
+	stage.on('mouseleave', () => pointerTargetHandler(null));
+
+	return { renderTurn, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn, renderAimLine, onPointerTarget };
 }
 
 function contains(rect: Rect, point: { x: number; y: number }): boolean {

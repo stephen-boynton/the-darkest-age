@@ -370,21 +370,49 @@ export type DropTarget =
 	| { kind: 'synergy-strip' };
 
 /**
+ * Where a dragged hand card can be dropped to play, in order: the panels of
+ * its valid targets when its action row plays — or the seat's own panel when
+ * that row has no targets — then the synergy strip when its synergy row plays.
+ */
+export function validDropTargets(validActions: readonly ValidAction[], cardIndex: number, seat: number): DropTarget[] {
+	const action = validActions.find(a => a.cardIndex === cardIndex);
+	if (!action) return [];
+	const targets: DropTarget[] = [];
+	if (action.availableRows.includes('action')) {
+		const panels = action.targetIndices.length === 0 ? [seat] : action.targetIndices;
+		for (const combatantIndex of panels) targets.push({ kind: 'panel', combatantIndex });
+	}
+	if (action.availableRows.includes('synergy')) targets.push({ kind: 'synergy-strip' });
+	return targets;
+}
+
+/**
  * The play a dragged hand card's drop submits, or null for an invalid drop
- * (`target` null is anywhere without a destination). The drop location
- * decides the row and target: the synergy strip stages the synergy row when
- * it is playable; a panel among the card's valid targets plays the action row
- * against it, and a card with no targets plays its action row untargeted
- * only when dropped on the seat's own panel.
+ * (`target` null is anywhere without a destination). Valid drops are
+ * `validDropTargets`; the drop location decides the row and target: the
+ * synergy strip stages the synergy row, a target panel plays the action row
+ * against it, and the own panel plays an untargeted action row.
  */
 export function resolveCardDrop(validActions: readonly ValidAction[], cardIndex: number, target: DropTarget | null, seat: number): PlayCardIntent | null {
-	const action = validActions.find(a => a.cardIndex === cardIndex);
-	if (!action || target === null) return null;
-	if (target.kind === 'synergy-strip') return action.availableRows.includes('synergy') ? { kind: 'PLAY_CARD', cardIndex, row: 'synergy' } : null;
-	if (!action.availableRows.includes('action')) return null;
-	const { combatantIndex } = target;
-	if (action.targetIndices.length === 0) return combatantIndex === seat ? { kind: 'PLAY_CARD', cardIndex, row: 'action' } : null;
-	return action.targetIndices.includes(combatantIndex) ? { kind: 'PLAY_CARD', cardIndex, row: 'action', targetIndex: combatantIndex } : null;
+	if (target === null || !validDropTargets(validActions, cardIndex, seat).some(valid => sameDropTarget(valid, target))) return null;
+	if (target.kind === 'synergy-strip') return { kind: 'PLAY_CARD', cardIndex, row: 'synergy' };
+	const untargeted = validActions.find(a => a.cardIndex === cardIndex)!.targetIndices.length === 0;
+	return untargeted ? { kind: 'PLAY_CARD', cardIndex, row: 'action' } : { kind: 'PLAY_CARD', cardIndex, row: 'action', targetIndex: target.combatantIndex };
+}
+
+export function sameDropTarget(a: DropTarget | null, b: DropTarget | null): boolean {
+	if (a === null || b === null) return a === b;
+	if (a.kind === 'panel') return b.kind === 'panel' && a.combatantIndex === b.combatantIndex;
+	return a.kind === b.kind;
+}
+
+/**
+ * Which target the aim line points at: the hovered target when it is one of
+ * `validTargets`, else the first valid target, or none when there are none
+ * (as when neither targeting nor dragging).
+ */
+export function snapAimTarget(validTargets: readonly DropTarget[], hovered: DropTarget | null): DropTarget | null {
+	return validTargets.find(valid => sameDropTarget(valid, hovered)) ?? validTargets[0] ?? null;
 }
 
 /**
