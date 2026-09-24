@@ -12,7 +12,7 @@
 import Konva from 'konva';
 import type { CardRow } from '../rules/types.js';
 import { NO_HAND_INPUT, type BattleStage, type ChromeState, type HandBlock, type HandInput } from './battle-screen.js';
-import { isDragEligible, type CenterPlaySlot, type CombatantPanel, type FloatEffect, type HandCardState, type SynergySlotState, type TurnState } from './battle-view-model.js';
+import { isDragEligible, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type SynergySlotState, type TurnState } from './battle-view-model.js';
 import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
 import { centerPlaySlotRect, CHROME, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
 
@@ -199,7 +199,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 			// Settled or sliding back, the card can't be grabbed again until redrawn.
 			node.draggable(false);
 			const pointer = stage.getRelativePointerPosition();
-			if (handInput.drop(cardIndex, pointer ? panelAt(pointer) : null)) {
+			if (handInput.drop(cardIndex, pointer ? dropTargetAt(pointer) : null)) {
 				settleDrag();
 				return;
 			}
@@ -221,14 +221,12 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		renderHand(lastHand.cards, lastHand.block);
 	}
 
-	/** The combatant index of the drawn panel under a stage-space point, if any. */
-	function panelAt(point: { x: number; y: number }): number | null {
+	/** The drawn panel, or the synergy strip, under a stage-space point, if any. */
+	function dropTargetAt(point: { x: number; y: number }): DropTarget | null {
 		for (const [combatantIndex, group] of panelGroups) {
-			const { x, y } = group.position();
-			const { width, height } = group.size();
-			if (point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height) return combatantIndex;
+			if (contains({ ...group.position(), ...group.size() }, point)) return { kind: 'panel', combatantIndex };
 		}
-		return null;
+		return contains(REGIONS.synergyStrip, point) ? { kind: 'synergy-strip' } : null;
 	}
 
 	function renderChrome(state: ChromeState): void {
@@ -263,6 +261,10 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	}
 
 	return { renderTurn, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn };
+}
+
+function contains(rect: Rect, point: { x: number; y: number }): boolean {
+	return point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
 }
 
 interface EndTurnNode {

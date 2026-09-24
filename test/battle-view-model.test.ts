@@ -4,7 +4,7 @@
 // never the battle screen — so this coverage survives any rendering change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, startCardDrag, setHoveredCard, setSelectedCard, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView } from '../src/session/battle-session.js';
 import type { ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -386,27 +386,40 @@ test('a hand card is drag-eligible exactly when its action row is playable', () 
 const dragActions: ValidAction[] = [
 	{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1, 2] },
 	{ cardIndex: 1, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] },
-	{ cardIndex: 2, availableRows: ['synergy'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: [1] }
+	{ cardIndex: 2, availableRows: ['synergy'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: [1] },
+	{ cardIndex: 3, availableRows: ['action', 'synergy'], unavailableReasons: {}, targetIndices: [1] }
 ];
 
+const panel = (combatantIndex: number): DropTarget => ({ kind: 'panel', combatantIndex });
+const SYNERGY_STRIP: DropTarget = { kind: 'synergy-strip' };
+
 test('dropping a card on a legal target panel plays its action row against that target', () => {
-	assert.deepEqual(resolveCardDrop(dragActions, 0, 2, 0), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 });
+	assert.deepEqual(resolveCardDrop(dragActions, 0, panel(2), 0), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 });
 });
 
 test('dropping a card on a panel that is not one of its targets, or on no panel, plays nothing', () => {
-	assert.equal(resolveCardDrop(dragActions, 0, 0, 0), null);
+	assert.equal(resolveCardDrop(dragActions, 0, panel(0), 0), null);
 	assert.equal(resolveCardDrop(dragActions, 0, null, 0), null);
 });
 
 test('an untargeted card plays with no target only when dropped on the seat\'s own panel', () => {
-	assert.deepEqual(resolveCardDrop(dragActions, 1, 0, 0), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' });
-	assert.equal(resolveCardDrop(dragActions, 1, 1, 0), null);
+	assert.deepEqual(resolveCardDrop(dragActions, 1, panel(0), 0), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' });
+	assert.equal(resolveCardDrop(dragActions, 1, panel(1), 0), null);
 	assert.equal(resolveCardDrop(dragActions, 1, null, 0), null);
 });
 
 test('a card whose action row is unavailable, or with no valid action, plays nothing wherever it drops', () => {
-	assert.equal(resolveCardDrop(dragActions, 2, 1, 0), null);
-	assert.equal(resolveCardDrop(dragActions, 5, 0, 0), null);
+	assert.equal(resolveCardDrop(dragActions, 2, panel(1), 0), null);
+	assert.equal(resolveCardDrop(dragActions, 5, panel(0), 0), null);
+});
+
+test('dropping a card on the synergy strip stages its synergy row with no target', () => {
+	assert.deepEqual(resolveCardDrop(dragActions, 3, SYNERGY_STRIP, 0), { kind: 'PLAY_CARD', cardIndex: 3, row: 'synergy' });
+});
+
+test('dropping a card whose synergy row is unplayable on the synergy strip plays nothing', () => {
+	assert.equal(resolveCardDrop(dragActions, 0, SYNERGY_STRIP, 0), null);
+	assert.equal(resolveCardDrop(dragActions, 5, SYNERGY_STRIP, 0), null);
 });
 
 test('starting a drag cancels click-then-click targeting without submitting', () => {

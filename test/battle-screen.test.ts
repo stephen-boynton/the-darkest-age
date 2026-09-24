@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBattleScreen, type BattleScreen, type BattleStage, type ChromeState, type HandBlock, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
-import type { CenterPlaySlot, CombatantPanel, FloatEffect, HandCardState, SynergySlotState, TurnState } from '../src/client/battle-view-model.js';
+import type { CenterPlaySlot, CombatantPanel, DropTarget, FloatEffect, HandCardState, SynergySlotState, TurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
 import { cards, catalog, combatant, makeView, ownHand, viewWithHand } from './battle-view-fixtures.js';
@@ -39,8 +39,8 @@ interface FakeStage extends BattleStage {
 	enter(cardIndex: number): void;
 	leave(cardIndex: number): void;
 	dragStart(cardIndex: number): void;
-	/** Drops a dragged card on a panel, or elsewhere for null; true when the screen took it. */
-	drop(cardIndex: number, combatantIndex: number | null): boolean;
+	/** Drops a dragged card on a panel or the synergy strip, or elsewhere for null; true when the screen took it. */
+	drop(cardIndex: number, target: DropTarget | null): boolean;
 	endTurn(): void;
 }
 
@@ -76,7 +76,7 @@ function fakeStage(): FakeStage {
 		enter: cardIndex => hand.enter(cardIndex),
 		leave: cardIndex => hand.leave(cardIndex),
 		dragStart: cardIndex => hand.dragStart(cardIndex),
-		drop: (cardIndex, combatantIndex) => hand.drop(cardIndex, combatantIndex),
+		drop: (cardIndex, target) => hand.drop(cardIndex, target),
 		endTurn: () => endTurn()
 	};
 	return stage;
@@ -275,10 +275,13 @@ test('the screen cancels targeting when a non-target panel is clicked on the sta
 
 // --- drag-to-play ---
 
+const panel = (combatantIndex: number): DropTarget => ({ kind: 'panel', combatantIndex });
+const SYNERGY_STRIP: DropTarget = { kind: 'synergy-strip' };
+
 test('dropping a dragged card on a target panel submits its action row against that target', () => {
 	const { stage, intents } = targetingSetup();
 	stage.dragStart(0);
-	assert.equal(stage.drop(0, 2), true);
+	assert.equal(stage.drop(0, panel(2)), true);
 	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }]);
 });
 
@@ -287,20 +290,33 @@ test('an untargeted card dropped on the own panel submits with no target, and el
 		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] }
 	]);
 	stage.dragStart(0);
-	assert.equal(stage.drop(0, 1), false);
+	assert.equal(stage.drop(0, panel(1)), false);
 	assert.equal(stage.drop(0, null), false);
 	assert.deepEqual(intents, []);
 	stage.dragStart(0);
-	assert.equal(stage.drop(0, 0), true);
+	assert.equal(stage.drop(0, panel(0)), true);
 	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }]);
 });
 
 test('a dragged card dropped on a non-target panel or empty space submits nothing', () => {
 	const { stage, intents } = targetingSetup();
 	stage.dragStart(0);
-	assert.equal(stage.drop(0, 0), false);
+	assert.equal(stage.drop(0, panel(0)), false);
 	assert.equal(stage.drop(0, null), false);
 	assert.deepEqual(intents, []);
+});
+
+test('dropping a dragged card on the synergy strip stages its synergy row, and returns it when that row is unplayable', () => {
+	const { stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id, catalog.cards[0]!.id]), [
+		{ cardIndex: 0, availableRows: ['action', 'synergy'], unavailableReasons: {}, targetIndices: [1] },
+		{ cardIndex: 1, availableRows: ['action'], unavailableReasons: { synergy: 'insufficient_resource' }, targetIndices: [1] }
+	]);
+	stage.dragStart(1);
+	assert.equal(stage.drop(1, SYNERGY_STRIP), false);
+	assert.deepEqual(intents, []);
+	stage.dragStart(0);
+	assert.equal(stage.drop(0, SYNERGY_STRIP), true);
+	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }]);
 });
 
 test('starting a drag cancels click-then-click targeting', () => {
@@ -319,7 +335,7 @@ test('drops are ignored while the presentation is animation-locked', () => {
 	const { screen, stage, intents } = targetingSetup();
 	screen.setLocked(true);
 	stage.dragStart(0);
-	assert.equal(stage.drop(0, 2), false);
+	assert.equal(stage.drop(0, panel(2)), false);
 	assert.deepEqual(intents, []);
 });
 

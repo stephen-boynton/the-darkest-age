@@ -17,7 +17,7 @@
 import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
-import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, setHoveredCard, setSelectedCard, startCardDrag, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, setHoveredCard, setSelectedCard, startCardDrag, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
 
 /**
  * The canvas side of the screen: draws view-model data and reports clicks.
@@ -76,11 +76,11 @@ export interface HandInput {
 	/** A drag-eligible card was lifted. */
 	dragStart(cardIndex: number): void;
 	/**
-	 * A dragged card was dropped on a combatant panel, or anywhere else for
-	 * null. Returns whether the drop played the card; if not, the stage
-	 * returns the card to its hand slot.
+	 * A dragged card was dropped on a combatant panel or the synergy strip,
+	 * or anywhere else for null. Returns whether the drop played the card; if
+	 * not, the stage returns the card to its hand slot.
 	 */
-	drop(cardIndex: number, combatantIndex: number | null): boolean;
+	drop(cardIndex: number, target: DropTarget | null): boolean;
 }
 
 /** Hand input that ignores everything, until the screen sets its handlers. */
@@ -240,9 +240,9 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	}
 
 	/** Submits the play a drop resolves to, if any; reports whether it did. */
-	function dropCard(cardIndex: number, combatantIndex: number | null): boolean {
+	function dropCard(cardIndex: number, target: DropTarget | null): boolean {
 		if (locked || !current) return false;
-		const intent = resolveCardDrop(current.validActions, cardIndex, combatantIndex, seat);
+		const intent = resolveCardDrop(current.validActions, cardIndex, target, seat);
 		if (!intent) return false;
 		submit(intent);
 		return true;

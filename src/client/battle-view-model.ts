@@ -364,16 +364,25 @@ export function startCardDrag(): TargetingTransition {
 	return { state: NOT_TARGETING, intent: null };
 }
 
+/** Where a dragged hand card is dropped: a combatant panel, or the synergy strip. */
+export type DropTarget =
+	| { kind: 'panel'; combatantIndex: number }
+	| { kind: 'synergy-strip' };
+
 /**
- * The play a dragged hand card's drop submits, or null for an invalid drop.
- * The drop location resolves the target: a panel among the card's valid
- * targets plays the action row against it, and a card with no targets plays
- * untargeted only when dropped on the seat's own panel. `combatantIndex` is
- * the panel dropped on, or null for anywhere else.
+ * The play a dragged hand card's drop submits, or null for an invalid drop
+ * (`target` null is anywhere without a destination). The drop location
+ * decides the row and target: the synergy strip stages the synergy row when
+ * it is playable; a panel among the card's valid targets plays the action row
+ * against it, and a card with no targets plays its action row untargeted
+ * only when dropped on the seat's own panel.
  */
-export function resolveCardDrop(validActions: readonly ValidAction[], cardIndex: number, combatantIndex: number | null, seat: number): PlayCardIntent | null {
+export function resolveCardDrop(validActions: readonly ValidAction[], cardIndex: number, target: DropTarget | null, seat: number): PlayCardIntent | null {
 	const action = validActions.find(a => a.cardIndex === cardIndex);
-	if (!action || !action.availableRows.includes('action') || combatantIndex === null) return null;
+	if (!action || target === null) return null;
+	if (target.kind === 'synergy-strip') return action.availableRows.includes('synergy') ? { kind: 'PLAY_CARD', cardIndex, row: 'synergy' } : null;
+	if (!action.availableRows.includes('action')) return null;
+	const { combatantIndex } = target;
 	if (action.targetIndices.length === 0) return combatantIndex === seat ? { kind: 'PLAY_CARD', cardIndex, row: 'action' } : null;
 	return action.targetIndices.includes(combatantIndex) ? { kind: 'PLAY_CARD', cardIndex, row: 'action', targetIndex: combatantIndex } : null;
 }
