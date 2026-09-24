@@ -11,9 +11,9 @@
 import Konva from 'konva';
 import type { CardRow } from '../rules/types.js';
 import { NO_HAND_INPUT, type BattleStage, type HandInput } from './battle-screen.js';
-import type { CombatantPanel, FloatEffect, HandCardState, TurnState } from './battle-view-model.js';
+import type { CombatantPanel, FloatEffect, HandCardState, SynergySlotState, TurnState } from './battle-view-model.js';
 import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
-import { fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS } from './stage-layout.js';
+import { fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
 
 const FONT = 'sans-serif';
 const TEXT = '#eee';
@@ -21,10 +21,17 @@ const MUTED = '#aaa';
 const GOLD = '#d8b24a';
 const STROKE = '#3a3a4a';
 const HOVER_STROKE = '#6a6a84';
+const PANEL_FILL = 'rgba(20, 20, 28, 0.85)';
 const CARD_FILL = '#16161d';
 const CARD_HOVER_FILL = '#20202a';
 const ROW_FILL = '#2c2c3c';
 const ROW_DISABLED_FILL = '#1c1c24';
+/** Synergy slot tint per colour; an unknown colour falls back to the plain stroke. */
+const SYNERGY_COLOURS: Record<string, { stroke: string; fill: string }> = {
+	red: { stroke: '#c0392b', fill: 'rgba(192, 57, 43, 0.22)' },
+	blue: { stroke: '#2980b9', fill: 'rgba(41, 128, 185, 0.22)' },
+	green: { stroke: '#27ae60', fill: 'rgba(39, 174, 96, 0.22)' }
+};
 const FLOAT_TONES: Record<FloatEffect['tone'], string> = { damage: '#ff6b6b', effect: '#7ad97a' };
 /** How far the card being played rises out of the hand. */
 const SELECTED_LIFT = 14;
@@ -38,7 +45,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	const chrome = new Konva.Layer({ listening: false });
 	const enemyRow = new Konva.Layer();
 	const centerPlay = new Konva.Layer();
-	const synergyStrip = new Konva.Layer();
+	const synergyStrip = new Konva.Layer({ listening: false });
 	const ownCluster = new Konva.Layer();
 	const hand = new Konva.Layer();
 	stage.add(chrome, enemyRow, centerPlay, synergyStrip, ownCluster, hand);
@@ -96,6 +103,12 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		group.getLayer()?.batchDraw();
 	}
 
+	function renderSynergyStrip(slots: readonly SynergySlotState[]): void {
+		synergyStrip.destroyChildren();
+		slots.forEach((slot, slotIndex) => synergyStrip.add(synergySlotNode(slot, synergySlotRect(slotIndex, slots.length))));
+		synergyStrip.batchDraw();
+	}
+
 	function renderHand(cards: readonly HandCardState[], inputBlocked: boolean): void {
 		hand.destroyChildren();
 		container.style.cursor = '';
@@ -118,7 +131,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		});
 	}
 
-	return { renderTurn, renderPanels, showFloat, renderHand, onClick, onHandInput };
+	return { renderTurn, renderPanels, showFloat, renderSynergyStrip, renderHand, onClick, onHandInput };
 }
 
 function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
@@ -131,7 +144,7 @@ function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
 	group.add(
 		new Konva.Rect({
 			width: rect.width, height: rect.height, cornerRadius: 8,
-			fill: 'rgba(20, 20, 28, 0.85)',
+			fill: PANEL_FILL,
 			stroke: panel.isOwn ? GOLD : STROKE, strokeWidth: panel.isOwn ? 3 : 1
 		}),
 		text({ y: 12, text: `${panel.name}${panel.isOwn ? ' (you)' : ''}`, fontSize: 18, fontStyle: 'bold' }),
@@ -139,6 +152,28 @@ function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
 		text({ y: 66, text: `Energy ${panel.energy}/${panel.maxEnergy}` }),
 		text({ y: 90, text: statuses === '' ? '' : `Status: ${statuses}`, fontSize: 14, fill: MUTED, height: 34, ellipsis: true, wrap: 'word' }),
 		text({ y: rect.height - 22, text: `deck ${panel.deckCount} · discard ${panel.discardCount}`, fontSize: 12, fill: MUTED, align: 'right' })
+	);
+	return group;
+}
+
+/** A staged slot tinted by its colour, or a dashed placeholder when empty. */
+function synergySlotNode(slot: SynergySlotState, rect: Rect): Konva.Group {
+	const group = new Konva.Group({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+	const text = (config: Konva.TextConfig): Konva.Text => new Konva.Text({
+		fontFamily: FONT, fill: TEXT, x: 10, width: rect.width - 20, align: 'center', wrap: 'none', ellipsis: true, ...config
+	});
+	if (slot.kind === 'empty') {
+		group.add(
+			new Konva.Rect({ width: rect.width, height: rect.height, cornerRadius: 6, stroke: STROKE, strokeWidth: 1, dash: [6, 4] }),
+			text({ y: 0, height: rect.height, text: '—', fontSize: 16, fill: MUTED, verticalAlign: 'middle' })
+		);
+		return group;
+	}
+	const tint = SYNERGY_COLOURS[slot.colour] ?? { stroke: STROKE, fill: PANEL_FILL };
+	group.add(
+		new Konva.Rect({ width: rect.width, height: rect.height, cornerRadius: 6, fill: tint.fill, stroke: tint.stroke, strokeWidth: 3 }),
+		text({ y: 8, text: `${slot.ownerName}: ${slot.cardName}`, fontSize: 15, fontStyle: 'bold' }),
+		text({ y: 30, text: `${slot.colour} · expires turn ${slot.expiryTurn}`, fontSize: 13, fill: MUTED })
 	);
 	return group;
 }

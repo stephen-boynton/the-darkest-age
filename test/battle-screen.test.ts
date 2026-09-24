@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createBattleScreen, type BattleScreen, type BattleStage, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
-import type { CombatantPanel, FloatEffect, HandCardState, TurnState } from '../src/client/battle-view-model.js';
+import type { CombatantPanel, FloatEffect, HandCardState, SynergySlotState, TurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
 import { cards, catalog, combatant, makeView, ownHand, viewWithHand } from './battle-view-fixtures.js';
@@ -29,6 +29,7 @@ interface FakeStage extends BattleStage {
 	turn: TurnState | null;
 	panels: readonly CombatantPanel[];
 	floats: FloatEffect[];
+	synergySlots: readonly SynergySlotState[];
 	hand: readonly HandCardState[];
 	handBlocked: boolean;
 	click(combatantIndex: number | null): void;
@@ -44,12 +45,14 @@ function fakeStage(): FakeStage {
 		turn: null,
 		panels: [],
 		floats: [],
+		synergySlots: [],
 		hand: [],
 		handBlocked: false,
 		renderTurn: turn => { stage.turn = turn; },
 		// Rendering panels redraws them from scratch, dropping any floats.
 		renderPanels: panels => { stage.panels = panels; stage.floats = []; },
 		showFloat: float => { stage.floats.push(float); },
+		renderSynergyStrip: slots => { stage.synergySlots = slots; },
 		renderHand: (cards, inputBlocked) => { stage.hand = cards; stage.handBlocked = inputBlocked; },
 		onClick: next => { handler = next; },
 		onHandInput: next => { hand = next; },
@@ -91,6 +94,17 @@ test('the turn header ticks on the stage between commits', () => {
 	const { screen, stage } = makeScreen(makeView(0));
 	screen.updateTurnTime(9_000);
 	assert.equal(stage.turn?.headerText, "Turn 2 — Hero's turn (9s left)");
+});
+
+test('a commit draws the synergy strip on the stage, staged and empty slots alike', () => {
+	const card = cards.get('ember')!;
+	const { stage } = makeScreen(makeView(0, {
+		synergySlots: [null, { cardId: card.id, ownerIndex: 1, colour: 'blue', stagedTurn: 2 }]
+	}));
+	assert.deepEqual(stage.synergySlots, [
+		{ kind: 'empty' },
+		{ kind: 'staged', ownerName: 'Goblin', cardName: card.name, colour: 'blue', expiryTurn: 3 }
+	]);
 });
 
 // --- hand ---

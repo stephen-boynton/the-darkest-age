@@ -73,6 +73,27 @@ export function panelRect(region: PanelRegion, slotCount: number): Rect {
 	};
 }
 
+const SYNERGY_SLOT_WIDTH = 260;
+const SYNERGY_SLOT_GAP = 16;
+const SYNERGY_MARGIN = 24;
+
+/**
+ * Where one synergy slot sits: slots run left-to-right in slot order, the row
+ * centred in the strip. Slots narrow evenly when too many to fit at full width.
+ */
+export function synergySlotRect(slotIndex: number, slotCount: number): Rect {
+	const area = REGIONS.synergyStrip;
+	const available = area.width - 2 * SYNERGY_MARGIN - Math.max(0, slotCount - 1) * SYNERGY_SLOT_GAP;
+	const width = Math.min(SYNERGY_SLOT_WIDTH, available / Math.max(1, slotCount));
+	const rowWidth = slotCount * width + Math.max(0, slotCount - 1) * SYNERGY_SLOT_GAP;
+	return {
+		x: area.x + (area.width - rowWidth) / 2 + slotIndex * (width + SYNERGY_SLOT_GAP),
+		y: area.y + 6,
+		width,
+		height: area.height - 12
+	};
+}
+
 export const HAND_CARD_WIDTH = 150;
 export const HAND_CARD_HEIGHT = 224;
 const HAND_CARD_GAP = 12;

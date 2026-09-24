@@ -32,9 +32,9 @@ statusLine.id = 'connection-status';
 const cardCatalog = loadContentCatalog();
 const cards = new Map(cardCatalog.cards.map(card => [card.id, card]));
 
-// Battle screen (ticket 06): the whole presentation — turn header and
-// combatant panels on the stage; synergy strip, hand with targeting, end
-// turn, and event feedback as DOM overlays. Every player intent leaves
+// Battle screen (ticket 06): the whole presentation — turn header, combatant
+// panels, synergy strip, and hand with targeting on the stage; end turn and
+// event feedback as DOM overlays. Every player intent leaves
 // through the BattleClient.
 const screen = createBattleScreen({
   doc: document,

@@ -2,10 +2,10 @@
  * Battle screen presentation (ticket 06). The full-window canvas surface is
  * composed from server-provided authoritative views only: a turn header,
  * enemy and ally panels, the synergy strip, the hand, and an end-turn
- * control. The turn header, combatant panels, and hand draw on the injected
- * `BattleStage` (Konva in the browser); the rest are DOM overlays until they
- * move onto the stage too. Effect summaries and expiry turns are read from
- * the shared canonical content catalog for rendering only.
+ * control. The turn header, combatant panels, synergy strip, and hand draw on
+ * the injected `BattleStage` (Konva in the browser); the rest are DOM overlays
+ * until they move onto the stage too. Effect summaries and expiry turns are
+ * read from the shared canonical content catalog for rendering only.
  *
  * Presentation only: no rules resolver, no session, no battle simulation.
  * Every player intent leaves through one injected callback, and the document
@@ -28,6 +28,8 @@ export interface BattleStage {
 	renderPanels(panels: readonly CombatantPanel[]): void;
 	/** Shows a float on its target panel until the next `renderPanels`. */
 	showFloat(float: FloatEffect): void;
+	/** Redraws the synergy strip from scratch, one slot per entry. */
+	renderSynergyStrip(slots: readonly SynergySlotState[]): void;
 	/**
 	 * Redraws the hand from scratch, in hand order. Unplayable rows draw
 	 * disabled; `inputBlocked` draws every row disabled.
@@ -55,7 +57,7 @@ export const NO_HAND_INPUT: HandInput = Object.freeze({ play: () => {}, enter: (
 
 export interface BattleScreenOptions {
 	doc: Document;
-	/** Where the turn header and combatant panels draw. */
+	/** Where the canvas regions draw. */
 	stage: BattleStage;
 	/** Shared canonical content, used for card names, costs, and summaries. */
 	cards: ReadonlyMap<string, CardDefinition>;
@@ -86,11 +88,6 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	root.id = 'battle-screen';
 
 	// --- static structure ---
-
-	const synergyStrip = doc.createElement('section');
-	synergyStrip.id = 'synergy-strip';
-	synergyStrip.dataset.role = 'synergy-strip';
-	root.append(synergyStrip);
 
 	const endTurn = doc.createElement('button');
 	endTurn.type = 'button';
@@ -156,7 +153,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		renderTargetingHint();
 
 		stage.renderTurn(model.turn);
-		renderSynergyStrip(model.synergySlots);
+		stage.renderSynergyStrip(model.synergySlots);
 		stage.renderPanels(model.panels);
 		renderTurnEndState(view);
 		refreshControls();
@@ -174,24 +171,6 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		note.dataset.role = 'battle-over';
 		note.textContent = view.winnerTeam === -1 ? 'Battle over — mutual defeat' : `Battle over — team ${view.winnerTeam} wins`;
 		root.append(note);
-	}
-
-	// --- synergy strip ---
-
-	function renderSynergyStrip(slots: SynergySlotState[]): void {
-		synergyStrip.replaceChildren();
-		for (const slot of slots) {
-			const slotEl = doc.createElement('div');
-			slotEl.dataset.role = 'synergy-slot';
-			if (slot.kind === 'empty') {
-				slotEl.dataset.empty = 'true';
-				slotEl.textContent = '—';
-			} else {
-				slotEl.dataset.colour = slot.colour;
-				slotEl.textContent = `${slot.ownerName}: ${slot.cardName} (${slot.colour}, expires turn ${slot.expiryTurn})`;
-			}
-			synergyStrip.append(slotEl);
-		}
 	}
 
 	// --- hand ---
