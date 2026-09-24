@@ -13,55 +13,13 @@
         position: fixed;
         inset: 0;
       }
-      /* DOM overlays above the stage: only the overlays themselves take
-         clicks, so the stage underneath receives the rest. */
-      #battle-screen {
-        position: fixed;
-        inset: 0;
-        z-index: 1;
-        pointer-events: none;
-        color: #eee;
-        font-family: sans-serif;
-      }
-      #battle-screen > * {
-        pointer-events: auto;
-      }
       #connection-status {
         position: fixed;
-        z-index: 2;
+        z-index: 1;
         top: 4px;
         left: 8px;
         margin: 0;
         color: #aaa;
-      }
-      [data-role="end-turn"] {
-        position: fixed;
-        right: 16px;
-        bottom: 16px;
-        padding: 10px 18px;
-        font-size: 16px;
-      }
-      #event-log {
-        position: fixed;
-        left: 8px;
-        bottom: 140px;
-        max-height: 30vh;
-        overflow: hidden;
-        font-size: 11px;
-        color: #ccc;
-        margin: 0;
-        padding-left: 18px;
-      }
-      [data-role="targeting-hint"],
-      [data-role="battle-over"] {
-        position: fixed;
-        top: 38%;
-        left: 50%;
-        transform: translateX(-50%);
-        margin: 0;
-        text-align: center;
-        color: #d8b24a;
-        font-weight: bold;
       }
     </style>
   </head>

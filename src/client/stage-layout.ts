@@ -49,6 +49,18 @@ export const REGIONS = {
 	hand: { x: 0, y: 664, width: LOGICAL_WIDTH, height: 236 }
 } as const satisfies Record<string, Rect>;
 
+/**
+ * The chrome, anchored to the stage's corners clear of the regions' rows:
+ * end turn bottom-right, the event log bottom-left beside the own cluster and
+ * hand, and the notice (targeting hint, battle-over note) across the center
+ * play area.
+ */
+export const CHROME = {
+	endTurn: { x: LOGICAL_WIDTH - 16 - 200, y: LOGICAL_HEIGHT - 16 - 56, width: 200, height: 56 },
+	eventLog: { x: 16, y: REGIONS.ownCluster.y, width: 240, height: LOGICAL_HEIGHT - 16 - REGIONS.ownCluster.y },
+	notice: { x: 0, y: REGIONS.centerPlay.y + (REGIONS.centerPlay.height - 36) / 2, width: LOGICAL_WIDTH, height: 36 }
+} as const satisfies Record<string, Rect>;
+
 export const MAX_ENEMY_SLOTS = 4;
 const PANEL_WIDTH = 300;
 const PANEL_GAP = 24;
@@ -114,12 +126,13 @@ export function synergySlotRect(slotIndex: number, slotCount: number): Rect {
 export const HAND_CARD_WIDTH = 150;
 export const HAND_CARD_HEIGHT = 224;
 const HAND_CARD_GAP = 12;
-const HAND_MARGIN = 24;
+/** Keeps the hand clear of the event log and end-turn corners. */
+const HAND_MARGIN = Math.max(CHROME.eventLog.x + CHROME.eventLog.width, LOGICAL_WIDTH - CHROME.endTurn.x) + 14;
 
 /**
  * Where one hand card sits: cards run left-to-right in hand order, the row
- * centred along the bottom edge. A hand too wide for the region overlaps its
- * cards evenly rather than overflowing.
+ * centred along the bottom edge between the chrome corners. A hand too wide
+ * for that span overlaps its cards evenly rather than overflowing.
  */
 export function handCardRect(cardIndex: number, cardCount: number): Rect {
 	const area = REGIONS.hand;

@@ -1,24 +1,21 @@
-// Ticket 06: full canvas battle presentation — headless DOM component tests
+// Ticket 06: full canvas battle presentation — headless component tests
 // for the battle screen (hand input, targeting, end turn, event feedback,
 // animation locking). Pure view-model coverage lives in
 // battle-view-model.test.ts and card art loading in card-image.test.ts; these
 // tests only construct the screen.
 //
-// The screen is a pure presentation component over server-provided views: the
-// document is injected (jsdom) so tests run under node:test, every intent
-// leaves through one injected callback, and the Konva stage sits behind the
-// injected stage port — a fake here, since Konva cannot render under jsdom.
+// The screen is a pure presentation component over server-provided views that
+// owns no DOM: everything it shows goes through the injected stage port — a
+// fake here, since Konva cannot render under node — and every intent leaves
+// through one injected callback.
 // No rules resolver, no sockets, no invented battle state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
-import { createBattleScreen, type BattleScreen, type BattleStage, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
+import { createBattleScreen, type BattleScreen, type BattleStage, type ChromeState, type HandBlock, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
 import type { CenterPlaySlot, CombatantPanel, FloatEffect, HandCardState, SynergySlotState, TurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
 import { cards, catalog, combatant, makeView, ownHand, viewWithHand } from './battle-view-fixtures.js';
-
-const doc = new JSDOM().window.document;
 
 /**
  * Records what the screen draws on the stage; `click`, `play`, `enter` and
@@ -34,16 +31,20 @@ interface FakeStage extends BattleStage {
 	/** How many times the center play area was drawn. */
 	centerPlayDraws: number;
 	hand: readonly HandCardState[];
-	handBlocked: boolean;
+	handBlock: HandBlock;
+	chrome: ChromeState | null;
+	eventLog: readonly string[];
 	click(combatantIndex: number | null): void;
 	play(cardIndex: number, row: CardRow): void;
 	enter(cardIndex: number): void;
 	leave(cardIndex: number): void;
+	endTurn(): void;
 }
 
 function fakeStage(): FakeStage {
 	let handler: (combatantIndex: number | null) => void = () => {};
 	let hand: HandInput = NO_HAND_INPUT;
+	let endTurn = () => {};
 	const stage: FakeStage = {
 		turn: null,
 		panels: [],
@@ -52,27 +53,32 @@ function fakeStage(): FakeStage {
 		centerPlay: [],
 		centerPlayDraws: 0,
 		hand: [],
-		handBlocked: false,
+		handBlock: 'open',
+		chrome: null,
+		eventLog: [],
 		renderTurn: turn => { stage.turn = turn; },
 		// Rendering panels redraws them from scratch, dropping any floats.
 		renderPanels: panels => { stage.panels = panels; stage.floats = []; },
 		showFloat: float => { stage.floats.push(float); },
 		renderSynergyStrip: slots => { stage.synergySlots = slots; },
 		renderCenterPlay: slots => { stage.centerPlay = slots; stage.centerPlayDraws++; },
-		renderHand: (cards, inputBlocked) => { stage.hand = cards; stage.handBlocked = inputBlocked; },
+		renderHand: (cards, block) => { stage.hand = cards; stage.handBlock = block; },
 		onClick: next => { handler = next; },
 		onHandInput: next => { hand = next; },
+		renderChrome: chrome => { stage.chrome = chrome; },
+		renderEventLog: lines => { stage.eventLog = lines; },
+		onEndTurn: next => { endTurn = next; },
 		click: combatantIndex => handler(combatantIndex),
 		play: (cardIndex, row) => hand.play(cardIndex, row),
 		enter: cardIndex => hand.enter(cardIndex),
-		leave: cardIndex => hand.leave(cardIndex)
+		leave: cardIndex => hand.leave(cardIndex),
+		endTurn: () => endTurn()
 	};
 	return stage;
 }
 
 interface Harness {
 	screen: BattleScreen;
-	root: HTMLElement;
 	stage: FakeStage;
 	intents: Intent[];
 }
@@ -81,11 +87,11 @@ function makeScreen(view: BattleView, validActions: ValidAction[] = []): Harness
 	const intents: Intent[] = [];
 	const stage = fakeStage();
 	const screen = createBattleScreen({
-		doc, cards, stage,
+		cards, stage,
 		onIntent: intent => intents.push(intent)
 	});
 	screen.commit(view, validActions, 45_000, 0);
-	return { screen, root: screen.root, stage, intents };
+	return { screen, stage, intents };
 }
 
 // --- stage ---
@@ -154,7 +160,7 @@ test('a commit draws the hand on the stage in hand order with names, summaries, 
 	assert.deepEqual(stage.hand[1]!.rows.action, { cost: first!.actionCost, playable: true, disabledReason: null });
 	assert.equal(stage.hand[1]!.rows.synergy.playable, false);
 	assert.equal(stage.hand[0]!.rows.action.playable, false);
-	assert.equal(stage.handBlocked, false);
+	assert.equal(stage.handBlock, 'open');
 });
 
 test('playing a single-target row on the stage submits the intent straight away', () => {
@@ -186,6 +192,14 @@ test('pointer enter and leave on a hand card redraw it hovered and unhovered', (
 	assert.deepEqual(stage.hand.map(card => card.hovered), [false, false]);
 });
 
+test('a hovered hand card still unhovers when the pointer leaves it while locked', () => {
+	const { screen, stage } = makeScreen(viewWithHand([catalog.cards[0]!.id]));
+	stage.enter(0);
+	screen.setLocked(true);
+	stage.leave(0);
+	assert.equal(stage.hand[0]!.hovered, false);
+});
+
 // --- targeting ---
 
 const targetingCardIndex = () => {
@@ -211,23 +225,25 @@ function targetingSetup(): Harness {
 }
 
 test('the screen shows the targeting hint and submits the target panel clicked on the stage', () => {
-	const { screen, root, stage, intents } = targetingSetup();
+	const { screen, stage, intents } = targetingSetup();
+	assert.equal(stage.chrome?.notice, null);
 	stage.play(0, 'action');
 	assert.equal(screen.isTargeting(), true);
-	assert.notEqual(root.querySelector('[data-role="targeting-hint"]'), null);
+	assert.equal(stage.chrome?.notice, 'Choose a target (tap elsewhere to cancel)');
 	stage.click(2);
 	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }]);
 	assert.equal(screen.isTargeting(), false);
-	assert.equal(root.querySelector('[data-role="targeting-hint"]'), null);
+	assert.equal(stage.chrome?.notice, null);
 	// Controls stay disabled until the server's answer commits.
-	assert.equal(stage.handBlocked, true);
+	assert.equal(stage.handBlock, 'targeting');
+	assert.equal(stage.chrome?.endTurnEnabled, false);
 });
 
 test('the card being played is drawn selected while targeting, and hand input is blocked', () => {
 	const { stage, intents } = targetingSetup();
 	stage.play(0, 'action');
 	assert.equal(stage.hand[0]!.selected, true);
-	assert.equal(stage.handBlocked, true);
+	assert.equal(stage.handBlock, 'targeting');
 	stage.play(0, 'action');
 	assert.deepEqual(intents, []);
 	stage.click(null);
@@ -239,60 +255,92 @@ test('the screen cancels targeting when the stage is clicked away from any panel
 	stage.play(0, 'action');
 	stage.click(null);
 	assert.equal(screen.isTargeting(), false);
-	assert.equal(stage.handBlocked, false);
-	assert.deepEqual(intents, []);
-});
-
-test('the screen cancels targeting when a DOM overlay outside the hand is clicked', () => {
-	const { screen, root, stage, intents } = targetingSetup();
-	stage.play(0, 'action');
-	root.dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
-	assert.equal(screen.isTargeting(), false);
+	assert.equal(stage.handBlock, 'open');
 	assert.deepEqual(intents, []);
 });
 
 test('the screen cancels targeting when a non-target panel is clicked on the stage', () => {
-	const { screen, root, stage, intents } = targetingSetup();
+	const { screen, stage, intents } = targetingSetup();
 	stage.play(0, 'action');
 	stage.click(0);
 	assert.equal(screen.isTargeting(), false);
-	assert.equal(root.querySelector('[data-role="targeting-hint"]'), null);
+	assert.equal(stage.chrome?.notice, null);
 	assert.deepEqual(intents, []);
+});
+
+test('the stage shows who won once the battle is over, and nothing while it runs', () => {
+	const { screen, stage } = makeScreen(makeView(0, { winnerTeam: 0 }));
+	assert.equal(stage.chrome?.notice, 'Battle over — team 0 wins');
+	screen.commit(makeView(0, { winnerTeam: -1 }), [], null, 0);
+	assert.equal(stage.chrome?.notice, 'Battle over — mutual defeat');
+	screen.commit(makeView(0), [], null, 0);
+	assert.equal(stage.chrome?.notice, null);
 });
 
 // --- end turn ---
 
-test('end-turn control submits the authoritative end-turn intent', () => {
-	const { root, intents } = makeScreen(makeView(0));
-	root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.click();
+test('the end-turn control on the stage is enabled on your turn and submits the end-turn intent', () => {
+	const { stage, intents } = makeScreen(makeView(0));
+	assert.equal(stage.chrome?.endTurnEnabled, true);
+	stage.endTurn();
 	assert.deepEqual(intents, [{ kind: 'END_TURN' }]);
+});
+
+test('the end-turn control submits once and stays disabled until the next commit', () => {
+	const { screen, stage, intents } = makeScreen(makeView(0));
+	stage.endTurn();
+	stage.endTurn();
+	assert.deepEqual(intents, [{ kind: 'END_TURN' }]);
+	assert.equal(stage.chrome?.endTurnEnabled, false);
+	screen.commit(makeView(0), [], null, 0);
+	assert.equal(stage.chrome?.endTurnEnabled, true);
+});
+
+test('the end-turn control is disabled and ignores clicks when the turn cannot be ended', () => {
+	const { stage, intents } = makeScreen(makeView(0, { activeIndex: 1 }));
+	assert.equal(stage.chrome?.endTurnEnabled, false);
+	stage.endTurn();
+	assert.deepEqual(intents, []);
 });
 
 // --- event feedback ---
 
 test('the screen renders emitted log entries and stage floats, and clears floats on the next commit', () => {
-	const { screen, root, stage } = makeScreen(makeView(0));
+	const { screen, stage } = makeScreen(makeView(0));
 	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 3 });
-	assert.equal(root.querySelector('[data-role="event-log"]')!.textContent, '#3.0 DamageDealt (7)');
+	assert.deepEqual(stage.eventLog, ['#3.0 DamageDealt (7)']);
 	assert.deepEqual(stage.floats.map(float => [float.target.index, float.tone, float.text]), [[0, 'damage', '-5']]);
 	screen.commit(makeView(0), [], null, 0);
 	assert.deepEqual(stage.floats, []);
 });
 
+test('the event log on the stage keeps only the 50 most recent entries', () => {
+	const { screen, stage } = makeScreen(makeView(0));
+	for (let index = 0; index < 52; index++) {
+		screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 1, blocked: 0 }, index, batchIndex: 0 });
+	}
+	assert.equal(stage.eventLog.length, 50);
+	assert.equal(stage.eventLog[0], '#0.2 DamageDealt (1)');
+	assert.equal(stage.eventLog[49], '#0.51 DamageDealt (1)');
+});
+
 // --- animation locking ---
 
-test('input is ignored while the presentation is animation-locked', () => {
-	const { screen, root, stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
+test('the hand draws locked and every input is ignored while the presentation is animation-locked', () => {
+	const { screen, stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
 		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1] }
 	]);
 	screen.setLocked(true);
-	root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.click();
+	assert.equal(stage.handBlock, 'locked');
+	assert.equal(stage.chrome?.endTurnEnabled, false);
+	stage.endTurn();
 	stage.play(0, 'action');
+	stage.enter(0);
 	assert.deepEqual(intents, []);
-	assert.equal(root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.disabled, true);
-	assert.equal(stage.handBlocked, true);
+	assert.equal(stage.hand[0]!.hovered, false);
 	screen.setLocked(false);
-	assert.equal(stage.handBlocked, false);
-	root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.click();
+	assert.equal(stage.handBlock, 'open');
+	assert.equal(stage.chrome?.endTurnEnabled, true);
+	stage.endTurn();
 	assert.deepEqual(intents, [{ kind: 'END_TURN' }]);
 });

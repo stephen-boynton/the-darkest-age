@@ -1,4 +1,4 @@
-// Shared server-view fixtures for the battle view-model tests and the DOM
+// Shared server-view fixtures for the battle view-model tests and the
 // battle-screen tests. Deliberately imports nothing from the battle screen, so
 // the view-model tests keep loading whatever the screen comes to depend on.
 import { loadContentCatalog } from '../src/content/catalog.js';

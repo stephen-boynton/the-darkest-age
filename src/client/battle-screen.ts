@@ -2,15 +2,14 @@
  * Battle screen presentation (ticket 06). The full-window canvas surface is
  * composed from server-provided authoritative views only: a turn header,
  * enemy and ally panels, the center play area, the synergy strip, the hand,
- * and an end-turn control. The turn header, combatant panels, center play
- * area, synergy strip, and hand draw on the injected `BattleStage` (Konva in
- * the browser); the rest are DOM overlays
- * until they move onto the stage too. Effect summaries and expiry turns are
- * read from the shared canonical content catalog for rendering only.
+ * and the chrome (end-turn control, event log, targeting hint, battle-over
+ * note), all drawn on the injected `BattleStage` (Konva in the browser).
+ * Effect summaries and expiry turns are read from the shared canonical
+ * content catalog for rendering only.
  *
  * Presentation only: no rules resolver, no session, no battle simulation.
- * Every player intent leaves through one injected callback, and the document
- * is injected so component tests run headless under node:test with jsdom.
+ * Every player intent leaves through one injected callback, and the stage is
+ * injected so component tests run headless under node:test with a fake.
  * Input is ignored while the event-batch animator holds the presentation
  * lock; event playback drives the event log, floating damage numbers, and
  * the center play area's last played cards.
@@ -36,9 +35,9 @@ export interface BattleStage {
 	renderCenterPlay(slots: readonly CenterPlaySlot[]): void;
 	/**
 	 * Redraws the hand from scratch, in hand order. Unplayable rows draw
-	 * disabled; `inputBlocked` draws every row disabled.
+	 * disabled; a blocked hand draws every row disabled.
 	 */
-	renderHand(hand: readonly HandCardState[], inputBlocked: boolean): void;
+	renderHand(hand: readonly HandCardState[], block: HandBlock): void;
 	/**
 	 * Sets the one handler for stage clicks outside the hand: the combatant
 	 * panel hit, or null for anywhere else.
@@ -46,7 +45,27 @@ export interface BattleStage {
 	onClick(handler: (combatantIndex: number | null) => void): void;
 	/** Sets the handlers for hand input: row clicks and pointer movement over cards. */
 	onHandInput(handlers: HandInput): void;
+	/** Redraws the chrome: the end-turn control and the notice. */
+	renderChrome(chrome: ChromeState): void;
+	/** Redraws the event log, oldest entry first. */
+	renderEventLog(lines: readonly string[]): void;
+	/** Sets the one handler for end-turn clicks, whether or not it is drawn enabled. */
+	onEndTurn(handler: () => void): void;
 }
+
+/** What the stage's chrome shows. */
+export interface ChromeState {
+	endTurnEnabled: boolean;
+	/** The targeting hint or battle-over note, if either shows. */
+	notice: string | null;
+}
+
+/**
+ * Why the hand takes no input: `open` takes input, `targeting` waits for a
+ * target (and, once one is chosen, for the next commit), `locked` waits for
+ * the event-batch animation to finish.
+ */
+export type HandBlock = 'open' | 'targeting' | 'locked';
 
 /** Hand input the stage reports, keyed by hand card index. */
 export interface HandInput {
@@ -60,8 +79,7 @@ export interface HandInput {
 export const NO_HAND_INPUT: HandInput = Object.freeze({ play: () => {}, enter: () => {}, leave: () => {} });
 
 export interface BattleScreenOptions {
-	doc: Document;
-	/** Where the canvas regions draw. */
+	/** Where the whole screen draws. */
 	stage: BattleStage;
 	/** Shared canonical content, used for card names, costs, and summaries. */
 	cards: ReadonlyMap<string, CardDefinition>;
@@ -70,11 +88,9 @@ export interface BattleScreenOptions {
 }
 
 export interface BattleScreen {
-	/** The screen's top-level element; the host appends it to the page. */
-	root: HTMLElement;
 	/** Commits one authoritative update after the animator finished its batch. */
 	commit(view: BattleView, validActions: readonly ValidAction[], turnMsRemaining: number | null, seat: number): void;
-	/** Renders one playing event: log line plus floating damage/effect numbers. */
+	/** Renders one playing event: log line, floating damage/effect numbers, and the center play area. */
 	showEvent(played: PlayedEvent): void;
 	/** Ticks the header's remaining turn time between commits (presentation only). */
 	updateTurnTime(msRemaining: number | null): void;
@@ -85,25 +101,13 @@ export interface BattleScreen {
 	cancelTargeting(): void;
 }
 
+/** How many of the most recent event log entries the screen keeps. */
+const EVENT_LOG_LIMIT = 50;
+
+const TARGETING_HINT = 'Choose a target (tap elsewhere to cancel)';
+
 export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
-	const { doc, stage, cards, onIntent } = options;
-
-	const root = doc.createElement('div');
-	root.id = 'battle-screen';
-
-	// --- static structure ---
-
-	const endTurn = doc.createElement('button');
-	endTurn.type = 'button';
-	endTurn.dataset.role = 'end-turn';
-	endTurn.textContent = 'End Turn';
-	endTurn.disabled = true;
-	root.append(endTurn);
-
-	const eventLog = doc.createElement('ol');
-	eventLog.id = 'event-log';
-	eventLog.dataset.role = 'event-log';
-	root.append(eventLog);
+	const { stage, cards, onIntent } = options;
 
 	// --- mutable screen state ---
 
@@ -112,6 +116,15 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	let targeting: TargetingState = NOT_TARGETING;
 	let lastPlayedCards = NO_LAST_PLAYED_CARDS;
 	let handInteraction: HandInteraction = NO_HAND_INTERACTION;
+	let eventLogLines: readonly string[] = [];
+	/** As last drawn: a submitted intent leaves it until the next commit. */
+	let endTurnEnabled = false;
+
+	let current: {
+		view: BattleView;
+		validActions: readonly ValidAction[];
+		model: BattleViewModel;
+	} | null = null;
 
 	/** Hand rows and end turn take no input while locked or targeting. */
 	function inputBlocked(): boolean {
@@ -120,15 +133,21 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	/** Redraws every interactive control, disabled while blocked or not actionable. */
 	function refreshControls(): void {
-		endTurn.disabled = inputBlocked() || !current?.model.turn.canEndTurn;
+		endTurnEnabled = !inputBlocked() && !!current?.model.turn.canEndTurn;
+		renderChrome();
 		renderHand();
 	}
 
-	let current: {
-		view: BattleView;
-		validActions: readonly ValidAction[];
-		model: BattleViewModel;
-	} | null = null;
+	/** The battle-over note shows over the targeting hint. */
+	function renderChrome(): void {
+		stage.renderChrome({ endTurnEnabled, notice: battleOverNote() ?? (targeting.isTargeting ? TARGETING_HINT : null) });
+	}
+
+	function battleOverNote(): string | null {
+		const winnerTeam = current?.view.winnerTeam ?? null;
+		if (winnerTeam === null) return null;
+		return winnerTeam === -1 ? 'Battle over — mutual defeat' : `Battle over — team ${winnerTeam} wins`;
+	}
 
 	function handRow(cardIndex: number, row: CardRow): HandRowState | undefined {
 		return current?.model.hand[cardIndex]?.rows[row];
@@ -154,38 +173,32 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, cards, validActions, handInteraction });
 		current = { view, validActions, model };
 		targeting = NOT_TARGETING;
-		renderTargetingHint();
 
 		stage.renderTurn(model.turn);
 		stage.renderCenterPlay(model.centerPlay);
 		stage.renderSynergyStrip(model.synergySlots);
 		stage.renderPanels(model.panels);
-		renderTurnEndState(view);
 		refreshControls();
-	}
-
-	/** Battle-over projection: when the battle ended, only the outcome shows. */
-	function renderTurnEndState(view: BattleView): void {
-		const existing = root.querySelector('[data-role="battle-over"]');
-		if (view.winnerTeam === null) {
-			existing?.remove();
-			return;
-		}
-		if (existing) return;
-		const note = doc.createElement('p');
-		note.dataset.role = 'battle-over';
-		note.textContent = view.winnerTeam === -1 ? 'Battle over — mutual defeat' : `Battle over — team ${view.winnerTeam} wins`;
-		root.append(note);
 	}
 
 	// --- hand ---
 
 	function renderHand(): void {
-		stage.renderHand(current?.model.hand ?? [], inputBlocked());
+		stage.renderHand(current?.model.hand ?? [], handBlock());
 	}
 
-	/** Redraws only on a real change: a redraw re-fires pointer enter on the new nodes. */
+	function handBlock(): HandBlock {
+		if (locked) return 'locked';
+		return targeting.isTargeting ? 'targeting' : 'open';
+	}
+
+	/**
+	 * Redraws only on a real change: a redraw re-fires pointer enter on the new
+	 * nodes. Hovering is input too, so it is ignored while locked; unhovering
+	 * is not, or a card left during an animation would stay highlighted.
+	 */
 	function hoverCard(cardIndex: number | null): void {
+		if (locked && cardIndex !== null) return;
 		if (updateHandInteraction(setHoveredCard(handInteraction, cardIndex))) renderHand();
 	}
 
@@ -205,22 +218,12 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	function applyTargeting({ state, intent }: TargetingTransition): void {
 		targeting = state;
 		updateHandInteraction(setSelectedCard(handInteraction, state.isTargeting ? state.cardIndex : null));
-		renderTargetingHint();
-		if (intent) submit(intent);
-		else refreshControls();
-	}
-
-	function renderTargetingHint(): void {
-		const existing = root.querySelector('[data-role="targeting-hint"]');
-		if (!targeting.isTargeting) {
-			existing?.remove();
-			return;
+		if (intent) {
+			renderChrome();
+			submit(intent);
+		} else {
+			refreshControls();
 		}
-		if (existing) return;
-		const hint = doc.createElement('p');
-		hint.dataset.role = 'targeting-hint';
-		hint.textContent = 'Choose a target (tap elsewhere to cancel)';
-		root.append(hint);
 	}
 
 	function cancelTargeting(): void {
@@ -247,10 +250,8 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		}
 		for (const effect of computeVisualEffects(played, current?.model.panels ?? [])) {
 			if (effect.kind === 'log') {
-				const item = doc.createElement('li');
-				item.textContent = effect.text;
-				eventLog.append(item);
-				while (eventLog.children.length > 50) eventLog.firstChild?.remove();
+				eventLogLines = [...eventLogLines, effect.text].slice(-EVENT_LOG_LIMIT);
+				stage.renderEventLog(eventLogLines);
 			} else {
 				stage.showFloat(effect);
 			}
@@ -278,7 +279,6 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		if (!targeting.isTargeting) return;
 		applyTargeting(combatantIndex === null ? { state: NOT_TARGETING, intent: null } : chooseTarget(targeting, combatantIndex));
 	});
-	root.addEventListener('click', cancelTargeting);
 	stage.onHandInput({
 		play: selectCard,
 		enter: cardIndex => hoverCard(cardIndex),
@@ -286,8 +286,13 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 			if (handInteraction.hoveredIndex === cardIndex) hoverCard(null);
 		}
 	});
+	stage.onEndTurn(() => {
+		if (!endTurnEnabled) return;
+		// One end turn per commit: the control stays disabled until the server answers.
+		endTurnEnabled = false;
+		renderChrome();
+		submit({ kind: 'END_TURN' });
+	});
 
-	endTurn.addEventListener('click', () => submit({ kind: 'END_TURN' }));
-
-	return { root, commit, showEvent, updateTurnTime, setLocked, isTargeting: () => targeting.isTargeting, cancelTargeting };
+	return { commit, showEvent, updateTurnTime, setLocked, isTargeting: () => targeting.isTargeting, cancelTargeting };
 }

@@ -1,19 +1,19 @@
 /**
  * Konva rendering of the battle stage (battle-screen-konva-rendering epic).
  * A `Konva.Stage` at the fixed logical resolution from `stage-layout.ts`,
- * scaled to fit the window and refitted on resize, with one layer per region
- * plus a chrome layer. Maps view-model data onto nodes and reports clicks;
- * every state decision stays with the battle screen.
+ * scaled to fit the window and refitted on resize, with a backdrop layer, one
+ * layer per region, and a chrome layer on top. Maps view-model data onto
+ * nodes and reports clicks; every state decision stays with the battle screen.
  *
  * Deliberately not unit-tested (Konva cannot render under jsdom without a
  * native canvas binding); the data it draws is covered by the view-model tests.
  */
 import Konva from 'konva';
 import type { CardRow } from '../rules/types.js';
-import { NO_HAND_INPUT, type BattleStage, type HandInput } from './battle-screen.js';
+import { NO_HAND_INPUT, type BattleStage, type ChromeState, type HandBlock, type HandInput } from './battle-screen.js';
 import type { CenterPlaySlot, CombatantPanel, FloatEffect, HandCardState, SynergySlotState, TurnState } from './battle-view-model.js';
 import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
-import { centerPlaySlotRect, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
+import { centerPlaySlotRect, CHROME, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
 
 const FONT = 'sans-serif';
 const TEXT = '#eee';
@@ -26,6 +26,9 @@ const CARD_FILL = '#16161d';
 const CARD_HOVER_FILL = '#20202a';
 const ROW_FILL = '#2c2c3c';
 const ROW_DISABLED_FILL = '#1c1c24';
+const ROW_HOVER_FILL = '#3c3c50';
+/** How faint a control draws while disabled. */
+const DISABLED_OPACITY = 0.4;
 /** Synergy slot tint per colour; an unknown colour falls back to the plain stroke. */
 const SYNERGY_COLOURS: Record<string, { stroke: string; fill: string }> = {
 	red: { stroke: '#c0392b', fill: 'rgba(192, 57, 43, 0.22)' },
@@ -37,25 +40,46 @@ const FLOAT_TONES: Record<FloatEffect['tone'], string> = { damage: '#ff6b6b', ef
 const SELECTED_LIFT = 14;
 const HAND_ROW_WIDTH = HAND_CARD_WIDTH - 12;
 const HAND_ROW_HEIGHT = 22;
+/** The whole hand fades while animation-locked. */
+const LOCKED_HAND_OPACITY = 0.55;
+const EVENT_LOG_FONT_SIZE = 12;
+const EVENT_LOG_LINE_HEIGHT = 1.3;
+/** How many log entries fit the log's corner; older entries scroll off the top. */
+const EVENT_LOG_VISIBLE_LINES = Math.floor(CHROME.eventLog.height / (EVENT_LOG_FONT_SIZE * EVENT_LOG_LINE_HEIGHT));
 
 export function createKonvaBattleStage(container: HTMLDivElement, win: Window): BattleStage {
 	const stage = new Konva.Stage({ container, width: win.innerWidth, height: win.innerHeight });
 
-	// Bottom to top: chrome (backdrop + header), then the five regions.
-	const chrome = new Konva.Layer({ listening: false });
+	// Bottom to top: backdrop (with the header), the five regions, then the
+	// chrome (end turn, event log, notice) over everything.
+	const backdrop = new Konva.Layer({ listening: false });
 	const enemyRow = new Konva.Layer();
 	const centerPlay = new Konva.Layer({ listening: false });
 	const synergyStrip = new Konva.Layer({ listening: false });
 	const ownCluster = new Konva.Layer();
 	const hand = new Konva.Layer();
-	stage.add(chrome, enemyRow, centerPlay, synergyStrip, ownCluster, hand);
+	const chrome = new Konva.Layer();
+	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, hand, chrome);
 
-	chrome.add(new Konva.Rect({ x: 0, y: 0, width: LOGICAL_WIDTH, height: LOGICAL_HEIGHT, fill: '#0b0b10' }));
+	backdrop.add(new Konva.Rect({ x: 0, y: 0, width: LOGICAL_WIDTH, height: LOGICAL_HEIGHT, fill: '#0b0b10' }));
 	const header = new Konva.Text({
 		...REGIONS.header, text: '', fontFamily: FONT, fontSize: 20, fontStyle: 'bold',
 		fill: TEXT, align: 'center', verticalAlign: 'middle'
 	});
-	chrome.add(header);
+	backdrop.add(header);
+
+	let endTurnHandler = (): void => {};
+	const endTurn = endTurnNode(container, () => endTurnHandler());
+	const eventLog = new Konva.Text({
+		...CHROME.eventLog, text: '', fontFamily: FONT, fontSize: EVENT_LOG_FONT_SIZE, lineHeight: EVENT_LOG_LINE_HEIGHT,
+		fill: MUTED, verticalAlign: 'bottom', wrap: 'none', ellipsis: true, listening: false
+	});
+	const notice = new Konva.Label({ y: CHROME.notice.y, visible: false, listening: false });
+	notice.add(
+		new Konva.Tag({ fill: PANEL_FILL, stroke: GOLD, strokeWidth: 1, cornerRadius: 6 }),
+		new Konva.Text({ text: '', height: CHROME.notice.height, padding: 9, fontFamily: FONT, fontSize: 18, fontStyle: 'bold', fill: GOLD, verticalAlign: 'middle' })
+	);
+	chrome.add(endTurn.group, eventLog, notice);
 
 	function fit(): void {
 		const { scale, offsetX, offsetY } = fitStage(win.innerWidth, win.innerHeight);
@@ -115,12 +139,30 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		synergyStrip.batchDraw();
 	}
 
-	function renderHand(cards: readonly HandCardState[], inputBlocked: boolean): void {
+	function renderHand(cards: readonly HandCardState[], block: HandBlock): void {
 		hand.destroyChildren();
-		container.style.cursor = '';
-		const draw: HandDraw = { cardCount: cards.length, inputBlocked, cardArt, input: handInput, container };
+		if (!endTurn.isHovered()) container.style.cursor = '';
+		hand.opacity(block === 'locked' ? LOCKED_HAND_OPACITY : 1);
+		const draw: HandDraw = { cardCount: cards.length, inputBlocked: block !== 'open', cardArt, input: handInput, container };
 		for (const card of cards) hand.add(handCardNode(card, draw));
 		hand.batchDraw();
+	}
+
+	function renderChrome(state: ChromeState): void {
+		endTurn.setEnabled(state.endTurnEnabled);
+		notice.visible(state.notice !== null);
+		notice.getText().text(state.notice ?? '');
+		notice.x((CHROME.notice.width - notice.width()) / 2);
+		chrome.batchDraw();
+	}
+
+	function renderEventLog(lines: readonly string[]): void {
+		eventLog.text(lines.slice(-EVENT_LOG_VISIBLE_LINES).join('\n'));
+		chrome.batchDraw();
+	}
+
+	function onEndTurn(handler: () => void): void {
+		endTurnHandler = handler;
 	}
 
 	function onHandInput(handlers: HandInput): void {
@@ -137,7 +179,54 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		});
 	}
 
-	return { renderTurn, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput };
+	return { renderTurn, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn };
+}
+
+interface EndTurnNode {
+	group: Konva.Group;
+	setEnabled(enabled: boolean): void;
+	/** Whether the pointer rests on it, so it owns the container's cursor. */
+	isHovered(): boolean;
+}
+
+/**
+ * The end-turn control, built once and restyled in place so its pointer
+ * handlers survive redraws. Clicks always report; the screen decides whether
+ * they count.
+ */
+function endTurnNode(container: HTMLDivElement, click: () => void): EndTurnNode {
+	const { x, y, width, height } = CHROME.endTurn;
+	const group = new Konva.Group({ x, y, width, height });
+	const button = new Konva.Rect({ width, height, cornerRadius: 8, stroke: GOLD, strokeWidth: 2 });
+	group.add(
+		button,
+		new Konva.Text({ width, height, text: 'End Turn', fontFamily: FONT, fontSize: 20, fontStyle: 'bold', fill: TEXT, align: 'center', verticalAlign: 'middle', listening: false })
+	);
+	let enabled = false;
+	let hovered = false;
+	const restyle = (): void => {
+		group.opacity(enabled ? 1 : DISABLED_OPACITY);
+		button.fill(enabled ? (hovered ? ROW_HOVER_FILL : ROW_FILL) : ROW_DISABLED_FILL);
+		if (hovered) container.style.cursor = enabled ? 'pointer' : '';
+	};
+	const hover = (next: boolean): void => {
+		hovered = next;
+		if (!hovered) container.style.cursor = '';
+		restyle();
+		group.getLayer()?.batchDraw();
+	};
+	group.on('click tap', click);
+	group.on('mouseenter', () => hover(true));
+	group.on('mouseleave', () => hover(false));
+	restyle();
+	return {
+		group,
+		setEnabled(next) {
+			enabled = next;
+			restyle();
+		},
+		isHovered: () => hovered
+	};
 }
 
 function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
@@ -247,7 +336,7 @@ function rowNode(card: HandCardState, row: CardRow, y: number, draw: HandDraw): 
 	const state = card.rows[row];
 	const enabled = state.playable && !draw.inputBlocked;
 	const width = HAND_ROW_WIDTH;
-	const group = new Konva.Group({ x: 6, y, width, height: HAND_ROW_HEIGHT, opacity: enabled ? 1 : 0.4 });
+	const group = new Konva.Group({ x: 6, y, width, height: HAND_ROW_HEIGHT, opacity: enabled ? 1 : DISABLED_OPACITY });
 	const label = row === 'action' ? `Play action (${state.cost ?? '?'})` : `Stage synergy (${state.cost ?? '?'})`;
 	group.add(
 		new Konva.Rect({ width, height: HAND_ROW_HEIGHT, cornerRadius: 4, fill: enabled ? ROW_FILL : ROW_DISABLED_FILL, stroke: HOVER_STROKE, strokeWidth: 1 }),

@@ -15,8 +15,8 @@ import { createKonvaBattleStage } from './battle-stage.js';
 import { loadContentCatalog } from '../content/catalog.js';
 import type { ValidAction } from '../rules/types.js';
 
-// Konva stage: fills the window under the DOM overlays, drawing the turn
-// header and combatant panels at a fixed logical resolution scaled to fit.
+// Konva stage: fills the window, drawing the whole battle screen at a fixed
+// logical resolution scaled to fit.
 const stageContainer = document.createElement('div');
 stageContainer.id = 'battle-stage';
 document.body.append(stageContainer);
@@ -33,16 +33,15 @@ const cardCatalog = loadContentCatalog();
 const cards = new Map(cardCatalog.cards.map(card => [card.id, card]));
 
 // Battle screen (ticket 06): the whole presentation — turn header, combatant
-// panels, synergy strip, and hand with targeting on the stage; end turn and
-// event feedback as DOM overlays. Every player intent leaves
-// through the BattleClient.
+// panels, center play area, synergy strip, hand with targeting, end turn, and
+// event log — drawn on the stage. Every player intent leaves through the
+// BattleClient.
 const screen = createBattleScreen({
-  doc: document,
   stage,
   cards,
   onIntent: intent => { client.submitIntent(intent); }
 });
-document.body.append(statusLine, screen.root);
+document.body.append(statusLine);
 
 // Event-batch animator (ticket 05): authoritative updates containing events
 // play their events in order with fixed pacing; the view commits only after
