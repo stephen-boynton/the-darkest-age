@@ -31,8 +31,12 @@ test('client bootstrap evaluates and connects the battle client', async () => {
 	g.document = dom.window.document;
 	g.innerWidth = dom.window.innerWidth;
 	g.innerHeight = dom.window.innerHeight;
-	// No-op rAF loop: the bootstrap schedules itself recursively forever.
+	// No-op rAF: Konva batches its redraws onto animation frames.
 	g.requestAnimationFrame = () => 0;
+	// jsdom has no canvas backend, so the Konva stage gets an inert 2D
+	// context: every property read is a no-op function returning itself.
+	const inert: object = new Proxy(() => inert, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : inert), set: () => true });
+	dom.window.HTMLCanvasElement.prototype.getContext = (() => inert) as never;
 	// No-op interval source: the bootstrap's turn-time ticker would otherwise
 	// keep the process alive and hang the test runner.
 	g.setInterval = () => 0;

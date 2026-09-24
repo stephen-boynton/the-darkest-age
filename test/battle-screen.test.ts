@@ -4,34 +4,76 @@
 // battle-view-model.test.ts; these tests only construct the screen.
 //
 // The screen is a pure presentation component over server-provided views: the
-// document is injected (jsdom) so tests run under node:test, and every intent
-// leaves through one injected callback. No rules resolver, no sockets, no
-// invented battle state.
+// document is injected (jsdom) so tests run under node:test, every intent
+// leaves through one injected callback, and the Konva stage sits behind the
+// injected stage port — a fake here, since Konva cannot render under jsdom.
+// No rules resolver, no sockets, no invented battle state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { createBattleScreen, type BattleScreen } from '../src/client/battle-screen.js';
+import { createBattleScreen, type BattleScreen, type BattleStage } from '../src/client/battle-screen.js';
+import type { CombatantPanel, FloatEffect, TurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { ValidAction, Intent } from '../src/rules/types.js';
 import { cards, catalog, combatant, makeView, ownHand, viewWithHand } from './battle-view-fixtures.js';
 
 const doc = new JSDOM().window.document;
 
+/** Records what the screen draws on the stage; `click` stands in for a stage hit. */
+interface FakeStage extends BattleStage {
+	turn: TurnState | null;
+	panels: readonly CombatantPanel[];
+	floats: FloatEffect[];
+	click(combatantIndex: number | null): void;
+}
+
+function fakeStage(): FakeStage {
+	let handler: (combatantIndex: number | null) => void = () => {};
+	const stage: FakeStage = {
+		turn: null,
+		panels: [],
+		floats: [],
+		renderTurn: turn => { stage.turn = turn; },
+		// Rendering panels redraws them from scratch, dropping any floats.
+		renderPanels: panels => { stage.panels = panels; stage.floats = []; },
+		showFloat: float => { stage.floats.push(float); },
+		onClick: next => { handler = next; },
+		click: combatantIndex => handler(combatantIndex)
+	};
+	return stage;
+}
+
 interface Harness {
 	screen: BattleScreen;
 	root: HTMLElement;
+	stage: FakeStage;
 	intents: Intent[];
 }
 
 function makeScreen(view: BattleView, validActions: ValidAction[] = []): Harness {
 	const intents: Intent[] = [];
+	const stage = fakeStage();
 	const screen = createBattleScreen({
-		doc, cards,
+		doc, cards, stage,
 		onIntent: intent => intents.push(intent)
 	});
 	screen.commit(view, validActions, 45_000, 0);
-	return { screen, root: screen.root, intents };
+	return { screen, root: screen.root, stage, intents };
 }
+
+// --- stage ---
+
+test('a commit draws the turn header and every combatant panel on the stage', () => {
+	const { stage } = makeScreen(makeView(0));
+	assert.equal(stage.turn?.headerText, "Turn 2 — Hero's turn (45s left)");
+	assert.deepEqual(stage.panels.map(panel => [panel.id, panel.region.kind]), [['hero', 'own-cluster'], ['goblin', 'enemy-row']]);
+});
+
+test('the turn header ticks on the stage between commits', () => {
+	const { screen, stage } = makeScreen(makeView(0));
+	screen.updateTurnTime(9_000);
+	assert.equal(stage.turn?.headerText, "Turn 2 — Hero's turn (9s left)");
+});
 
 // --- targeting ---
 
@@ -57,12 +99,12 @@ function targetingSetup(): Harness {
 	return makeScreen(view, actions);
 }
 
-test('the screen shows the targeting hint and submits the chosen target panel', () => {
-	const { screen, root, intents } = targetingSetup();
+test('the screen shows the targeting hint and submits the target panel clicked on the stage', () => {
+	const { screen, root, stage, intents } = targetingSetup();
 	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
 	assert.equal(screen.isTargeting(), true);
 	assert.notEqual(root.querySelector('[data-role="targeting-hint"]'), null);
-	root.querySelector('[data-combatant-id="orc"]')!.dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
+	stage.click(2);
 	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }]);
 	assert.equal(screen.isTargeting(), false);
 	assert.equal(root.querySelector('[data-role="targeting-hint"]'), null);
@@ -70,19 +112,27 @@ test('the screen shows the targeting hint and submits the chosen target panel', 
 	assert.equal(root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.disabled, true);
 });
 
-test('the screen cancels targeting when tapped away from any panel', () => {
-	const { screen, root, intents } = targetingSetup();
+test('the screen cancels targeting when the stage is clicked away from any panel', () => {
+	const { screen, root, stage, intents } = targetingSetup();
 	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
-	root.dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
+	stage.click(null);
 	assert.equal(screen.isTargeting(), false);
 	assert.equal(root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.disabled, false);
 	assert.deepEqual(intents, []);
 });
 
-test('the screen cancels targeting when a non-target panel is tapped', () => {
+test('the screen cancels targeting when a DOM overlay outside the hand is clicked', () => {
 	const { screen, root, intents } = targetingSetup();
 	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
-	(root.querySelector('[data-combatant-id="hero"]') as HTMLElement).dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
+	root.dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
+	assert.equal(screen.isTargeting(), false);
+	assert.deepEqual(intents, []);
+});
+
+test('the screen cancels targeting when a non-target panel is clicked on the stage', () => {
+	const { screen, root, stage, intents } = targetingSetup();
+	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	stage.click(0);
 	assert.equal(screen.isTargeting(), false);
 	assert.equal(root.querySelector('[data-role="targeting-hint"]'), null);
 	assert.deepEqual(intents, []);
@@ -98,15 +148,13 @@ test('end-turn control submits the authoritative end-turn intent', () => {
 
 // --- event feedback ---
 
-test('the screen renders emitted log entries and floats, and clears floats on the next commit', () => {
-	const { screen, root } = makeScreen(makeView(0));
+test('the screen renders emitted log entries and stage floats, and clears floats on the next commit', () => {
+	const { screen, root, stage } = makeScreen(makeView(0));
 	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 3 });
 	assert.equal(root.querySelector('[data-role="event-log"]')!.textContent, '#3.0 DamageDealt (7)');
-	const float = root.querySelector('[data-combatant-id="hero"] [data-role="float"]')!;
-	assert.equal(float.textContent, '-5');
-	assert.equal(float.className, 'float damage');
+	assert.deepEqual(stage.floats.map(float => [float.target.index, float.tone, float.text]), [[0, 'damage', '-5']]);
 	screen.commit(makeView(0), [], null, 0);
-	assert.equal(root.querySelector('[data-role="float"]'), null);
+	assert.deepEqual(stage.floats, []);
 });
 
 // --- animation locking ---

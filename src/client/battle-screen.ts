@@ -2,9 +2,11 @@
  * Battle screen presentation (ticket 06). The full-window canvas surface is
  * composed from server-provided authoritative views only: a turn header,
  * enemy and ally panels, the synergy strip, the hand, and an end-turn
- * control. Card art keeps the existing card-view/art-serving seam with its
- * defined fallback behavior; effect summaries and expiry turns are read from
- * the shared canonical content catalog for rendering only.
+ * control. The turn header and combatant panels draw on the injected
+ * `BattleStage` (Konva in the browser); the rest are DOM overlays until they
+ * move onto the stage too. Card art keeps the existing card-view/art-serving
+ * seam with its defined fallback behavior; effect summaries and expiry turns
+ * are read from the shared canonical content catalog for rendering only.
  *
  * Presentation only: no rules resolver, no session, no battle simulation.
  * Every player intent leaves through one injected callback, and the document
@@ -16,10 +18,26 @@ import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { createHandElement, type CardElementOptions } from './card-view.js';
-import { chooseTarget, computeBattleViewModel, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type BattleViewModel, type CombatantPanel, type HandCardState, type HandInteraction, type HandRowState, type PanelRegionKind, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type BattleViewModel, type CombatantPanel, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
+
+/**
+ * The canvas side of the screen: draws view-model data and reports clicks.
+ * The screen owns every state decision; the stage only maps data onto nodes.
+ */
+export interface BattleStage {
+	renderTurn(turn: TurnState): void;
+	/** Redraws every panel from scratch, dropping any floats shown on them. */
+	renderPanels(panels: readonly CombatantPanel[]): void;
+	/** Shows a float on its target panel until the next `renderPanels`. */
+	showFloat(float: FloatEffect): void;
+	/** Sets the one handler for stage clicks: the combatant panel hit, or null for anywhere else. */
+	onClick(handler: (combatantIndex: number | null) => void): void;
+}
 
 export interface BattleScreenOptions {
 	doc: Document;
+	/** Where the turn header and combatant panels draw. */
+	stage: BattleStage;
 	/** Shared canonical content, used for card names, costs, and summaries. */
 	cards: ReadonlyMap<string, CardDefinition>;
 	/** The single exit for player intents; ignored while animation-locked. */
@@ -43,25 +61,17 @@ export interface BattleScreen {
 }
 
 export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
-	const { doc, cards, onIntent } = options;
+	const { doc, stage, cards, onIntent } = options;
 
 	const root = doc.createElement('div');
 	root.id = 'battle-screen';
 
 	// --- static structure ---
 
-	const header = doc.createElement('header');
-	header.dataset.role = 'turn-header';
-	root.append(header);
-
-	const enemyRegion = doc.createElement('section');
-	enemyRegion.id = 'enemy-panels';
 	const synergyStrip = doc.createElement('section');
 	synergyStrip.id = 'synergy-strip';
 	synergyStrip.dataset.role = 'synergy-strip';
-	const allyRegion = doc.createElement('section');
-	allyRegion.id = 'ally-panels';
-	root.append(enemyRegion, synergyStrip, allyRegion);
+	root.append(synergyStrip);
 
 	const handRegion = doc.createElement('section');
 	handRegion.id = 'hand-panel';
@@ -122,16 +132,12 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		targeting = NOT_TARGETING;
 		renderTargetingHint();
 
-		renderHeader(model.turn);
+		stage.renderTurn(model.turn);
 		renderSynergyStrip(model.synergySlots);
-		renderPanels(model.panels);
+		stage.renderPanels(model.panels);
 		renderHand(model.hand);
 		renderTurnEndState(view);
 		refreshInputEnabled();
-	}
-
-	function renderHeader(turn: TurnState): void {
-		header.textContent = turn.headerText;
 	}
 
 	/** Battle-over projection: when the battle ended, only the outcome shows. */
@@ -148,35 +154,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		root.append(note);
 	}
 
-	// --- panels and synergy strip ---
-
-	function panelFor(combatant: CombatantPanel): HTMLElement {
-		const panel = doc.createElement('article');
-		panel.dataset.combatantId = combatant.id;
-		panel.dataset.combatantIndex = String(combatant.index);
-		panel.dataset.own = String(combatant.isOwn);
-		panel.className = combatant.isOwn ? 'combatant own' : 'combatant';
-
-		const name = doc.createElement('h3');
-		name.textContent = `${combatant.name}${combatant.isOwn ? ' (you)' : ''}`;
-		const stats = doc.createElement('p');
-		stats.textContent = `HP ${combatant.hp}/${combatant.maxHp}`
-			+ ` · block ${combatant.block} · energy ${combatant.energy}/${combatant.maxEnergy}`
-			+ ` · deck ${combatant.deckCount} · discard ${combatant.discardCount}`;
-		const statuses = combatant.statuses.map(status => `${status.name} ${status.amount}`).join(', ');
-		const statusLine = doc.createElement('p');
-		statusLine.dataset.role = 'statuses';
-		statusLine.textContent = statuses === '' ? '' : `status: ${statuses}`;
-		panel.append(name, stats, statusLine);
-		return panel;
-	}
-
-	function renderPanels(panels: CombatantPanel[]): void {
-		const regions: Record<PanelRegionKind, HTMLElement> = { 'enemy-row': enemyRegion, 'own-cluster': allyRegion };
-		enemyRegion.replaceChildren();
-		allyRegion.replaceChildren();
-		for (const panel of panels) regions[panel.region.kind].append(panelFor(panel));
-	}
+	// --- synergy strip ---
 
 	function renderSynergyStrip(slots: SynergySlotState[]): void {
 		synergyStrip.replaceChildren();
@@ -292,13 +270,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 				eventLog.append(item);
 				while (eventLog.children.length > 50) eventLog.firstChild?.remove();
 			} else {
-				const panel = root.querySelector(`[data-combatant-index="${effect.target.index}"]`);
-				if (!panel) continue;
-				const float = doc.createElement('span');
-				float.dataset.role = 'float';
-				float.textContent = effect.text;
-				float.className = `float ${effect.tone}`;
-				panel.append(float);
+				stage.showFloat(effect);
 			}
 		}
 	}
@@ -306,7 +278,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	function updateTurnTime(msRemaining: number | null): void {
 		if (!current) return;
 		current.model.turn = computeTurnState(current.view, seat, msRemaining);
-		renderHeader(current.model.turn);
+		stage.renderTurn(current.model.turn);
 	}
 
 	// --- locking and wiring ---
@@ -318,15 +290,17 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		handRegion.classList.toggle('input-locked', locked);
 	}
 
-	// While targeting, tapping a combatant panel chooses it (a non-target
-	// cancels) and tapping anywhere else but the hand cancels; the play
-	// controls must not immediately undo targeting.
+	// While targeting, clicking a combatant panel on the stage chooses it (a
+	// non-target cancels) and clicking anywhere else but the hand cancels; the
+	// play controls must not immediately undo targeting.
+	stage.onClick(combatantIndex => {
+		if (!targeting.isTargeting) return;
+		applyTargeting(combatantIndex === null ? { state: NOT_TARGETING, intent: null } : chooseTarget(targeting, combatantIndex));
+	});
 	root.addEventListener('click', event => {
 		if (!targeting.isTargeting) return;
-		const target = event.target as Element | null;
-		if (target?.closest('#hand-panel')) return;
-		const panel = target?.closest<HTMLElement>('[data-combatant-index]');
-		applyTargeting(panel ? chooseTarget(targeting, Number(panel.dataset.combatantIndex)) : { state: NOT_TARGETING, intent: null });
+		if ((event.target as Element | null)?.closest('#hand-panel')) return;
+		cancelTargeting();
 	});
 
 	endTurn.addEventListener('click', () => submit({ kind: 'END_TURN' }));

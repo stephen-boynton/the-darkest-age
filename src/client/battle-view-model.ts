@@ -359,6 +359,9 @@ export type VisualEffectRequest =
 	| { kind: 'log'; text: string }
 	| { kind: 'float'; tone: 'damage' | 'effect'; text: string; target: EffectTarget };
 
+/** A float request: text over one combatant panel. */
+export type FloatEffect = Extract<VisualEffectRequest, { kind: 'float' }>;
+
 /**
  * The visual effects one played event triggers, in order: always its log
  * entry, then a float when the event carries an amount and its target — by

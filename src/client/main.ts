@@ -11,32 +11,19 @@ import { PlayerSessionClient, type PlayerSessionState } from './player-session-c
 import { healthUrlFor, probeGameHealth } from './connection-diagnostics.js';
 import { EventBatchAnimator } from './event-batch-animator.js';
 import { createBattleScreen } from './battle-screen.js';
+import { createKonvaBattleStage } from './battle-stage.js';
 import { loadContentCatalog } from '../content/catalog.js';
 import type { ValidAction } from '../rules/types.js';
 
-// Full-window canvas at device-pixel-ratio resolution, redrawn every frame.
-const canvas = document.querySelector('canvas') ?? document.body.appendChild(document.createElement('canvas'));
-const context = canvas.getContext('2d');
-function frame(): void {
-  const ratio = window.devicePixelRatio || 1; canvas.width = innerWidth * ratio; canvas.height = innerHeight * ratio;
-  canvas.style.width = `${innerWidth}px`; canvas.style.height = `${innerHeight}px`;
-  context?.clearRect(0, 0, canvas.width, canvas.height);
-  if (context) {
-    // The canvas surface carries the turn header text (turn number, active
-    // combatant, remaining time); panels overlay it as DOM.
-    const header = screen.root.querySelector('[data-role="turn-header"]');
-    if (header?.textContent) {
-      context.fillStyle = '#eee';
-      context.font = `bold ${16 * ratio}px sans-serif`;
-      context.textAlign = 'center';
-      context.fillText(header.textContent, canvas.width / 2, 24 * ratio);
-    }
-  }
-  requestAnimationFrame(frame);
-}
-requestAnimationFrame(frame);
+// Konva stage: fills the window under the DOM overlays, drawing the turn
+// header and combatant panels at a fixed logical resolution scaled to fit.
+const stageContainer = document.createElement('div');
+stageContainer.id = 'battle-stage';
+document.body.append(stageContainer);
+const stage = createKonvaBattleStage(stageContainer, window);
 
-// Status line: connection/lifecycle state surfaced for the player.
+// Status line: connection/lifecycle state surfaced for the player, kept as
+// DOM over the canvas.
 const statusLine = document.createElement('p');
 statusLine.id = 'connection-status';
 
@@ -45,11 +32,13 @@ statusLine.id = 'connection-status';
 const cardCatalog = loadContentCatalog();
 const cards = new Map(cardCatalog.cards.map(card => [card.id, card]));
 
-// Battle screen (ticket 06): the whole canvas presentation — turn header,
-// combatant panels, synergy strip, hand with targeting, end turn, and event
-// feedback. Every player intent leaves through the BattleClient.
+// Battle screen (ticket 06): the whole presentation — turn header and
+// combatant panels on the stage; synergy strip, hand with targeting, end
+// turn, and event feedback as DOM overlays. Every player intent leaves
+// through the BattleClient.
 const screen = createBattleScreen({
   doc: document,
+  stage,
   cards,
   onIntent: intent => { client.submitIntent(intent); }
 });
