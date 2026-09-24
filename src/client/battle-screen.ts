@@ -1,9 +1,10 @@
 /**
  * Battle screen presentation (ticket 06). The full-window canvas surface is
  * composed from server-provided authoritative views only: a turn header,
- * enemy and ally panels, the synergy strip, the hand, and an end-turn
- * control. The turn header, combatant panels, synergy strip, and hand draw on
- * the injected `BattleStage` (Konva in the browser); the rest are DOM overlays
+ * enemy and ally panels, the center play area, the synergy strip, the hand,
+ * and an end-turn control. The turn header, combatant panels, center play
+ * area, synergy strip, and hand draw on the injected `BattleStage` (Konva in
+ * the browser); the rest are DOM overlays
  * until they move onto the stage too. Effect summaries and expiry turns are
  * read from the shared canonical content catalog for rendering only.
  *
@@ -11,12 +12,13 @@
  * Every player intent leaves through one injected callback, and the document
  * is injected so component tests run headless under node:test with jsdom.
  * Input is ignored while the event-batch animator holds the presentation
- * lock; event playback drives the event log and floating damage numbers.
+ * lock; event playback drives the event log, floating damage numbers, and
+ * the center play area's last played cards.
  */
 import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
-import { chooseTarget, computeBattleViewModel, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type BattleViewModel, type CombatantPanel, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
 
 /**
  * The canvas side of the screen: draws view-model data and reports clicks.
@@ -30,6 +32,8 @@ export interface BattleStage {
 	showFloat(float: FloatEffect): void;
 	/** Redraws the synergy strip from scratch, one slot per entry. */
 	renderSynergyStrip(slots: readonly SynergySlotState[]): void;
+	/** Redraws the center play area from scratch, one slot per entry. */
+	renderCenterPlay(slots: readonly CenterPlaySlot[]): void;
 	/**
 	 * Redraws the hand from scratch, in hand order. Unplayable rows draw
 	 * disabled; `inputBlocked` draws every row disabled.
@@ -153,6 +157,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		renderTargetingHint();
 
 		stage.renderTurn(model.turn);
+		stage.renderCenterPlay(model.centerPlay);
 		stage.renderSynergyStrip(model.synergySlots);
 		stage.renderPanels(model.panels);
 		renderTurnEndState(view);
@@ -230,7 +235,16 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	// --- event feedback ---
 
 	function showEvent(played: PlayedEvent): void {
+		const previous = lastPlayedCards;
 		lastPlayedCards = recordLastPlayedCard(lastPlayedCards, played);
+		// A played card shows in the center as it plays, not only on the next
+		// commit; any other event returns the history unchanged, same reference.
+		const cardWasPlayed = lastPlayedCards !== previous;
+		if (cardWasPlayed && current) {
+			current.model.lastPlayedCards = lastPlayedCards;
+			current.model.centerPlay = computeCenterPlaySlots(current.view, lastPlayedCards, cards);
+			stage.renderCenterPlay(current.model.centerPlay);
+		}
 		for (const effect of computeVisualEffects(played, current?.model.panels ?? [])) {
 			if (effect.kind === 'log') {
 				const item = doc.createElement('li');

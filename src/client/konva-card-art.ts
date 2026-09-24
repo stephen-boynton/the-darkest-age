@@ -6,7 +6,7 @@
  * happens before any `Konva.Image` exists. Loads are shared per art URL, so
  * redrawing a card neither reloads nor re-degrades its art.
  *
- * Used by the hand; reusable by any other canvas card view. Deliberately not unit-tested
+ * Used by the hand and the center play area. Deliberately not unit-tested
  * (Konva cannot render under jsdom); the loading contract is covered by the
  * card-image tests.
  */

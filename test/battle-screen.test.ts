@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createBattleScreen, type BattleScreen, type BattleStage, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
-import type { CombatantPanel, FloatEffect, HandCardState, SynergySlotState, TurnState } from '../src/client/battle-view-model.js';
+import type { CenterPlaySlot, CombatantPanel, FloatEffect, HandCardState, SynergySlotState, TurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
 import { cards, catalog, combatant, makeView, ownHand, viewWithHand } from './battle-view-fixtures.js';
@@ -30,6 +30,9 @@ interface FakeStage extends BattleStage {
 	panels: readonly CombatantPanel[];
 	floats: FloatEffect[];
 	synergySlots: readonly SynergySlotState[];
+	centerPlay: readonly CenterPlaySlot[];
+	/** How many times the center play area was drawn. */
+	centerPlayDraws: number;
 	hand: readonly HandCardState[];
 	handBlocked: boolean;
 	click(combatantIndex: number | null): void;
@@ -46,6 +49,8 @@ function fakeStage(): FakeStage {
 		panels: [],
 		floats: [],
 		synergySlots: [],
+		centerPlay: [],
+		centerPlayDraws: 0,
 		hand: [],
 		handBlocked: false,
 		renderTurn: turn => { stage.turn = turn; },
@@ -53,6 +58,7 @@ function fakeStage(): FakeStage {
 		renderPanels: panels => { stage.panels = panels; stage.floats = []; },
 		showFloat: float => { stage.floats.push(float); },
 		renderSynergyStrip: slots => { stage.synergySlots = slots; },
+		renderCenterPlay: slots => { stage.centerPlay = slots; stage.centerPlayDraws++; },
 		renderHand: (cards, inputBlocked) => { stage.hand = cards; stage.handBlocked = inputBlocked; },
 		onClick: next => { handler = next; },
 		onHandInput: next => { hand = next; },
@@ -105,6 +111,35 @@ test('a commit draws the synergy strip on the stage, staged and empty slots alik
 		{ kind: 'empty' },
 		{ kind: 'staged', ownerName: 'Goblin', cardName: card.name, colour: 'blue', expiryTurn: 3 }
 	]);
+});
+
+test('a commit draws one empty center play slot per combatant before any card is played', () => {
+	const { stage } = makeScreen(makeView(0));
+	assert.deepEqual(stage.centerPlay, [
+		{ kind: 'empty', combatantIndex: 0, combatantName: 'Hero' },
+		{ kind: 'empty', combatantIndex: 1, combatantName: 'Goblin' }
+	]);
+});
+
+test('a played card shows in its combatant\'s center play slot as the event plays, and the next play replaces it', () => {
+	const [first, second] = catalog.cards;
+	const { screen, stage } = makeScreen(makeView(0));
+	const cardPlayed = (combatantIndex: number, cardId: string) =>
+		({ type: 'CardPlayed', combatantIndex, cardId, row: 'action', destination: 'discard' });
+	screen.showEvent({ event: cardPlayed(1, first!.id), index: 0, batchIndex: 0 });
+	assert.deepEqual(stage.centerPlay.map(slot => slot.kind === 'played' ? slot.cardId : null), [null, first!.id]);
+	screen.showEvent({ event: cardPlayed(1, second!.id), index: 1, batchIndex: 0 });
+	assert.deepEqual(stage.centerPlay.map(slot => slot.kind === 'played' ? slot.cardId : null), [null, second!.id]);
+	// The slot persists across the next authoritative commit.
+	screen.commit(makeView(0), [], null, 0);
+	assert.deepEqual(stage.centerPlay.map(slot => slot.kind === 'played' ? slot.cardName : null), [null, second!.name]);
+});
+
+test('events other than a played card leave the center play area undrawn', () => {
+	const { screen, stage } = makeScreen(makeView(0));
+	const draws = stage.centerPlayDraws;
+	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 0 });
+	assert.equal(stage.centerPlayDraws, draws);
 });
 
 // --- hand ---

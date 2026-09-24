@@ -4,12 +4,12 @@
 
 **Blocked by:** 03 (Konva card art + hand region)
 
-**Status:** ready-for-agent
+**Status:** ready-for-human (manual LAN playtest outstanding)
 
-- [ ] Center play area renders on its own layer between the enemy row and the synergy strip
-- [ ] One slot per combatant index, empty until that combatant plays a card
-- [ ] A `CardPlayed` event overwrites that combatant's slot as the event plays
-- [ ] Card art uses the shared Konva loader and degrades to the card back exactly once on failure
-- [ ] No server/protocol changes
+- [x] Center play area renders on its own layer between the enemy row and the synergy strip
+- [x] One slot per combatant index, empty until that combatant plays a card
+- [x] A `CardPlayed` event overwrites that combatant's slot as the event plays
+- [x] Card art uses the shared Konva loader and degrades to the card back exactly once on failure
+- [x] No server/protocol changes
 - [ ] Manual: in a LAN playtest (including coop), each combatant's last card shows and is replaced on their next play
-- [ ] `pnpm test`, `pnpm run build`, `pnpm run lint` clean
+- [x] `pnpm test`, `pnpm run build`, `pnpm run lint` clean

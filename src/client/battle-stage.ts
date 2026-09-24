@@ -11,9 +11,9 @@
 import Konva from 'konva';
 import type { CardRow } from '../rules/types.js';
 import { NO_HAND_INPUT, type BattleStage, type HandInput } from './battle-screen.js';
-import type { CombatantPanel, FloatEffect, HandCardState, SynergySlotState, TurnState } from './battle-view-model.js';
+import type { CenterPlaySlot, CombatantPanel, FloatEffect, HandCardState, SynergySlotState, TurnState } from './battle-view-model.js';
 import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
-import { fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
+import { centerPlaySlotRect, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
 
 const FONT = 'sans-serif';
 const TEXT = '#eee';
@@ -44,7 +44,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	// Bottom to top: chrome (backdrop + header), then the five regions.
 	const chrome = new Konva.Layer({ listening: false });
 	const enemyRow = new Konva.Layer();
-	const centerPlay = new Konva.Layer();
+	const centerPlay = new Konva.Layer({ listening: false });
 	const synergyStrip = new Konva.Layer({ listening: false });
 	const ownCluster = new Konva.Layer();
 	const hand = new Konva.Layer();
@@ -103,6 +103,12 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		group.getLayer()?.batchDraw();
 	}
 
+	function renderCenterPlay(slots: readonly CenterPlaySlot[]): void {
+		centerPlay.destroyChildren();
+		slots.forEach((slot, slotIndex) => centerPlay.add(centerPlaySlotNode(slot, centerPlaySlotRect(slotIndex, slots.length), cardArt)));
+		centerPlay.batchDraw();
+	}
+
 	function renderSynergyStrip(slots: readonly SynergySlotState[]): void {
 		synergyStrip.destroyChildren();
 		slots.forEach((slot, slotIndex) => synergyStrip.add(synergySlotNode(slot, synergySlotRect(slotIndex, slots.length))));
@@ -131,7 +137,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		});
 	}
 
-	return { renderTurn, renderPanels, showFloat, renderSynergyStrip, renderHand, onClick, onHandInput };
+	return { renderTurn, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput };
 }
 
 function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
@@ -152,6 +158,31 @@ function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
 		text({ y: 66, text: `Energy ${panel.energy}/${panel.maxEnergy}` }),
 		text({ y: 90, text: statuses === '' ? '' : `Status: ${statuses}`, fontSize: 14, fill: MUTED, height: 34, ellipsis: true, wrap: 'word' }),
 		text({ y: rect.height - 22, text: `deck ${panel.deckCount} · discard ${panel.discardCount}`, fontSize: 12, fill: MUTED, align: 'right' })
+	);
+	return group;
+}
+
+/**
+ * A combatant's last played card: its name above the card's art and name, or
+ * a dashed placeholder under the name until it plays a card.
+ */
+function centerPlaySlotNode(slot: CenterPlaySlot, rect: Rect, cardArt: CardArtNodes): Konva.Group {
+	const group = new Konva.Group({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+	const text = (config: Konva.TextConfig): Konva.Text => new Konva.Text({
+		fontFamily: FONT, fill: TEXT, x: 6, width: rect.width - 12, height: 18, align: 'center', wrap: 'none', ellipsis: true, ...config
+	});
+	const card = { x: 0, y: 24, width: rect.width, height: rect.height - 24 };
+	group.add(text({ y: 2, text: slot.combatantName, fontSize: 14, fontStyle: 'bold', fill: MUTED }));
+	if (slot.kind === 'empty') {
+		group.add(new Konva.Rect({ ...card, cornerRadius: 8, stroke: STROKE, strokeWidth: 1, dash: [6, 4] }));
+		return group;
+	}
+	const artHeight = card.height - 40;
+	const artWidth = Math.min(card.width - 16, artHeight * 0.625);
+	group.add(
+		new Konva.Rect({ ...card, cornerRadius: 8, fill: CARD_FILL, stroke: STROKE, strokeWidth: 1 }),
+		cardArt(slot.card, { x: (rect.width - artWidth) / 2, y: card.y + 8, width: artWidth, height: artHeight }),
+		text({ y: card.y + card.height - 26, text: slot.cardName, fontSize: 13, fontStyle: 'bold' })
 	);
 	return group;
 }

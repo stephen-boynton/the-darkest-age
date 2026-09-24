@@ -73,25 +73,42 @@ export function panelRect(region: PanelRegion, slotCount: number): Rect {
 	};
 }
 
-const SYNERGY_SLOT_WIDTH = 260;
-const SYNERGY_SLOT_GAP = 16;
-const SYNERGY_MARGIN = 24;
+/** Spacing for a row of equal slots centred in its region. */
+interface SlotRow {
+	maxWidth: number;
+	gap: number;
+	margin: number;
+}
 
 /**
- * Where one synergy slot sits: slots run left-to-right in slot order, the row
- * centred in the strip. Slots narrow evenly when too many to fit at full width.
+ * Where one slot of a row sits: slots run left-to-right, the row centred in
+ * `area` and inset 6px top and bottom. Slots narrow evenly when too many to
+ * fit at `maxWidth`.
  */
-export function synergySlotRect(slotIndex: number, slotCount: number): Rect {
-	const area = REGIONS.synergyStrip;
-	const available = area.width - 2 * SYNERGY_MARGIN - Math.max(0, slotCount - 1) * SYNERGY_SLOT_GAP;
-	const width = Math.min(SYNERGY_SLOT_WIDTH, available / Math.max(1, slotCount));
-	const rowWidth = slotCount * width + Math.max(0, slotCount - 1) * SYNERGY_SLOT_GAP;
+function slotRowRect(area: Rect, row: SlotRow, slotIndex: number, slotCount: number): Rect {
+	const available = area.width - 2 * row.margin - Math.max(0, slotCount - 1) * row.gap;
+	const width = Math.min(row.maxWidth, available / Math.max(1, slotCount));
+	const rowWidth = slotCount * width + Math.max(0, slotCount - 1) * row.gap;
 	return {
-		x: area.x + (area.width - rowWidth) / 2 + slotIndex * (width + SYNERGY_SLOT_GAP),
+		x: area.x + (area.width - rowWidth) / 2 + slotIndex * (width + row.gap),
 		y: area.y + 6,
 		width,
 		height: area.height - 12
 	};
+}
+
+const CENTER_PLAY_ROW: SlotRow = { maxWidth: 150, gap: 24, margin: 24 };
+
+/** Where one center play slot sits: one per combatant index, in seat order. */
+export function centerPlaySlotRect(slotIndex: number, slotCount: number): Rect {
+	return slotRowRect(REGIONS.centerPlay, CENTER_PLAY_ROW, slotIndex, slotCount);
+}
+
+const SYNERGY_ROW: SlotRow = { maxWidth: 260, gap: 16, margin: 24 };
+
+/** Where one synergy slot sits, in slot order. */
+export function synergySlotRect(slotIndex: number, slotCount: number): Rect {
+	return slotRowRect(REGIONS.synergyStrip, SYNERGY_ROW, slotIndex, slotCount);
 }
 
 export const HAND_CARD_WIDTH = 150;

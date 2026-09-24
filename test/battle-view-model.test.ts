@@ -4,11 +4,11 @@
 // never the battle screen — so this coverage survives any rendering change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseTarget, computeBattleViewModel, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView } from '../src/session/battle-session.js';
 import type { ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
-import { cards, combatant, makeView, viewWithHand } from './battle-view-fixtures.js';
+import { cards, catalog, combatant, makeView, viewWithHand } from './battle-view-fixtures.js';
 
 // --- turn header ---
 
@@ -157,6 +157,43 @@ test('the screen view-model carries the last played card per combatant', () => {
 	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, 'strike')));
 	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards, validActions: [], handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.lastPlayedCards, { 1: 'strike' });
+});
+
+test('the center play area has one empty slot per combatant index before any card is played', () => {
+	assert.deepEqual(computeCenterPlaySlots(makeView(0), NO_LAST_PLAYED_CARDS, cards), [
+		{ kind: 'empty', combatantIndex: 0, combatantName: 'Hero' },
+		{ kind: 'empty', combatantIndex: 1, combatantName: 'Goblin' }
+	]);
+});
+
+test('a combatant\'s center play slot shows its last played card, with the catalog definition', () => {
+	const card = catalog.cards[0]!;
+	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, card.id)));
+	const [hero, goblin] = computeCenterPlaySlots(makeView(0), lastPlayedCards, cards);
+	assert.deepEqual(hero, { kind: 'empty', combatantIndex: 0, combatantName: 'Hero' });
+	assert.deepEqual(goblin, { kind: 'played', combatantIndex: 1, combatantName: 'Goblin', cardId: card.id, card, cardName: card.name });
+});
+
+test('a center play slot for an unknown card shows the card id with no definition', () => {
+	const [hero] = computeCenterPlaySlots(makeView(0), { 0: 'no_such_card' }, cards);
+	assert.deepEqual(hero, { kind: 'played', combatantIndex: 0, combatantName: 'Hero', cardId: 'no_such_card', card: null, cardName: 'no_such_card' });
+});
+
+test('dead combatants keep their center play slot', () => {
+	const view = makeView(0, {
+		combatants: [
+			combatant({ id: 'hero', name: 'Hero', team: 0 }),
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, alive: false })
+		]
+	});
+	const slots = computeCenterPlaySlots(view, { 1: catalog.cards[0]!.id }, cards);
+	assert.deepEqual(slots.map(slot => [slot.combatantIndex, slot.kind]), [[0, 'empty'], [1, 'played']]);
+});
+
+test('the screen view-model carries the center play slots', () => {
+	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, catalog.cards[0]!.id)));
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards, validActions: [], handInteraction: NO_HAND_INTERACTION });
+	assert.deepEqual(model.centerPlay, computeCenterPlaySlots(makeView(0), lastPlayedCards, cards));
 });
 
 // --- synergy strip ---

@@ -75,6 +75,20 @@ export type LastPlayedCards = Readonly<Record<number, string>>;
 export const NO_LAST_PLAYED_CARDS: LastPlayedCards = Object.freeze({});
 
 /**
+ * One combatant's slot in the center play area: empty until that combatant
+ * plays a card, then its most recently played card.
+ */
+export type CenterPlaySlot =
+	| { kind: 'empty'; combatantIndex: number; combatantName: string }
+	| {
+		kind: 'played'; combatantIndex: number; combatantName: string; cardId: string;
+		/** The card's catalog definition; null for an unknown card. */
+		card: CardDefinition | null;
+		/** Display name, or the card id when unknown. */
+		cardName: string;
+	};
+
+/**
  * One synergy slot as the strip shows it: empty, or the staged card with its
  * owner, colour, and the turn it expires (`stagedTurn + synergy.expiresAfterTurn`).
  */
@@ -148,6 +162,8 @@ export interface BattleViewModel {
 	/** One entry per `BattleView.synergySlots` slot, in order. */
 	synergySlots: SynergySlotState[];
 	lastPlayedCards: LastPlayedCards;
+	/** One center play slot per combatant index, in seat order. */
+	centerPlay: CenterPlaySlot[];
 	/** The seat's hand cards, in hand order. */
 	hand: HandCardState[];
 }
@@ -159,6 +175,7 @@ export function computeBattleViewModel(input: BattleViewModelInput): BattleViewM
 		panels: computeCombatantPanels(input.view, input.seat),
 		synergySlots: computeSynergySlots(input.view, input.cards),
 		lastPlayedCards: input.lastPlayedCards,
+		centerPlay: computeCenterPlaySlots(input.view, input.lastPlayedCards, input.cards),
 		hand: computeHandCards({ view: input.view, seat: input.seat, validActions: input.validActions, cards: input.cards, interaction: input.handInteraction })
 	};
 }
@@ -340,6 +357,19 @@ export function recordLastPlayedCard(state: LastPlayedCards, played: PlayedEvent
 	if (!event || typeof event !== 'object' || event.type !== 'CardPlayed') return state;
 	if (typeof event.combatantIndex !== 'number' || typeof event.cardId !== 'string') return state;
 	return { ...state, [event.combatantIndex]: event.cardId };
+}
+
+/**
+ * The center play area: one persistent slot per combatant index, dead or
+ * alive, showing its last played card from `lastPlayedCards`.
+ */
+export function computeCenterPlaySlots(view: BattleView, lastPlayedCards: LastPlayedCards, cards: ReadonlyMap<string, CardDefinition>): CenterPlaySlot[] {
+	return view.combatants.map((combatant, combatantIndex) => {
+		const cardId = lastPlayedCards[combatantIndex];
+		if (cardId === undefined) return { kind: 'empty', combatantIndex, combatantName: combatant.name };
+		const card = cards.get(cardId) ?? null;
+		return { kind: 'played', combatantIndex, combatantName: combatant.name, cardId, card, cardName: card?.name ?? cardId };
+	});
 }
 
 /** The combatant panel a visual effect lands on. */
