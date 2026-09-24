@@ -8,7 +8,7 @@ Click interaction is ported, not redesigned: while targeting, clicking a combata
 
 **Blocked by:** 01 (Split view-model tests from DOM screen tests)
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] Konva added as a runtime dependency; no `canvas`/`skia-canvas` native dependency added
 - [x] Stage renders at a fixed logical resolution, uniformly scaled and letterboxed to the window, and rescales on window resize

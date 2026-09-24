@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (Konva stage shell + combatant panels)
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] Synergy strip renders on its own layer between the center play area and the own-status+ally cluster
 - [x] Staged slots show owner, card name, colour, and expiry turn; empty slots show a placeholder
