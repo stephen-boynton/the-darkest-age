@@ -50,6 +50,10 @@ const FLOAT_SECONDS = 0.5;
 const REACTION_FLASH_OPACITY = 0.35;
 const REACTION_SECONDS = 0.3;
 const REACTION_SHAKE = 8;
+/** How long a changed HP or energy bar takes to slide its fill to the new value. */
+const BAR_SECONDS = 0.4;
+/** HP and energy bars sit between their numeric values and the block count on the panel. */
+const BAR = { x: 112, width: 100, height: 10, track: '#2a2a36', hp: '#c0392b', energy: '#2980b9' };
 /** How far the card being played rises out of the hand. */
 const SELECTED_LIFT = 14;
 const HAND_ROW_WIDTH = HAND_CARD_WIDTH - 12;
@@ -122,6 +126,8 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 
 	/** The drawn panel group per combatant index, where its floats attach. */
 	let panelGroups = new Map<number, Konva.Group>();
+	/** The HP and energy each panel's bars last showed, by combatant id, so a change tweens from there. */
+	let drawnBars = new Map<string, PanelBars>();
 
 	/** The hand as last drawn, redrawn once a dragged card settles. */
 	let lastHand: { cards: readonly HandCardState[]; block: HandBlock } = { cards: [], block: 'open' };
@@ -145,10 +151,17 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		const shown = panels.filter(panel => panel.region.kind !== 'enemy-row' || panel.region.slot < MAX_ENEMY_SLOTS);
 		const slotCounts = { 'enemy-row': 0, 'own-cluster': 0 };
 		for (const panel of shown) slotCounts[panel.region.kind]++;
+		const previousBars = drawnBars;
+		drawnBars = new Map();
 		for (const panel of shown) {
-			const group = panelNode(panel, slotCounts[panel.region.kind]);
+			const { group, fills } = panelNode(panel, slotCounts[panel.region.kind], previousBars.get(panel.id));
 			panelGroups.set(panel.index, group);
+			drawnBars.set(panel.id, panelBars(panel));
 			(panel.region.kind === 'enemy-row' ? enemyRow : ownCluster).add(group);
+			// Tweened once on their layer, which the tween redraws.
+			for (const { fill, width } of fills) {
+				if (fill.width() !== width) new Konva.Tween({ node: fill, duration: BAR_SECONDS, easing: Konva.Easings.EaseInOut, width }).play();
+			}
 		}
 		enemyRow.batchDraw();
 		ownCluster.batchDraw();
@@ -417,7 +430,35 @@ function endTurnNode(container: HTMLDivElement, click: () => void): EndTurnNode 
 	};
 }
 
-function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
+/** The values a panel's bars show. */
+interface PanelBars {
+	hp: number;
+	maxHp: number;
+	energy: number;
+	maxEnergy: number;
+}
+
+function panelBars(panel: CombatantPanel): PanelBars {
+	return { hp: panel.hp, maxHp: panel.maxHp, energy: panel.energy, maxEnergy: panel.maxEnergy };
+}
+
+/** A bar's fill width for `value` out of `max`, clamped to the bar. */
+function barFillWidth(value: number, max: number): number {
+	return max > 0 ? BAR.width * Math.min(1, Math.max(0, value / max)) : 0;
+}
+
+/** A bar fill as drawn, and the width it should end at. */
+interface BarFill {
+	fill: Konva.Rect;
+	width: number;
+}
+
+/**
+ * A combatant's panel. Its HP and energy bar fills draw at the `previous`
+ * values, if any, for the caller to tween to their current width; with no
+ * previous values they draw at their current width.
+ */
+function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars | undefined): { group: Konva.Group; fills: BarFill[] } {
 	const rect = panelRect(panel.region, slotCount);
 	const group = new Konva.Group({ name: 'panel', x: rect.x, y: rect.y, width: rect.width, height: rect.height });
 	group.setAttr('combatantIndex', panel.index);
@@ -432,12 +473,25 @@ function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
 			stroke: panel.isOwn ? GOLD : STROKE, strokeWidth: panel.isOwn ? 3 : 1
 		}),
 		text({ y: 12, text: `${panel.name}${panel.isOwn ? ' (you)' : ''}`, fontSize: 18, fontStyle: 'bold' }),
-		text({ y: 42, text: `HP ${panel.hp}/${panel.maxHp}   Block ${panel.block}` }),
+		text({ y: 42, text: `HP ${panel.hp}/${panel.maxHp}` }),
+		text({ y: 43, x: BAR.x + BAR.width + 8, width: rect.width - 12 - (BAR.x + BAR.width + 8), text: `Block ${panel.block}`, fontSize: 14, align: 'right' }),
 		text({ y: 66, text: `Energy ${panel.energy}/${panel.maxEnergy}` }),
 		text({ y: 90, text: statuses === '' ? '' : `Status: ${statuses}`, fontSize: 14, fill: MUTED, height: 34, ellipsis: true, wrap: 'word' }),
 		text({ y: rect.height - 22, text: `deck ${panel.deckCount} · discard ${panel.discardCount}`, fontSize: 12, fill: MUTED, align: 'right' })
 	);
-	return group;
+	const from = previous ?? panelBars(panel);
+	const fills = [
+		barNode(group, 45, BAR.hp, barFillWidth(from.hp, from.maxHp), barFillWidth(panel.hp, panel.maxHp)),
+		barNode(group, 69, BAR.energy, barFillWidth(from.energy, from.maxEnergy), barFillWidth(panel.energy, panel.maxEnergy))
+	];
+	return { group, fills };
+}
+
+/** Adds a bar's track and fill to a panel, the fill drawn at `fromWidth`. */
+function barNode(group: Konva.Group, y: number, colour: string, fromWidth: number, width: number): BarFill {
+	const fill = new Konva.Rect({ x: BAR.x, y, width: fromWidth, height: BAR.height, cornerRadius: 3, fill: colour, listening: false });
+	group.add(new Konva.Rect({ x: BAR.x, y, width: BAR.width, height: BAR.height, cornerRadius: 3, fill: BAR.track, listening: false }), fill);
+	return { fill, width };
 }
 
 /**
