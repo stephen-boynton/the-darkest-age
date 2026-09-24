@@ -13,48 +13,6 @@
         position: fixed;
         inset: 0;
       }
-      #hand-panel {
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        display: flex;
-        justify-content: center;
-        padding: 8px;
-      }
-      /* Only the cards take clicks, so the stage around them still does. */
-      #battle-screen > #hand-panel {
-        pointer-events: none;
-      }
-      #hand-panel ul {
-        pointer-events: auto;
-        display: flex;
-        gap: 8px;
-        list-style: none;
-        margin: 0;
-        padding: 0;
-      }
-      .game-card {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 4px;
-        padding: 6px;
-        background: #16161d;
-        border: 1px solid #3a3a4a;
-        border-radius: 8px;
-        color: #eee;
-        cursor: pointer;
-      }
-      .game-card img {
-        width: 72px;
-        height: 96px;
-        object-fit: cover;
-        border-radius: 4px;
-      }
-      .game-card-name {
-        font-size: 12px;
-      }
       /* DOM overlays above the stage: only the overlays themselves take
          clicks, so the stage underneath receives the rest. */
       #battle-screen {
@@ -101,18 +59,6 @@
       #synergy-strip [data-colour="green"] {
         border-color: #27ae60;
       }
-      #hand-panel .card-row {
-        display: flex;
-        gap: 4px;
-        justify-content: center;
-      }
-      .card-summary {
-        font-size: 11px;
-        color: #bbb;
-        margin: 2px 0;
-        max-width: 84px;
-        text-align: center;
-      }
       [data-role="end-turn"] {
         position: fixed;
         right: 16px;
@@ -141,13 +87,6 @@
         text-align: center;
         color: #d8b24a;
         font-weight: bold;
-      }
-      .input-locked {
-        opacity: 0.6;
-        pointer-events: none;
-      }
-      #hand-panel.input-locked ul {
-        pointer-events: none;
       }
     </style>
   </head>

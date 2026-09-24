@@ -72,3 +72,27 @@ export function panelRect(region: PanelRegion, slotCount: number): Rect {
 		height: area.height
 	};
 }
+
+export const HAND_CARD_WIDTH = 150;
+export const HAND_CARD_HEIGHT = 224;
+const HAND_CARD_GAP = 12;
+const HAND_MARGIN = 24;
+
+/**
+ * Where one hand card sits: cards run left-to-right in hand order, the row
+ * centred along the bottom edge. A hand too wide for the region overlaps its
+ * cards evenly rather than overflowing.
+ */
+export function handCardRect(cardIndex: number, cardCount: number): Rect {
+	const area = REGIONS.hand;
+	const available = area.width - 2 * HAND_MARGIN;
+	const naturalStep = HAND_CARD_WIDTH + HAND_CARD_GAP;
+	const step = cardCount > 1 ? Math.min(naturalStep, (available - HAND_CARD_WIDTH) / (cardCount - 1)) : naturalStep;
+	const rowWidth = HAND_CARD_WIDTH + Math.max(0, cardCount - 1) * step;
+	return {
+		x: area.x + (area.width - rowWidth) / 2 + cardIndex * step,
+		y: area.y + area.height - HAND_CARD_HEIGHT - 6,
+		width: HAND_CARD_WIDTH,
+		height: HAND_CARD_HEIGHT
+	};
+}

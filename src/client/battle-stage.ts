@@ -9,14 +9,27 @@
  * native canvas binding); the data it draws is covered by the view-model tests.
  */
 import Konva from 'konva';
-import type { BattleStage } from './battle-screen.js';
-import type { CombatantPanel, FloatEffect, TurnState } from './battle-view-model.js';
-import { fitStage, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS } from './stage-layout.js';
+import type { CardRow } from '../rules/types.js';
+import { NO_HAND_INPUT, type BattleStage, type HandInput } from './battle-screen.js';
+import type { CombatantPanel, FloatEffect, HandCardState, TurnState } from './battle-view-model.js';
+import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
+import { fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS } from './stage-layout.js';
 
 const FONT = 'sans-serif';
 const TEXT = '#eee';
 const MUTED = '#aaa';
+const GOLD = '#d8b24a';
+const STROKE = '#3a3a4a';
+const HOVER_STROKE = '#6a6a84';
+const CARD_FILL = '#16161d';
+const CARD_HOVER_FILL = '#20202a';
+const ROW_FILL = '#2c2c3c';
+const ROW_DISABLED_FILL = '#1c1c24';
 const FLOAT_TONES: Record<FloatEffect['tone'], string> = { damage: '#ff6b6b', effect: '#7ad97a' };
+/** How far the card being played rises out of the hand. */
+const SELECTED_LIFT = 14;
+const HAND_ROW_WIDTH = HAND_CARD_WIDTH - 12;
+const HAND_ROW_HEIGHT = 22;
 
 export function createKonvaBattleStage(container: HTMLDivElement, win: Window): BattleStage {
 	const stage = new Konva.Stage({ container, width: win.innerWidth, height: win.innerHeight });
@@ -45,6 +58,9 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	}
 	fit();
 	win.addEventListener('resize', fit);
+
+	const cardArt = createCardArtNodes();
+	let handInput: HandInput = NO_HAND_INPUT;
 
 	/** The drawn panel group per combatant index, where its floats attach. */
 	let panelGroups = new Map<number, Konva.Group>();
@@ -80,15 +96,29 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		group.getLayer()?.batchDraw();
 	}
 
+	function renderHand(cards: readonly HandCardState[], inputBlocked: boolean): void {
+		hand.destroyChildren();
+		container.style.cursor = '';
+		const draw: HandDraw = { cardCount: cards.length, inputBlocked, cardArt, input: handInput, container };
+		for (const card of cards) hand.add(handCardNode(card, draw));
+		hand.batchDraw();
+	}
+
+	function onHandInput(handlers: HandInput): void {
+		handInput = handlers;
+	}
+
 	function onClick(handler: (combatantIndex: number | null) => void): void {
 		stage.off('click tap');
 		stage.on('click tap', event => {
+			// Hand clicks are hand input only; they never choose or cancel a target.
+			if (event.target !== stage && event.target.getLayer() === hand) return;
 			const panel = event.target === stage ? undefined : event.target.findAncestor('.panel', true);
 			handler(panel ? (panel.getAttr('combatantIndex') as number) : null);
 		});
 	}
 
-	return { renderTurn, renderPanels, showFloat, onClick };
+	return { renderTurn, renderPanels, showFloat, renderHand, onClick, onHandInput };
 }
 
 function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
@@ -102,7 +132,7 @@ function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
 		new Konva.Rect({
 			width: rect.width, height: rect.height, cornerRadius: 8,
 			fill: 'rgba(20, 20, 28, 0.85)',
-			stroke: panel.isOwn ? '#d8b24a' : '#3a3a4a', strokeWidth: panel.isOwn ? 3 : 1
+			stroke: panel.isOwn ? GOLD : STROKE, strokeWidth: panel.isOwn ? 3 : 1
 		}),
 		text({ y: 12, text: `${panel.name}${panel.isOwn ? ' (you)' : ''}`, fontSize: 18, fontStyle: 'bold' }),
 		text({ y: 42, text: `HP ${panel.hp}/${panel.maxHp}   Block ${panel.block}` }),
@@ -110,5 +140,57 @@ function panelNode(panel: CombatantPanel, slotCount: number): Konva.Group {
 		text({ y: 90, text: statuses === '' ? '' : `Status: ${statuses}`, fontSize: 14, fill: MUTED, height: 34, ellipsis: true, wrap: 'word' }),
 		text({ y: rect.height - 22, text: `deck ${panel.deckCount} · discard ${panel.discardCount}`, fontSize: 12, fill: MUTED, align: 'right' })
 	);
+	return group;
+}
+
+/** What every hand card draw shares. */
+interface HandDraw {
+	cardCount: number;
+	/** Draws every row disabled. */
+	inputBlocked: boolean;
+	cardArt: CardArtNodes;
+	input: HandInput;
+	/** Where the pointer cursor is set over enabled rows. */
+	container: HTMLDivElement;
+}
+
+function handCardNode(card: HandCardState, draw: HandDraw): Konva.Group {
+	const rect = handCardRect(card.cardIndex, draw.cardCount);
+	const group = new Konva.Group({ x: rect.x, y: rect.y - (card.selected ? SELECTED_LIFT : 0), width: rect.width, height: rect.height });
+	const text = (config: Konva.TextConfig): Konva.Text => new Konva.Text({ fontFamily: FONT, fill: TEXT, x: 6, width: rect.width - 12, align: 'center', listening: false, ...config });
+	const artWidth = 60;
+
+	group.add(
+		new Konva.Rect({
+			width: rect.width, height: rect.height, cornerRadius: 8,
+			fill: card.hovered ? CARD_HOVER_FILL : CARD_FILL,
+			stroke: card.selected ? GOLD : card.hovered ? HOVER_STROKE : STROKE, strokeWidth: card.selected ? 3 : 1
+		}),
+		text({ y: 6, text: card.name, fontSize: 13, fontStyle: 'bold', height: 16, ellipsis: true, wrap: 'none' }),
+		draw.cardArt(card.card, { x: (rect.width - artWidth) / 2, y: 26, width: artWidth, height: 96 }),
+		text({ y: 128, text: card.summary, fontSize: 11, fill: MUTED, height: 40, ellipsis: true, wrap: 'word' }),
+		rowNode(card, 'action', 172, draw),
+		rowNode(card, 'synergy', 198, draw)
+	);
+	group.on('mouseenter', () => draw.input.enter(card.cardIndex));
+	group.on('mouseleave', () => draw.input.leave(card.cardIndex));
+	return group;
+}
+
+function rowNode(card: HandCardState, row: CardRow, y: number, draw: HandDraw): Konva.Group {
+	const state = card.rows[row];
+	const enabled = state.playable && !draw.inputBlocked;
+	const width = HAND_ROW_WIDTH;
+	const group = new Konva.Group({ x: 6, y, width, height: HAND_ROW_HEIGHT, opacity: enabled ? 1 : 0.4 });
+	const label = row === 'action' ? `Play action (${state.cost ?? '?'})` : `Stage synergy (${state.cost ?? '?'})`;
+	group.add(
+		new Konva.Rect({ width, height: HAND_ROW_HEIGHT, cornerRadius: 4, fill: enabled ? ROW_FILL : ROW_DISABLED_FILL, stroke: HOVER_STROKE, strokeWidth: 1 }),
+		new Konva.Text({ width, height: HAND_ROW_HEIGHT, text: label, fontFamily: FONT, fontSize: 11, fill: TEXT, align: 'center', verticalAlign: 'middle', listening: false })
+	);
+	group.on('click tap', () => draw.input.play(card.cardIndex, row));
+	if (enabled) {
+		group.on('mouseenter', () => { draw.container.style.cursor = 'pointer'; });
+		group.on('mouseleave', () => { draw.container.style.cursor = ''; });
+	}
 	return group;
 }

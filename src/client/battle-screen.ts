@@ -2,11 +2,10 @@
  * Battle screen presentation (ticket 06). The full-window canvas surface is
  * composed from server-provided authoritative views only: a turn header,
  * enemy and ally panels, the synergy strip, the hand, and an end-turn
- * control. The turn header and combatant panels draw on the injected
+ * control. The turn header, combatant panels, and hand draw on the injected
  * `BattleStage` (Konva in the browser); the rest are DOM overlays until they
- * move onto the stage too. Card art keeps the existing card-view/art-serving
- * seam with its defined fallback behavior; effect summaries and expiry turns
- * are read from the shared canonical content catalog for rendering only.
+ * move onto the stage too. Effect summaries and expiry turns are read from
+ * the shared canonical content catalog for rendering only.
  *
  * Presentation only: no rules resolver, no session, no battle simulation.
  * Every player intent leaves through one injected callback, and the document
@@ -17,7 +16,6 @@
 import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
-import { createHandElement, type CardElementOptions } from './card-view.js';
 import { chooseTarget, computeBattleViewModel, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type BattleViewModel, type CombatantPanel, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
 
 /**
@@ -30,9 +28,30 @@ export interface BattleStage {
 	renderPanels(panels: readonly CombatantPanel[]): void;
 	/** Shows a float on its target panel until the next `renderPanels`. */
 	showFloat(float: FloatEffect): void;
-	/** Sets the one handler for stage clicks: the combatant panel hit, or null for anywhere else. */
+	/**
+	 * Redraws the hand from scratch, in hand order. Unplayable rows draw
+	 * disabled; `inputBlocked` draws every row disabled.
+	 */
+	renderHand(hand: readonly HandCardState[], inputBlocked: boolean): void;
+	/**
+	 * Sets the one handler for stage clicks outside the hand: the combatant
+	 * panel hit, or null for anywhere else.
+	 */
 	onClick(handler: (combatantIndex: number | null) => void): void;
+	/** Sets the handlers for hand input: row clicks and pointer movement over cards. */
+	onHandInput(handlers: HandInput): void;
 }
+
+/** Hand input the stage reports, keyed by hand card index. */
+export interface HandInput {
+	/** A row control was clicked, whether or not it is drawn enabled. */
+	play(cardIndex: number, row: CardRow): void;
+	enter(cardIndex: number): void;
+	leave(cardIndex: number): void;
+}
+
+/** Hand input that ignores everything, until the screen sets its handlers. */
+export const NO_HAND_INPUT: HandInput = Object.freeze({ play: () => {}, enter: () => {}, leave: () => {} });
 
 export interface BattleScreenOptions {
 	doc: Document;
@@ -73,14 +92,12 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	synergyStrip.dataset.role = 'synergy-strip';
 	root.append(synergyStrip);
 
-	const handRegion = doc.createElement('section');
-	handRegion.id = 'hand-panel';
 	const endTurn = doc.createElement('button');
 	endTurn.type = 'button';
 	endTurn.dataset.role = 'end-turn';
 	endTurn.textContent = 'End Turn';
 	endTurn.disabled = true;
-	root.append(handRegion, endTurn);
+	root.append(endTurn);
 
 	const eventLog = doc.createElement('ol');
 	eventLog.id = 'event-log';
@@ -95,13 +112,15 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	let lastPlayedCards = NO_LAST_PLAYED_CARDS;
 	let handInteraction: HandInteraction = NO_HAND_INTERACTION;
 
-	/** Every interactive control, disabled while locked, targeting, or not actionable. */
-	function refreshInputEnabled(): void {
-		const blocked = locked || targeting.isTargeting;
-		endTurn.disabled = blocked || !current?.model.turn.canEndTurn;
-		for (const button of Array.from(root.querySelectorAll('button[data-role="play"]'))) {
-			(button as HTMLButtonElement).disabled = blocked || !handRow(Number((button.closest('[data-card-index]') as HTMLElement).dataset.cardIndex), (button as HTMLElement).dataset.row as CardRow)?.playable;
-		}
+	/** Hand rows and end turn take no input while locked or targeting. */
+	function inputBlocked(): boolean {
+		return locked || targeting.isTargeting;
+	}
+
+	/** Redraws every interactive control, disabled while blocked or not actionable. */
+	function refreshControls(): void {
+		endTurn.disabled = inputBlocked() || !current?.model.turn.canEndTurn;
+		renderHand();
 	}
 
 	let current: {
@@ -114,11 +133,15 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		return current?.model.hand[cardIndex]?.rows[row];
 	}
 
-	/** Applies a hover/selection transition and re-derives the hand's flags. */
-	function updateHandInteraction(next: HandInteraction): void {
+	/**
+	 * Applies a hover/selection transition and re-derives the hand's flags.
+	 * Returns whether anything changed.
+	 */
+	function updateHandInteraction(next: HandInteraction): boolean {
+		if (next.hoveredIndex === handInteraction.hoveredIndex && next.selectedIndex === handInteraction.selectedIndex) return false;
 		handInteraction = next;
-		if (!current) return;
-		current.model.hand = computeHandCards({ view: current.view, seat, validActions: current.validActions, cards, interaction: handInteraction });
+		if (current) current.model.hand = computeHandCards({ view: current.view, seat, validActions: current.validActions, cards, interaction: handInteraction });
+		return true;
 	}
 
 	// --- commit (authoritative view projection) ---
@@ -135,9 +158,8 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		stage.renderTurn(model.turn);
 		renderSynergyStrip(model.synergySlots);
 		stage.renderPanels(model.panels);
-		renderHand(model.hand);
 		renderTurnEndState(view);
-		refreshInputEnabled();
+		refreshControls();
 	}
 
 	/** Battle-over projection: when the battle ended, only the outcome shows. */
@@ -174,52 +196,19 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	// --- hand ---
 
-	function renderHand(handCards: HandCardState[]): void {
-		const cardOptions: CardElementOptions[] = handCards.map(handCard => ({
-			card: { id: handCard.cardId, name: handCard.name },
-			art: handCard.card ?? undefined
-		}));
-		const hand = createHandElement(doc, cardOptions);
-
-		for (const handCard of handCards) {
-			const { cardIndex } = handCard;
-			const item = hand.children[cardIndex] as HTMLElement;
-			item.dataset.cardIndex = String(cardIndex);
-			item.addEventListener('pointerenter', () => updateHandInteraction(setHoveredCard(handInteraction, cardIndex)));
-			item.addEventListener('pointerleave', () => {
-				if (handInteraction.hoveredIndex === cardIndex) updateHandInteraction(setHoveredCard(handInteraction, null));
-			});
-			const row = doc.createElement('div');
-			row.className = 'card-row';
-			row.append(
-				rowButton(handCard, 'action'),
-				rowButton(handCard, 'synergy')
-			);
-			const summary = doc.createElement('p');
-			summary.className = 'card-summary';
-			summary.textContent = handCard.summary;
-			item.append(summary, row);
-		}
-		handRegion.replaceChildren(hand);
+	function renderHand(): void {
+		stage.renderHand(current?.model.hand ?? [], inputBlocked());
 	}
 
-	function rowButton(handCard: HandCardState, row: CardRow): HTMLButtonElement {
-		const state = handCard.rows[row];
-		const button = doc.createElement('button');
-		button.type = 'button';
-		button.dataset.role = 'play';
-		button.dataset.row = row;
-		button.textContent = row === 'action' ? `Play action (${state.cost ?? '?'})` : `Stage synergy (${state.cost ?? '?'})`;
-		button.disabled = true;
-		if (state.disabledReason !== null) button.dataset.reason = state.disabledReason;
-		button.addEventListener('click', () => selectCard(handCard.cardIndex, row));
-		return button;
+	/** Redraws only on a real change: a redraw re-fires pointer enter on the new nodes. */
+	function hoverCard(cardIndex: number | null): void {
+		if (updateHandInteraction(setHoveredCard(handInteraction, cardIndex))) renderHand();
 	}
 
 	// --- targeting and intent submission ---
 
 	function selectCard(cardIndex: number, row: CardRow): void {
-		if (locked || !handRow(cardIndex, row)?.playable || !current) return;
+		if (inputBlocked() || !handRow(cardIndex, row)?.playable || !current) return;
 		applyTargeting(selectCardToPlay(current.validActions, cardIndex, row));
 	}
 
@@ -234,7 +223,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		updateHandInteraction(setSelectedCard(handInteraction, state.isTargeting ? state.cardIndex : null));
 		renderTargetingHint();
 		if (intent) submit(intent);
-		else refreshInputEnabled();
+		else refreshControls();
 	}
 
 	function renderTargetingHint(): void {
@@ -286,21 +275,23 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	function setLocked(next: boolean): void {
 		locked = next;
 		if (locked) cancelTargeting();
-		refreshInputEnabled();
-		handRegion.classList.toggle('input-locked', locked);
+		refreshControls();
 	}
 
 	// While targeting, clicking a combatant panel on the stage chooses it (a
 	// non-target cancels) and clicking anywhere else but the hand cancels; the
-	// play controls must not immediately undo targeting.
+	// stage reports hand clicks only as hand input.
 	stage.onClick(combatantIndex => {
 		if (!targeting.isTargeting) return;
 		applyTargeting(combatantIndex === null ? { state: NOT_TARGETING, intent: null } : chooseTarget(targeting, combatantIndex));
 	});
-	root.addEventListener('click', event => {
-		if (!targeting.isTargeting) return;
-		if ((event.target as Element | null)?.closest('#hand-panel')) return;
-		cancelTargeting();
+	root.addEventListener('click', cancelTargeting);
+	stage.onHandInput({
+		play: selectCard,
+		enter: cardIndex => hoverCard(cardIndex),
+		leave: cardIndex => {
+			if (handInteraction.hoveredIndex === cardIndex) hoverCard(null);
+		}
 	});
 
 	endTurn.addEventListener('click', () => submit({ kind: 'END_TURN' }));

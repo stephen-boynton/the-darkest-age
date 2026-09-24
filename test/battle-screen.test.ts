@@ -1,7 +1,8 @@
 // Ticket 06: full canvas battle presentation — headless DOM component tests
-// for the battle screen (targeting, end turn, event feedback, animation
-// locking, art fallback). Pure view-model coverage lives in
-// battle-view-model.test.ts; these tests only construct the screen.
+// for the battle screen (hand input, targeting, end turn, event feedback,
+// animation locking). Pure view-model coverage lives in
+// battle-view-model.test.ts and card art loading in card-image.test.ts; these
+// tests only construct the screen.
 //
 // The screen is a pure presentation component over server-provided views: the
 // document is injected (jsdom) so tests run under node:test, every intent
@@ -11,34 +12,51 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { createBattleScreen, type BattleScreen, type BattleStage } from '../src/client/battle-screen.js';
-import type { CombatantPanel, FloatEffect, TurnState } from '../src/client/battle-view-model.js';
+import { createBattleScreen, type BattleScreen, type BattleStage, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
+import type { CombatantPanel, FloatEffect, HandCardState, TurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
-import type { ValidAction, Intent } from '../src/rules/types.js';
+import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
 import { cards, catalog, combatant, makeView, ownHand, viewWithHand } from './battle-view-fixtures.js';
 
 const doc = new JSDOM().window.document;
 
-/** Records what the screen draws on the stage; `click` stands in for a stage hit. */
+/**
+ * Records what the screen draws on the stage; `click`, `play`, `enter` and
+ * `leave` stand in for stage hits on a panel or elsewhere, a hand row, and
+ * pointer movement over a hand card.
+ */
 interface FakeStage extends BattleStage {
 	turn: TurnState | null;
 	panels: readonly CombatantPanel[];
 	floats: FloatEffect[];
+	hand: readonly HandCardState[];
+	handBlocked: boolean;
 	click(combatantIndex: number | null): void;
+	play(cardIndex: number, row: CardRow): void;
+	enter(cardIndex: number): void;
+	leave(cardIndex: number): void;
 }
 
 function fakeStage(): FakeStage {
 	let handler: (combatantIndex: number | null) => void = () => {};
+	let hand: HandInput = NO_HAND_INPUT;
 	const stage: FakeStage = {
 		turn: null,
 		panels: [],
 		floats: [],
+		hand: [],
+		handBlocked: false,
 		renderTurn: turn => { stage.turn = turn; },
 		// Rendering panels redraws them from scratch, dropping any floats.
 		renderPanels: panels => { stage.panels = panels; stage.floats = []; },
 		showFloat: float => { stage.floats.push(float); },
+		renderHand: (cards, inputBlocked) => { stage.hand = cards; stage.handBlocked = inputBlocked; },
 		onClick: next => { handler = next; },
-		click: combatantIndex => handler(combatantIndex)
+		onHandInput: next => { hand = next; },
+		click: combatantIndex => handler(combatantIndex),
+		play: (cardIndex, row) => hand.play(cardIndex, row),
+		enter: cardIndex => hand.enter(cardIndex),
+		leave: cardIndex => hand.leave(cardIndex)
 	};
 	return stage;
 }
@@ -75,6 +93,50 @@ test('the turn header ticks on the stage between commits', () => {
 	assert.equal(stage.turn?.headerText, "Turn 2 — Hero's turn (9s left)");
 });
 
+// --- hand ---
+
+test('a commit draws the hand on the stage in hand order with names, summaries, and row costs', () => {
+	const [first, second] = catalog.cards;
+	const { stage } = makeScreen(viewWithHand([second!.id, first!.id]), [
+		{ cardIndex: 1, availableRows: ['action'], unavailableReasons: { synergy: 'row_unavailable' }, targetIndices: [1] }
+	]);
+	assert.deepEqual(stage.hand.map(card => [card.cardIndex, card.name]), [[0, second!.name], [1, first!.name]]);
+	assert.notEqual(stage.hand[1]!.summary, '');
+	assert.deepEqual(stage.hand[1]!.rows.action, { cost: first!.actionCost, playable: true, disabledReason: null });
+	assert.equal(stage.hand[1]!.rows.synergy.playable, false);
+	assert.equal(stage.hand[0]!.rows.action.playable, false);
+	assert.equal(stage.handBlocked, false);
+});
+
+test('playing a single-target row on the stage submits the intent straight away', () => {
+	const { screen, stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1] }
+	]);
+	stage.play(0, 'action');
+	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }]);
+	assert.equal(screen.isTargeting(), false);
+});
+
+test('an unplayable row ignores clicks', () => {
+	const { screen, stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: { synergy: 'row_unavailable' }, targetIndices: [1] }
+	]);
+	stage.play(0, 'synergy');
+	assert.deepEqual(intents, []);
+	assert.equal(screen.isTargeting(), false);
+});
+
+test('pointer enter and leave on a hand card redraw it hovered and unhovered', () => {
+	const { stage } = makeScreen(viewWithHand([catalog.cards[0]!.id, catalog.cards[1]!.id]));
+	stage.enter(1);
+	assert.deepEqual(stage.hand.map(card => card.hovered), [false, true]);
+	// A stale leave from a card no longer hovered changes nothing.
+	stage.leave(0);
+	assert.deepEqual(stage.hand.map(card => card.hovered), [false, true]);
+	stage.leave(1);
+	assert.deepEqual(stage.hand.map(card => card.hovered), [false, false]);
+});
+
 // --- targeting ---
 
 const targetingCardIndex = () => {
@@ -101,7 +163,7 @@ function targetingSetup(): Harness {
 
 test('the screen shows the targeting hint and submits the target panel clicked on the stage', () => {
 	const { screen, root, stage, intents } = targetingSetup();
-	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	stage.play(0, 'action');
 	assert.equal(screen.isTargeting(), true);
 	assert.notEqual(root.querySelector('[data-role="targeting-hint"]'), null);
 	stage.click(2);
@@ -109,21 +171,32 @@ test('the screen shows the targeting hint and submits the target panel clicked o
 	assert.equal(screen.isTargeting(), false);
 	assert.equal(root.querySelector('[data-role="targeting-hint"]'), null);
 	// Controls stay disabled until the server's answer commits.
-	assert.equal(root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.disabled, true);
+	assert.equal(stage.handBlocked, true);
+});
+
+test('the card being played is drawn selected while targeting, and hand input is blocked', () => {
+	const { stage, intents } = targetingSetup();
+	stage.play(0, 'action');
+	assert.equal(stage.hand[0]!.selected, true);
+	assert.equal(stage.handBlocked, true);
+	stage.play(0, 'action');
+	assert.deepEqual(intents, []);
+	stage.click(null);
+	assert.equal(stage.hand[0]!.selected, false);
 });
 
 test('the screen cancels targeting when the stage is clicked away from any panel', () => {
-	const { screen, root, stage, intents } = targetingSetup();
-	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	const { screen, stage, intents } = targetingSetup();
+	stage.play(0, 'action');
 	stage.click(null);
 	assert.equal(screen.isTargeting(), false);
-	assert.equal(root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.disabled, false);
+	assert.equal(stage.handBlocked, false);
 	assert.deepEqual(intents, []);
 });
 
 test('the screen cancels targeting when a DOM overlay outside the hand is clicked', () => {
-	const { screen, root, intents } = targetingSetup();
-	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	const { screen, root, stage, intents } = targetingSetup();
+	stage.play(0, 'action');
 	root.dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
 	assert.equal(screen.isTargeting(), false);
 	assert.deepEqual(intents, []);
@@ -131,7 +204,7 @@ test('the screen cancels targeting when a DOM overlay outside the hand is clicke
 
 test('the screen cancels targeting when a non-target panel is clicked on the stage', () => {
 	const { screen, root, stage, intents } = targetingSetup();
-	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	stage.play(0, 'action');
 	stage.click(0);
 	assert.equal(screen.isTargeting(), false);
 	assert.equal(root.querySelector('[data-role="targeting-hint"]'), null);
@@ -160,29 +233,17 @@ test('the screen renders emitted log entries and stage floats, and clears floats
 // --- animation locking ---
 
 test('input is ignored while the presentation is animation-locked', () => {
-	const { screen, root, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
+	const { screen, root, stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
 		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1] }
 	]);
 	screen.setLocked(true);
 	root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.click();
-	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	stage.play(0, 'action');
 	assert.deepEqual(intents, []);
 	assert.equal(root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.disabled, true);
+	assert.equal(stage.handBlocked, true);
 	screen.setLocked(false);
+	assert.equal(stage.handBlocked, false);
 	root.querySelector<HTMLButtonElement>('[data-role="end-turn"]')!.click();
 	assert.deepEqual(intents, [{ kind: 'END_TURN' }]);
-});
-
-// --- art fallback ---
-
-test('hand cards render authored art, degrading to the card back exactly once on a runtime load failure', () => {
-	const { root } = makeScreen(viewWithHand([catalog.cards[0]!.id]));
-	const cardButton = root.querySelector('button.game-card') as HTMLButtonElement;
-	assert.ok(cardButton, 'hand renders the card-view seam');
-	// cards.json now carries real art_family/art_tier metadata (ticket 06), so authored art renders.
-	assert.equal(cardButton.dataset.art, 'authored');
-	const img = cardButton.querySelector('img')!;
-	img.dispatchEvent(new doc.defaultView!.Event('error'));
-	// Runtime failure degrades to the card back exactly once (card-view seam).
-	assert.equal(cardButton.dataset.art, 'fallback');
 });
