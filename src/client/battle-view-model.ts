@@ -4,13 +4,16 @@
  * played-event history, everything the battle screen's rendering layer draws — so that state is testable without
  * a DOM or canvas, and a DOM or Konva renderer only maps data onto nodes.
  *
- * Pure: no DOM, no Konva, no rules resolver. Screen-local UI state (the
- * animation lock, targeting mode) stays with the renderer; hand hover and
- * selection are tracked here as `HandInteraction` the renderer drives.
+ * Pure: no DOM, no Konva, no rules resolver. The animation lock stays with
+ * the renderer; hand hover and selection (`HandInteraction`) and targeting
+ * mode (`TargetingState`) are tracked here as pure transitions the renderer
+ * drives.
  */
 import type { BattleView } from '../session/battle-session.js';
-import type { CardDefinition, CardRow, Effect, RejectReason, ValidAction } from '../rules/types.js';
+import type { CardDefinition, CardRow, Effect, Intent, RejectReason, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
+
+type PlayCardIntent = Extract<Intent, { kind: 'PLAY_CARD' }>;
 
 export interface TurnState {
 	turnNumber: number;
@@ -285,6 +288,46 @@ export function setHoveredCard(state: HandInteraction, cardIndex: number | null)
 /** Selects a hand card by index, or none; hover is left as is. */
 export function setSelectedCard(state: HandInteraction, cardIndex: number | null): HandInteraction {
 	return { ...state, selectedIndex: cardIndex };
+}
+
+/**
+ * Targeting mode: idle, or waiting for the player to pick one of a selected
+ * card row's valid targets (combatant indices, as `CombatantPanel.index`).
+ */
+export type TargetingState =
+	| { isTargeting: false }
+	| { isTargeting: true; cardIndex: number; row: CardRow; validTargets: readonly number[] };
+
+export const NOT_TARGETING: TargetingState = Object.freeze({ isTargeting: false });
+
+/** A targeting transition's next state, plus the intent it submits, if any. */
+export interface TargetingTransition {
+	state: TargetingState;
+	intent: PlayCardIntent | null;
+}
+
+/**
+ * Selects a hand card row to play. More than one valid target enters
+ * targeting mode; otherwise the play submits directly, against the only
+ * target when there is one.
+ */
+export function selectCardToPlay(validActions: readonly ValidAction[], cardIndex: number, row: CardRow): TargetingTransition {
+	const targets = validActions.find(a => a.cardIndex === cardIndex)?.targetIndices ?? [];
+	if (targets.length > 1) return { state: { isTargeting: true, cardIndex, row, validTargets: targets }, intent: null };
+	const target = targets[0];
+	return {
+		state: NOT_TARGETING,
+		intent: target === undefined ? { kind: 'PLAY_CARD', cardIndex, row } : { kind: 'PLAY_CARD', cardIndex, row, targetIndex: target }
+	};
+}
+
+/**
+ * Picks a combatant while targeting: a valid target submits the pending play
+ * and leaves targeting; any other index cancels without submitting.
+ */
+export function chooseTarget(state: TargetingState, targetIndex: number): TargetingTransition {
+	if (!state.isTargeting || !state.validTargets.includes(targetIndex)) return { state: NOT_TARGETING, intent: null };
+	return { state: NOT_TARGETING, intent: { kind: 'PLAY_CARD', cardIndex: state.cardIndex, row: state.row, targetIndex } };
 }
 
 /**

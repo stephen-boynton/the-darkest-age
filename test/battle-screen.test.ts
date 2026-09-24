@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { loadContentCatalog } from '../src/content/catalog.js';
 import { createBattleScreen, type BattleScreen } from '../src/client/battle-screen.js';
-import { computeBattleViewModel, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, recordLastPlayedCard, setHoveredCard, setSelectedCard, type HandInteraction } from '../src/client/battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type HandInteraction } from '../src/client/battle-view-model.js';
 import type { BattleView, PublicCombatantView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { ValidAction, Intent } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -378,46 +378,76 @@ function targetingSetup(): Harness {
 	return makeScreen(view, actions);
 }
 
-test('selecting a card with multiple living enemy targets enters targeting mode', () => {
-	const { screen, root } = targetingSetup();
-	const cardButton = root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!;
-	cardButton.click();
-	assert.equal(screen.isTargeting(), true);
-	assert.equal(root.querySelector('[data-role="targeting-hint"]') !== null, true);
+const twoTargets: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1, 2] }];
+
+test('selecting a card with multiple valid targets enters targeting mode without submitting', () => {
+	const { state, intent } = selectCardToPlay(twoTargets, 0, 'action');
+	assert.deepEqual(state, { isTargeting: true, cardIndex: 0, row: 'action', validTargets: [1, 2] });
+	assert.equal(intent, null);
 });
 
-test('choosing a target in targeting mode submits the intent and leaves targeting', () => {
+test('selecting a card with a single valid target submits against it without targeting', () => {
+	const oneTarget: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1] }];
+	assert.deepEqual(selectCardToPlay(oneTarget, 0, 'action'), {
+		state: NOT_TARGETING,
+		intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }
+	});
+});
+
+test('selecting an untargeted card submits with no target', () => {
+	const noTargets: ValidAction[] = [{ cardIndex: 1, availableRows: ['synergy'], unavailableReasons: {}, targetIndices: [] }];
+	assert.deepEqual(selectCardToPlay(noTargets, 1, 'synergy'), {
+		state: NOT_TARGETING,
+		intent: { kind: 'PLAY_CARD', cardIndex: 1, row: 'synergy' }
+	});
+});
+
+const targetingTwoTargets = () => selectCardToPlay(twoTargets, 0, 'action').state;
+
+test('choosing a valid target submits the play against it and leaves targeting', () => {
+	assert.deepEqual(chooseTarget(targetingTwoTargets(), 2), {
+		state: NOT_TARGETING,
+		intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }
+	});
+});
+
+test('choosing an invalid target cancels targeting without submitting', () => {
+	assert.deepEqual(chooseTarget(targetingTwoTargets(), 0), { state: NOT_TARGETING, intent: null });
+});
+
+test('choosing a target outside targeting mode does nothing', () => {
+	assert.deepEqual(chooseTarget(NOT_TARGETING, 1), { state: NOT_TARGETING, intent: null });
+});
+
+test('the screen shows the targeting hint and submits the chosen target panel', () => {
 	const { screen, root, intents } = targetingSetup();
 	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
+	assert.equal(screen.isTargeting(), true);
+	assert.notEqual(root.querySelector('[data-role="targeting-hint"]'), null);
 	root.querySelector('[data-combatant-id="orc"]')!.dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
 	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }]);
 	assert.equal(screen.isTargeting(), false);
+	assert.equal(root.querySelector('[data-role="targeting-hint"]'), null);
+	// Controls stay disabled until the server's answer commits.
+	assert.equal(root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.disabled, true);
 });
 
-test('tapping elsewhere cancels targeting without submitting an intent', () => {
+test('the screen cancels targeting when tapped away from any panel', () => {
 	const { screen, root, intents } = targetingSetup();
 	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
-	assert.equal(screen.isTargeting(), true);
-	// Tapping a non-target panel (not the hand) cancels via the root handler.
-	(root.querySelector('[data-combatant-id="hero"]') as HTMLElement).dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
+	root.dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
 	assert.equal(screen.isTargeting(), false);
+	assert.equal(root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.disabled, false);
 	assert.deepEqual(intents, []);
 });
 
-test('a single valid target submits directly without targeting mode', () => {
-	const cardIndex = targetingCardIndex();
-	const cardId = catalog.cards[cardIndex]!.id;
-	const view = makeView(0, {
-		combatants: [
-			{ ...ownHand([cardId]), energy: 9 } as OwnCombatantView,
-			combatant({ id: 'goblin', name: 'Goblin', team: 1, controller: 'ai' })
-		]
-	});
-	const { root, intents } = makeScreen(view, [
-		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1] }
-	]);
+test('the screen cancels targeting when a non-target panel is tapped', () => {
+	const { screen, root, intents } = targetingSetup();
 	root.querySelector<HTMLButtonElement>('[data-card-index="0"] [data-role="play"]')!.click();
-	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }]);
+	(root.querySelector('[data-combatant-id="hero"]') as HTMLElement).dispatchEvent(new doc.defaultView!.MouseEvent('click', { bubbles: true }));
+	assert.equal(screen.isTargeting(), false);
+	assert.equal(root.querySelector('[data-role="targeting-hint"]'), null);
+	assert.deepEqual(intents, []);
 });
 
 // --- end turn ---

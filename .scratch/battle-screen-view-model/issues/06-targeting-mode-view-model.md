@@ -4,9 +4,9 @@
 
 **Blocked by:** 05 (Hand and card-state view-model) — targeting is entered by selecting a card from the hand model; 02 (Combatant panel-data view-model) — targets are combatants identified via panel data.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A view-model function/state machine exposes `isTargeting`, the source card index/row, and the current valid target indices, and transitions correctly for: selecting a single-target card (submits directly, never enters targeting), selecting a multi-target card (enters targeting mode), choosing a valid target (submits and exits targeting), choosing an invalid target or clicking elsewhere (cancels without submitting).
-- [ ] `battle-screen.ts`'s targeting-related DOM code (hint text, one-shot target-panel listeners) is driven from this view-model's state rather than owning `targeting` itself.
-- [ ] `test/battle-screen.test.ts`'s targeting-mode assertions (entering/exiting targeting, valid/invalid target selection, single-target direct submit) are rewritten to call the view-model directly and assert on its state/transitions.
-- [ ] `pnpm test` passes with targeting behavior unchanged from the player's perspective.
+- [x] A view-model function/state machine exposes `isTargeting`, the source card index/row, and the current valid target indices, and transitions correctly for: selecting a single-target card (submits directly, never enters targeting), selecting a multi-target card (enters targeting mode), choosing a valid target (submits and exits targeting), choosing an invalid target or clicking elsewhere (cancels without submitting).
+- [x] `battle-screen.ts`'s targeting-related DOM code (hint text, one-shot target-panel listeners) is driven from this view-model's state rather than owning `targeting` itself.
+- [x] `test/battle-screen.test.ts`'s targeting-mode assertions (entering/exiting targeting, valid/invalid target selection, single-target direct submit) are rewritten to call the view-model directly and assert on its state/transitions.
+- [x] `pnpm test` passes with targeting behavior unchanged from the player's perspective.

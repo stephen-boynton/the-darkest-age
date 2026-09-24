@@ -16,7 +16,7 @@ import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { createHandElement, type CardElementOptions } from './card-view.js';
-import { computeBattleViewModel, computeHandCards, computeTurnState, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, recordLastPlayedCard, setHoveredCard, setSelectedCard, type BattleViewModel, type CombatantPanel, type HandCardState, type HandInteraction, type HandRowState, type PanelRegionKind, type SynergySlotState, type TurnState } from './battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeHandCards, computeTurnState, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type BattleViewModel, type CombatantPanel, type HandCardState, type HandInteraction, type HandRowState, type PanelRegionKind, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
 
 export interface BattleScreenOptions {
 	doc: Document;
@@ -81,15 +81,16 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	let locked = false;
 	let seat = 0;
-	let targeting: { cardIndex: number; row: CardRow; targets: number[] } | null = null;
+	let targeting: TargetingState = NOT_TARGETING;
 	let lastPlayedCards = NO_LAST_PLAYED_CARDS;
 	let handInteraction: HandInteraction = NO_HAND_INTERACTION;
 
-	/** Every interactive control, disabled while locked or not actionable. */
+	/** Every interactive control, disabled while locked, targeting, or not actionable. */
 	function refreshInputEnabled(): void {
-		endTurn.disabled = locked || !current?.model.turn.canEndTurn;
+		const blocked = locked || targeting.isTargeting;
+		endTurn.disabled = blocked || !current?.model.turn.canEndTurn;
 		for (const button of Array.from(root.querySelectorAll('button[data-role="play"]'))) {
-			(button as HTMLButtonElement).disabled = locked || !handRow(Number((button.closest('[data-card-index]') as HTMLElement).dataset.cardIndex), (button as HTMLElement).dataset.row as CardRow)?.playable;
+			(button as HTMLButtonElement).disabled = blocked || !handRow(Number((button.closest('[data-card-index]') as HTMLElement).dataset.cardIndex), (button as HTMLElement).dataset.row as CardRow)?.playable;
 		}
 	}
 
@@ -118,8 +119,8 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		handInteraction = NO_HAND_INTERACTION;
 		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, cards, validActions, handInteraction });
 		current = { view, validActions, model };
-		targeting = null;
-		root.querySelector('[data-role="targeting-hint"]')?.remove();
+		targeting = NOT_TARGETING;
+		renderTargetingHint();
 
 		renderHeader(model.turn);
 		renderSynergyStrip(model.synergySlots);
@@ -240,55 +241,39 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	// --- targeting and intent submission ---
 
 	function selectCard(cardIndex: number, row: CardRow): void {
-		if (locked || !handRow(cardIndex, row)?.playable) return;
-		const targets = current?.validActions.find(a => a.cardIndex === cardIndex)?.targetIndices ?? [];
-		if (targets.length > 1) {
-			targeting = { cardIndex, row, targets };
-			updateHandInteraction(setSelectedCard(handInteraction, cardIndex));
-			enterTargetingMode();
-			return;
-		}
-		const target = targets.length > 0 ? targets[0] : undefined;
-		submit(target === undefined
-			? { kind: 'PLAY_CARD', cardIndex, row }
-			: { kind: 'PLAY_CARD', cardIndex, row, targetIndex: target });
+		if (locked || !handRow(cardIndex, row)?.playable || !current) return;
+		applyTargeting(selectCardToPlay(current.validActions, cardIndex, row));
 	}
 
-	function enterTargetingMode(): void {
+	/**
+	 * Adopts a targeting transition: the selected hand card follows the pending
+	 * play and the hint follows targeting. A resulting intent is submitted with
+	 * the controls left as they are until the next commit; otherwise the
+	 * controls follow targeting.
+	 */
+	function applyTargeting({ state, intent }: TargetingTransition): void {
+		targeting = state;
+		updateHandInteraction(setSelectedCard(handInteraction, state.isTargeting ? state.cardIndex : null));
+		renderTargetingHint();
+		if (intent) submit(intent);
+		else refreshInputEnabled();
+	}
+
+	function renderTargetingHint(): void {
+		const existing = root.querySelector('[data-role="targeting-hint"]');
+		if (!targeting.isTargeting) {
+			existing?.remove();
+			return;
+		}
+		if (existing) return;
 		const hint = doc.createElement('p');
 		hint.dataset.role = 'targeting-hint';
 		hint.textContent = 'Choose a target (tap elsewhere to cancel)';
 		root.append(hint);
-		for (const index of targeting?.targets ?? []) {
-			const panel = root.querySelector(`[data-combatant-index="${index}"]`);
-			if (!panel) continue;
-			panel.addEventListener('click', () => chooseTarget(index), { once: true });
-		}
-		refreshTargeting();
-	}
-
-	function refreshTargeting(): void {
-		const active = targeting !== null;
-		for (const button of Array.from(root.querySelectorAll('button[data-role="play"]'))) (button as HTMLButtonElement).disabled = active || locked;
-		endTurn.disabled = endTurn.disabled || active;
-	}
-
-	function chooseTarget(index: number): void {
-		const pending = targeting;
-		if (!pending || !pending.targets.includes(index)) return;
-		targeting = null;
-		updateHandInteraction(setSelectedCard(handInteraction, null));
-		root.querySelector('[data-role="targeting-hint"]')?.remove();
-		submit({ kind: 'PLAY_CARD', cardIndex: pending.cardIndex, row: pending.row, targetIndex: index });
 	}
 
 	function cancelTargeting(): void {
-		if (!targeting) return;
-		targeting = null;
-		updateHandInteraction(setSelectedCard(handInteraction, null));
-		root.querySelector('[data-role="targeting-hint"]')?.remove();
-		refreshTargeting();
-		refreshInputEnabled();
+		if (targeting.isTargeting) applyTargeting({ state: NOT_TARGETING, intent: null });
 	}
 
 	function submit(intent: Intent): void {
@@ -343,22 +328,22 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	function setLocked(next: boolean): void {
 		locked = next;
 		if (locked) cancelTargeting();
-		refreshTargeting();
 		refreshInputEnabled();
 		handRegion.classList.toggle('input-locked', locked);
 	}
 
-	// Tapping anywhere that is not a target panel and not the hand cancels
-	// targeting mode; the play controls must not immediately undo targeting.
+	// While targeting, tapping a combatant panel chooses it (a non-target
+	// cancels) and tapping anywhere else but the hand cancels; the play
+	// controls must not immediately undo targeting.
 	root.addEventListener('click', event => {
-		if (!targeting) return;
+		if (!targeting.isTargeting) return;
 		const target = event.target as Element | null;
 		if (target?.closest('#hand-panel')) return;
-		const panel = target?.closest('[data-combatant-index]');
-		if (!panel || !targeting.targets.includes(Number((panel as HTMLElement).dataset.combatantIndex))) cancelTargeting();
+		const panel = target?.closest<HTMLElement>('[data-combatant-index]');
+		applyTargeting(panel ? chooseTarget(targeting, Number(panel.dataset.combatantIndex)) : { state: NOT_TARGETING, intent: null });
 	});
 
 	endTurn.addEventListener('click', () => submit({ kind: 'END_TURN' }));
 
-	return { root, commit, showEvent, updateTurnTime, setLocked, isTargeting: () => targeting !== null, cancelTargeting };
+	return { root, commit, showEvent, updateTurnTime, setLocked, isTargeting: () => targeting.isTargeting, cancelTargeting };
 }
