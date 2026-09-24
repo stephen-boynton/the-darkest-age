@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { loadContentCatalog } from '../src/content/catalog.js';
 import { createBattleScreen, type BattleScreen } from '../src/client/battle-screen.js';
-import { chooseTarget, computeBattleViewModel, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type HandInteraction } from '../src/client/battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView, PublicCombatantView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { ValidAction, Intent } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -483,36 +483,55 @@ test('end-turn control submits the authoritative end-turn intent', () => {
 
 // --- event feedback ---
 
-test('event playback renders recent events and floating damage numbers', () => {
-	const { screen, root } = makeScreen(makeView(0));
-	const played: PlayedEvent = {
-		event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 0 },
-		index: 0, batchIndex: 3
-	};
-	screen.showEvent(played);
-	const log = root.querySelector('[data-role="event-log"]')!;
-	assert.match(log.textContent ?? '', /DamageDealt/);
-	const float = (root.querySelector('[data-combatant-id="hero"]') as HTMLElement).querySelector('[data-role="float"]')!;
-	assert.match(float.textContent ?? '', /7/);
+function effectsFor(event: unknown, view: BattleView = makeView(0)): VisualEffectRequest[] {
+	return computeVisualEffects({ event, index: 1, batchIndex: 3 }, computeCombatantPanels(view, 0));
+}
+
+const heroTarget = { index: 0, region: { kind: 'own-cluster', slot: 0 } } as const;
+
+test('every played event emits a log entry with its batch position', () => {
+	assert.deepEqual(effectsFor({ type: 'TurnStarted' }), [{ kind: 'log', text: '#3.1 TurnStarted' }]);
+	assert.deepEqual(effectsFor('opaque'), [{ kind: 'log', text: '#3.1 opaque' }]);
 });
 
-test('blocked damage floats show the unblocked amount', () => {
-	const { screen, root } = makeScreen(makeView(0));
-	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 0 });
-	const float = (root.querySelector('[data-combatant-id="hero"]') as HTMLElement).querySelector('[data-role="float"]')!;
-	assert.match(float.textContent ?? '', /5/);
+test('unblocked damage emits a damage float of the full amount on the target panel', () => {
+	assert.deepEqual(effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 0 }), [
+		{ kind: 'log', text: '#3.1 DamageDealt (7)' },
+		{ kind: 'float', tone: 'damage', text: '-7', target: heroTarget }
+	]);
 });
 
-test('fully blocked damage floats read as blocked', () => {
-	const { screen, root } = makeScreen(makeView(0));
-	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 7 }, index: 0, batchIndex: 0 });
-	const float = (root.querySelector('[data-combatant-id="hero"]') as HTMLElement).querySelector('[data-role="float"]')!;
-	assert.match(float.textContent ?? '', /blocked/);
+test('partially blocked damage floats the unblocked amount', () => {
+	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 });
+	assert.deepEqual(effects[1], { kind: 'float', tone: 'damage', text: '-5', target: heroTarget });
 });
 
-test('floating feedback is cleared when a new view commits', () => {
+test('fully blocked damage floats as blocked', () => {
+	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 7 });
+	assert.deepEqual(effects[1], { kind: 'float', tone: 'damage', text: 'blocked', target: heroTarget });
+});
+
+test('other amount events float a positive effect, addressing the target by id when no index is given', () => {
+	assert.deepEqual(effectsFor({ type: 'BlockGained', targetId: 'goblin', amount: 4 }), [
+		{ kind: 'log', text: '#3.1 BlockGained (4)' },
+		{ kind: 'float', tone: 'effect', text: '+4', target: { index: 1, region: { kind: 'enemy-row', slot: 0 } } }
+	]);
+});
+
+test('an event with no amount, or whose target has no panel, emits only its log entry', () => {
+	assert.equal(effectsFor({ type: 'CardPlayed', combatantIndex: 0, cardId: 'x' }).length, 1);
+	assert.equal(effectsFor({ type: 'BlockGained', targetId: 'nobody', amount: 4 }).length, 1);
+	const goblinDead = makeView(0, { combatants: [makeView(0).combatants[0]!, combatant({ id: 'goblin', name: 'Goblin', team: 1, alive: false })] });
+	assert.equal(effectsFor({ type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 3, blocked: 0 }, goblinDead).length, 1);
+});
+
+test('the screen renders emitted log entries and floats, and clears floats on the next commit', () => {
 	const { screen, root } = makeScreen(makeView(0));
-	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 0 }, index: 0, batchIndex: 0 });
+	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 3 });
+	assert.equal(root.querySelector('[data-role="event-log"]')!.textContent, '#3.0 DamageDealt (7)');
+	const float = root.querySelector('[data-combatant-id="hero"] [data-role="float"]')!;
+	assert.equal(float.textContent, '-5');
+	assert.equal(float.className, 'float damage');
 	screen.commit(makeView(0), [], null, 0);
 	assert.equal(root.querySelector('[data-role="float"]'), null);
 });

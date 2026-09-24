@@ -7,7 +7,8 @@
  * Pure: no DOM, no Konva, no rules resolver. The animation lock stays with
  * the renderer; hand hover and selection (`HandInteraction`) and targeting
  * mode (`TargetingState`) are tracked here as pure transitions the renderer
- * drives.
+ * drives. Played events map to plain visual-effect requests
+ * (`computeVisualEffects`) that the renderer plays back.
  */
 import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Effect, Intent, RejectReason, ValidAction } from '../rules/types.js';
@@ -339,4 +340,51 @@ export function recordLastPlayedCard(state: LastPlayedCards, played: PlayedEvent
 	if (!event || typeof event !== 'object' || event.type !== 'CardPlayed') return state;
 	if (typeof event.combatantIndex !== 'number' || typeof event.cardId !== 'string') return state;
 	return { ...state, [event.combatantIndex]: event.cardId };
+}
+
+/** The combatant panel a visual effect lands on. */
+export interface EffectTarget {
+	/** Seat index, as `CombatantPanel.index`. */
+	index: number;
+	region: PanelRegion;
+}
+
+/**
+ * One visual effect a played event asks the renderer for, as plain data: an
+ * event log entry, or a float over a combatant panel ('damage' for dealt
+ * damage, 'effect' for any other amount). Emission only; how a request
+ * animates is the renderer's concern.
+ */
+export type VisualEffectRequest =
+	| { kind: 'log'; text: string }
+	| { kind: 'float'; tone: 'damage' | 'effect'; text: string; target: EffectTarget };
+
+/**
+ * The visual effects one played event triggers, in order: always its log
+ * entry, then a float when the event carries an amount and its target — by
+ * `targetIndex`, else by `targetId` — has a panel. Damage floats the unblocked
+ * amount, or 'blocked' when fully blocked; any other amount floats `+amount`.
+ */
+export function computeVisualEffects(played: PlayedEvent, panels: readonly CombatantPanel[]): VisualEffectRequest[] {
+	const effects: VisualEffectRequest[] = [{ kind: 'log', text: `#${played.batchIndex}.${played.index} ${describeEvent(played.event)}` }];
+	const event = played.event as { type?: string; targetIndex?: number; amount?: number; blocked?: number; targetId?: string } | null;
+	if (!event || typeof event !== 'object' || typeof event.amount !== 'number') return effects;
+	const panel = typeof event.targetIndex === 'number'
+		? panels.find(p => p.index === event.targetIndex)
+		: typeof event.targetId === 'string' ? panels.find(p => p.id === event.targetId) : undefined;
+	if (!panel) return effects;
+	const target: EffectTarget = { index: panel.index, region: panel.region };
+	if (event.type === 'DamageDealt') {
+		const unblocked = Math.max(0, event.amount - (typeof event.blocked === 'number' ? event.blocked : 0));
+		effects.push({ kind: 'float', tone: 'damage', text: unblocked > 0 ? `-${unblocked}` : 'blocked', target });
+	} else {
+		effects.push({ kind: 'float', tone: 'effect', text: `+${event.amount}`, target });
+	}
+	return effects;
+}
+
+function describeEvent(event: unknown): string {
+	const e = event as { type?: string; amount?: number } | null;
+	if (!e || typeof e !== 'object') return String(event);
+	return typeof e.amount === 'number' ? `${e.type} (${e.amount})` : String(e.type ?? event);
 }

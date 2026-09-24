@@ -16,7 +16,7 @@ import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { createHandElement, type CardElementOptions } from './card-view.js';
-import { chooseTarget, computeBattleViewModel, computeHandCards, computeTurnState, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type BattleViewModel, type CombatantPanel, type HandCardState, type HandInteraction, type HandRowState, type PanelRegionKind, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, selectCardToPlay, setHoveredCard, setSelectedCard, type BattleViewModel, type CombatantPanel, type HandCardState, type HandInteraction, type HandRowState, type PanelRegionKind, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
 
 export interface BattleScreenOptions {
 	doc: Document;
@@ -285,36 +285,22 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	function showEvent(played: PlayedEvent): void {
 		lastPlayedCards = recordLastPlayedCard(lastPlayedCards, played);
-		const item = doc.createElement('li');
-		item.textContent = `#${played.batchIndex}.${played.index} ${describeEvent(played.event)}`;
-		eventLog.append(item);
-		while (eventLog.children.length > 50) eventLog.firstChild?.remove();
-
-		const event = played.event as { type?: string; targetIndex?: number; amount?: number; blocked?: number; targetId?: string } | null;
-		if (!event || typeof event !== 'object' || typeof event.amount !== 'number') return;
-		const index = typeof event.targetIndex === 'number' ? event.targetIndex : undefined;
-		const byId = index === undefined && typeof event.targetId === 'string'
-			? Array.from(root.querySelectorAll('[data-combatant-id]')).find(el => (el as HTMLElement).dataset.combatantId === event.targetId)
-			: undefined;
-		const panel = index !== undefined ? root.querySelector(`[data-combatant-index="${index}"]`) : byId;
-		if (!panel) return;
-		const float = doc.createElement('span');
-		float.dataset.role = 'float';
-		if (event.type === 'DamageDealt') {
-			const blocked = typeof event.blocked === 'number' ? event.blocked : 0;
-			const unblocked = Math.max(0, event.amount - blocked);
-			float.textContent = unblocked > 0 ? `-${unblocked}` : 'blocked';
-		} else {
-			float.textContent = `+${event.amount}`;
+		for (const effect of computeVisualEffects(played, current?.model.panels ?? [])) {
+			if (effect.kind === 'log') {
+				const item = doc.createElement('li');
+				item.textContent = effect.text;
+				eventLog.append(item);
+				while (eventLog.children.length > 50) eventLog.firstChild?.remove();
+			} else {
+				const panel = root.querySelector(`[data-combatant-index="${effect.target.index}"]`);
+				if (!panel) continue;
+				const float = doc.createElement('span');
+				float.dataset.role = 'float';
+				float.textContent = effect.text;
+				float.className = `float ${effect.tone}`;
+				panel.append(float);
+			}
 		}
-		float.className = `float ${event.type === 'DamageDealt' ? 'damage' : 'effect'}`;
-		panel.append(float);
-	}
-
-	function describeEvent(event: unknown): string {
-		const e = event as { type?: string; amount?: number } | null;
-		if (!e || typeof e !== 'object') return String(event);
-		return typeof e.amount === 'number' ? `${e.type} (${e.amount})` : String(e.type ?? event);
 	}
 
 	function updateTurnTime(msRemaining: number | null): void {
