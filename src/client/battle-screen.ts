@@ -13,10 +13,10 @@
  * lock; event playback drives the event log and floating damage numbers.
  */
 import type { BattleView } from '../session/battle-session.js';
-import type { CardDefinition, Effect, Intent, ValidAction } from '../rules/types.js';
+import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { createHandElement, type CardElementOptions } from './card-view.js';
-import { computeBattleViewModel, computeTurnState, NO_LAST_PLAYED_CARDS, recordLastPlayedCard, type BattleViewModel, type CombatantPanel, type PanelRegionKind, type SynergySlotState, type TurnState } from './battle-view-model.js';
+import { computeBattleViewModel, computeHandCards, computeTurnState, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, recordLastPlayedCard, setHoveredCard, setSelectedCard, type BattleViewModel, type CombatantPanel, type HandCardState, type HandInteraction, type HandRowState, type PanelRegionKind, type SynergySlotState, type TurnState } from './battle-view-model.js';
 
 export interface BattleScreenOptions {
 	doc: Document;
@@ -40,27 +40,6 @@ export interface BattleScreen {
 	isTargeting(): boolean;
 	/** Leaves targeting mode without submitting anything. */
 	cancelTargeting(): void;
-}
-
-/** A short human-readable effect summary for one canonical card. */
-export function describeEffects(card: CardDefinition): string {
-	const parts: string[] = [];
-	if (card.action) parts.push(card.action.map(describeEffect).join(', '));
-	if (card.synergy) parts.push(`synergy: ${describeEffect(card.synergy.effect)}`);
-	return parts.join(' · ');
-}
-
-function describeEffect(effect: Effect): string {
-	switch (effect.kind) {
-		case 'damage': return `deal ${effect.amount}`;
-		case 'defend': return `block ${effect.amount}`;
-		case 'heal': return `heal ${effect.amount}`;
-		case 'draw': return `draw ${effect.amount}`;
-		case 'poison': return `poison ${effect.amount}`;
-		case 'strength': return `strength ${effect.amount}`;
-		case 'frail': return `frail ${effect.amount}`;
-		case 'shieldTeam': return `shield team ${effect.amount}`;
-	}
 }
 
 export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
@@ -102,14 +81,15 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	let locked = false;
 	let seat = 0;
-	let targeting: { cardIndex: number; row: 'action' | 'synergy'; targets: number[] } | null = null;
+	let targeting: { cardIndex: number; row: CardRow; targets: number[] } | null = null;
 	let lastPlayedCards = NO_LAST_PLAYED_CARDS;
+	let handInteraction: HandInteraction = NO_HAND_INTERACTION;
 
 	/** Every interactive control, disabled while locked or not actionable. */
 	function refreshInputEnabled(): void {
 		endTurn.disabled = locked || !current?.model.turn.canEndTurn;
 		for (const button of Array.from(root.querySelectorAll('button[data-role="play"]'))) {
-			(button as HTMLButtonElement).disabled = locked || !isRowAvailable(Number((button.closest('[data-card-index]') as HTMLElement).dataset.cardIndex), (button as HTMLElement).dataset.row as 'action' | 'synergy');
+			(button as HTMLButtonElement).disabled = locked || !handRow(Number((button.closest('[data-card-index]') as HTMLElement).dataset.cardIndex), (button as HTMLElement).dataset.row as CardRow)?.playable;
 		}
 	}
 
@@ -119,16 +99,24 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		model: BattleViewModel;
 	} | null = null;
 
-	function isRowAvailable(cardIndex: number, row: string): boolean {
-		const action = current?.validActions.find(a => a.cardIndex === cardIndex);
-		return !!action && action.availableRows.includes(row as 'action' | 'synergy');
+	function handRow(cardIndex: number, row: CardRow): HandRowState | undefined {
+		return current?.model.hand[cardIndex]?.rows[row];
+	}
+
+	/** Applies a hover/selection transition and re-derives the hand's flags. */
+	function updateHandInteraction(next: HandInteraction): void {
+		handInteraction = next;
+		if (!current) return;
+		current.model.hand = computeHandCards({ view: current.view, seat, validActions: current.validActions, cards, interaction: handInteraction });
 	}
 
 	// --- commit (authoritative view projection) ---
 
 	function commit(view: BattleView, validActions: readonly ValidAction[], turnMsRemaining: number | null, seatIndex: number): void {
 		seat = seatIndex;
-		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, cards });
+		// A new hand invalidates hover and selection indices.
+		handInteraction = NO_HAND_INTERACTION;
+		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, cards, validActions, handInteraction });
 		current = { view, validActions, model };
 		targeting = null;
 		root.querySelector('[data-role="targeting-hint"]')?.remove();
@@ -136,7 +124,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		renderHeader(model.turn);
 		renderSynergyStrip(model.synergySlots);
 		renderPanels(model.panels);
-		renderHand(view);
+		renderHand(model.hand);
 		renderTurnEndState(view);
 		refreshInputEnabled();
 	}
@@ -207,56 +195,56 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	// --- hand ---
 
-	function handCardIds(view: BattleView): string[] {
-		const own = view.combatants[seat];
-		return own && 'hand' in own && Array.isArray(own.hand) ? own.hand : [];
-	}
-
-	function renderHand(view: BattleView): void {
-		const ids = handCardIds(view);
-		const cardOptions: CardElementOptions[] = ids.map(id => ({
-			card: { id, name: cards.get(id)?.name ?? id },
-			art: cards.get(id)
+	function renderHand(handCards: HandCardState[]): void {
+		const cardOptions: CardElementOptions[] = handCards.map(handCard => ({
+			card: { id: handCard.cardId, name: handCard.name },
+			art: handCard.card ?? undefined
 		}));
 		const hand = createHandElement(doc, cardOptions);
 
-		ids.forEach((id, cardIndex) => {
-			const card = cards.get(id);
+		for (const handCard of handCards) {
+			const { cardIndex } = handCard;
 			const item = hand.children[cardIndex] as HTMLElement;
 			item.dataset.cardIndex = String(cardIndex);
+			item.addEventListener('pointerenter', () => updateHandInteraction(setHoveredCard(handInteraction, cardIndex)));
+			item.addEventListener('pointerleave', () => {
+				if (handInteraction.hoveredIndex === cardIndex) updateHandInteraction(setHoveredCard(handInteraction, null));
+			});
 			const row = doc.createElement('div');
 			row.className = 'card-row';
 			row.append(
-				rowButton(cardIndex, 'action', card),
-				rowButton(cardIndex, 'synergy', card)
+				rowButton(handCard, 'action'),
+				rowButton(handCard, 'synergy')
 			);
 			const summary = doc.createElement('p');
 			summary.className = 'card-summary';
-			summary.textContent = card ? describeEffects(card) : '';
+			summary.textContent = handCard.summary;
 			item.append(summary, row);
-		});
+		}
 		handRegion.replaceChildren(hand);
 	}
 
-	function rowButton(cardIndex: number, row: 'action' | 'synergy', card?: CardDefinition): HTMLButtonElement {
+	function rowButton(handCard: HandCardState, row: CardRow): HTMLButtonElement {
+		const state = handCard.rows[row];
 		const button = doc.createElement('button');
 		button.type = 'button';
 		button.dataset.role = 'play';
 		button.dataset.row = row;
-		button.textContent = row === 'action' ? `Play action (${card?.actionCost ?? '?'})` : `Stage synergy (${card?.synergyCost ?? '?'})`;
+		button.textContent = row === 'action' ? `Play action (${state.cost ?? '?'})` : `Stage synergy (${state.cost ?? '?'})`;
 		button.disabled = true;
-		button.dataset.reason = current?.validActions.find(a => a.cardIndex === cardIndex)?.unavailableReasons[row] ?? 'out_of_turn';
-		button.addEventListener('click', () => selectCard(cardIndex, row));
+		if (state.disabledReason !== null) button.dataset.reason = state.disabledReason;
+		button.addEventListener('click', () => selectCard(handCard.cardIndex, row));
 		return button;
 	}
 
 	// --- targeting and intent submission ---
 
-	function selectCard(cardIndex: number, row: 'action' | 'synergy'): void {
-		if (locked || !isRowAvailable(cardIndex, row)) return;
+	function selectCard(cardIndex: number, row: CardRow): void {
+		if (locked || !handRow(cardIndex, row)?.playable) return;
 		const targets = current?.validActions.find(a => a.cardIndex === cardIndex)?.targetIndices ?? [];
 		if (targets.length > 1) {
 			targeting = { cardIndex, row, targets };
+			updateHandInteraction(setSelectedCard(handInteraction, cardIndex));
 			enterTargetingMode();
 			return;
 		}
@@ -289,6 +277,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		const pending = targeting;
 		if (!pending || !pending.targets.includes(index)) return;
 		targeting = null;
+		updateHandInteraction(setSelectedCard(handInteraction, null));
 		root.querySelector('[data-role="targeting-hint"]')?.remove();
 		submit({ kind: 'PLAY_CARD', cardIndex: pending.cardIndex, row: pending.row, targetIndex: index });
 	}
@@ -296,6 +285,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	function cancelTargeting(): void {
 		if (!targeting) return;
 		targeting = null;
+		updateHandInteraction(setSelectedCard(handInteraction, null));
 		root.querySelector('[data-role="targeting-hint"]')?.remove();
 		refreshTargeting();
 		refreshInputEnabled();

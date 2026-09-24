@@ -4,10 +4,10 @@
 
 **Blocked by:** 01 (Turn-state and end-turn-availability view-model) — reuses the view-model module and `commit()` wiring.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A view-model function returns, for each hand card, its card definition, per-row (action/synergy) playable/disabled state with the existing disabled-reason strings (`unavailableReasons` values: `battle_over`, `out_of_turn`, `invalid_card_index`, `row_unavailable`, `insufficient_resource`, `invalid_target`, `combo_blocked`), and hover/selected flags with setters/state transitions the rendering layer can call.
-- [ ] Hover and selected state are tracked in the view-model (not the DOM) and are independently testable: setting hover/selected on a card updates only that card's state.
-- [ ] `renderHand`'s row-button disabled/reason logic reads from this view-model output instead of calling `isRowAvailable` directly.
-- [ ] `test/battle-screen.test.ts`'s hand-row and disabled-reason assertions are rewritten to call the view-model function directly and assert on its return value; new tests cover hover/selected state transitions.
-- [ ] `pnpm test` passes with hand rendering and disabled affordances visually unchanged.
+- [x] A view-model function returns, for each hand card, its card definition, per-row (action/synergy) playable/disabled state with the existing disabled-reason strings (`unavailableReasons` values: `battle_over`, `out_of_turn`, `invalid_card_index`, `row_unavailable`, `insufficient_resource`, `invalid_target`, `combo_blocked`), and hover/selected flags with setters/state transitions the rendering layer can call.
+- [x] Hover and selected state are tracked in the view-model (not the DOM) and are independently testable: setting hover/selected on a card updates only that card's state.
+- [x] `renderHand`'s row-button disabled/reason logic reads from this view-model output instead of calling `isRowAvailable` directly.
+- [x] `test/battle-screen.test.ts`'s hand-row and disabled-reason assertions are rewritten to call the view-model function directly and assert on its return value; new tests cover hover/selected state transitions.
+- [x] `pnpm test` passes with hand rendering and disabled affordances visually unchanged.

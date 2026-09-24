@@ -5,10 +5,11 @@
  * a DOM or canvas, and a DOM or Konva renderer only maps data onto nodes.
  *
  * Pure: no DOM, no Konva, no rules resolver. Screen-local UI state (the
- * animation lock, targeting mode) stays with the renderer.
+ * animation lock, targeting mode) stays with the renderer; hand hover and
+ * selection are tracked here as `HandInteraction` the renderer drives.
  */
 import type { BattleView } from '../session/battle-session.js';
-import type { CardDefinition } from '../rules/types.js';
+import type { CardDefinition, CardRow, Effect, RejectReason, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 
 export interface TurnState {
@@ -77,14 +78,63 @@ export type SynergySlotState =
 	| { kind: 'empty' }
 	| { kind: 'staged'; ownerName: string; cardName: string; colour: string; expiryTurn: number };
 
+/** One hand card row (action or synergy) as its play control shows it. */
+export interface HandRowState {
+	/** The row's cost from the card definition; null for an unknown card. */
+	cost: number | null;
+	/** Whether the server lists this row among the card's available rows. */
+	playable: boolean;
+	/**
+	 * Why the row can't be played: the server's `unavailableReasons` value, or
+	 * 'out_of_turn' when it gives none (no valid action for the card, e.g. off
+	 * turn). Null when playable.
+	 */
+	disabledReason: RejectReason | null;
+}
+
+export interface HandCardState {
+	/** Index into the seat's hand; intents key off it. */
+	cardIndex: number;
+	cardId: string;
+	/** The card's catalog definition; null for an unknown card. */
+	card: CardDefinition | null;
+	/** Display name, or the card id when unknown. */
+	name: string;
+	/** Short effect summary (`describeEffects`); empty for an unknown card. */
+	summary: string;
+	rows: Record<CardRow, HandRowState>;
+	hovered: boolean;
+	selected: boolean;
+}
+
+/** Which hand card, by index, the pointer is over and which is selected. */
+export interface HandInteraction {
+	hoveredIndex: number | null;
+	selectedIndex: number | null;
+}
+
+export const NO_HAND_INTERACTION: HandInteraction = Object.freeze({ hoveredIndex: null, selectedIndex: null });
+
+export interface HandCardsInput {
+	view: BattleView;
+	seat: number;
+	validActions: readonly ValidAction[];
+	cards: ReadonlyMap<string, CardDefinition>;
+	interaction: HandInteraction;
+}
+
 export interface BattleViewModelInput {
 	view: BattleView;
 	turnMsRemaining: number | null;
 	seat: number;
 	/** Tracked via `recordLastPlayedCard`. */
 	lastPlayedCards: LastPlayedCards;
-	/** Catalog for synergy card names and expiry offsets. */
+	/** Catalog for synergy and hand card names, costs, and expiry offsets. */
 	cards: ReadonlyMap<string, CardDefinition>;
+	/** The server's per-card valid actions for this seat's hand. */
+	validActions: readonly ValidAction[];
+	/** Tracked via `setHoveredCard` / `setSelectedCard`. */
+	handInteraction: HandInteraction;
 }
 
 export interface BattleViewModel {
@@ -94,6 +144,8 @@ export interface BattleViewModel {
 	/** One entry per `BattleView.synergySlots` slot, in order. */
 	synergySlots: SynergySlotState[];
 	lastPlayedCards: LastPlayedCards;
+	/** The seat's hand cards, in hand order. */
+	hand: HandCardState[];
 }
 
 /** The whole screen's view-model for one authoritative commit. */
@@ -102,7 +154,8 @@ export function computeBattleViewModel(input: BattleViewModelInput): BattleViewM
 		turn: computeTurnState(input.view, input.seat, input.turnMsRemaining),
 		panels: computeCombatantPanels(input.view, input.seat),
 		synergySlots: computeSynergySlots(input.view, input.cards),
-		lastPlayedCards: input.lastPlayedCards
+		lastPlayedCards: input.lastPlayedCards,
+		hand: computeHandCards({ view: input.view, seat: input.seat, validActions: input.validActions, cards: input.cards, interaction: input.handInteraction })
 	};
 }
 
@@ -168,6 +221,70 @@ export function computeSynergySlots(view: BattleView, cards: ReadonlyMap<string,
 			expiryTurn: slot.stagedTurn + (card?.synergy?.expiresAfterTurn ?? 0)
 		};
 	});
+}
+
+/**
+ * The seat's hand, card by card in hand order, with per-row playability from
+ * the server's valid actions and the tracked hover/selection. A seat whose
+ * combatant carries no hand has no hand cards.
+ */
+export function computeHandCards(input: HandCardsInput): HandCardState[] {
+	const { view, seat, validActions, cards, interaction } = input;
+	const own = view.combatants[seat];
+	const ids = own && Array.isArray(own.hand) ? own.hand : [];
+	return ids.map((cardId, cardIndex) => {
+		const card = cards.get(cardId) ?? null;
+		const action = validActions.find(a => a.cardIndex === cardIndex);
+		const rowState = (row: CardRow, cost: number | undefined): HandRowState => {
+			const playable = !!action && action.availableRows.includes(row);
+			return {
+				cost: cost ?? null,
+				playable,
+				disabledReason: playable ? null : action?.unavailableReasons[row] ?? 'out_of_turn'
+			};
+		};
+		return {
+			cardIndex,
+			cardId,
+			card,
+			name: card?.name ?? cardId,
+			summary: card ? describeEffects(card) : '',
+			rows: { action: rowState('action', card?.actionCost), synergy: rowState('synergy', card?.synergyCost) },
+			hovered: interaction.hoveredIndex === cardIndex,
+			selected: interaction.selectedIndex === cardIndex
+		};
+	});
+}
+
+/** A short human-readable effect summary for one canonical card. */
+export function describeEffects(card: CardDefinition): string {
+	const parts: string[] = [];
+	if (card.action) parts.push(card.action.map(describeEffect).join(', '));
+	if (card.synergy) parts.push(`synergy: ${describeEffect(card.synergy.effect)}`);
+	return parts.join(' · ');
+}
+
+function describeEffect(effect: Effect): string {
+	switch (effect.kind) {
+		case 'damage': return `deal ${effect.amount}`;
+		case 'defend': return `block ${effect.amount}`;
+		case 'heal': return `heal ${effect.amount}`;
+		case 'draw': return `draw ${effect.amount}`;
+		case 'poison': return `poison ${effect.amount}`;
+		case 'strength': return `strength ${effect.amount}`;
+		case 'frail': return `frail ${effect.amount}`;
+		case 'shieldTeam': return `shield team ${effect.amount}`;
+	}
+}
+
+/** Points at a hand card by index, or at none; selection is left as is. */
+export function setHoveredCard(state: HandInteraction, cardIndex: number | null): HandInteraction {
+	return { ...state, hoveredIndex: cardIndex };
+}
+
+/** Selects a hand card by index, or none; hover is left as is. */
+export function setSelectedCard(state: HandInteraction, cardIndex: number | null): HandInteraction {
+	return { ...state, selectedIndex: cardIndex };
 }
 
 /**

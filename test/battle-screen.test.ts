@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { loadContentCatalog } from '../src/content/catalog.js';
 import { createBattleScreen, type BattleScreen } from '../src/client/battle-screen.js';
-import { computeBattleViewModel, computeCombatantPanels, computeSynergySlots, computeTurnState, NO_LAST_PLAYED_CARDS, recordLastPlayedCard } from '../src/client/battle-view-model.js';
+import { computeBattleViewModel, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, recordLastPlayedCard, setHoveredCard, setSelectedCard, type HandInteraction } from '../src/client/battle-view-model.js';
 import type { BattleView, PublicCombatantView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { ValidAction, Intent } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -156,7 +156,7 @@ test('a seat with no combatant sees every living combatant in the enemy row', ()
 });
 
 test('the screen view-model carries the combatant panels for the committed seat', () => {
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards });
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, validActions: [], handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.panels, computeCombatantPanels(makeView(0), 0));
 });
 
@@ -208,7 +208,7 @@ test('recording a played card does not mutate the prior tracked state', () => {
 
 test('the screen view-model carries the last played card per combatant', () => {
 	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, 'strike')));
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards });
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards, validActions: [], handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.lastPlayedCards, { 1: 'strike' });
 });
 
@@ -240,7 +240,7 @@ test('a synergy slot with an unknown owner or card falls back to placeholders an
 
 test('the screen view-model carries the synergy strip', () => {
 	const view = makeView(0, { synergySlots: [{ cardId: 'ember', ownerIndex: 1, colour: 'red', stagedTurn: 1 }, null] });
-	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards });
+	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, validActions: [], handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.synergySlots, computeSynergySlots(view, cards));
 });
 
@@ -256,23 +256,102 @@ function viewWithHand(handIds: string[], seat = 0): BattleView {
 	} as BattleView;
 }
 
-test('hand rows show card name, action and synergy costs, and effect summaries', () => {
-	const card = catalog.cards.find(c => c.action)!;
-	const { root } = makeScreen(viewWithHand([card.id]));
-	const row = root.querySelector(`[data-card-index="0"]`)!;
-	assert.match(row.textContent ?? '', new RegExp(card.name));
-	assert.match(row.textContent ?? '', /Play action \(1\)/);
-	assert.match(row.textContent ?? '', /Stage synergy \(1\)/);
-	assert.ok(row.textContent!.length > card.name.length, 'row carries effect summary text');
+function handCards(view: BattleView, validActions: readonly ValidAction[] = [], interaction: HandInteraction = NO_HAND_INTERACTION) {
+	return computeHandCards({ view, seat: 0, validActions, cards, interaction });
+}
+
+test('hand cards carry each own card in hand order with its definition and row costs', () => {
+	const ember = cards.get('ember')!;
+	const [first, second] = handCards(viewWithHand(['ember', 'no-such-card']));
+	assert.equal(first!.cardIndex, 0);
+	assert.equal(first!.cardId, 'ember');
+	assert.equal(first!.card, ember);
+	assert.equal(first!.name, ember.name);
+	assert.equal(first!.rows.action.cost, 1);
+	assert.equal(first!.rows.synergy.cost, 1);
+	// ember has no action row effects, only an 8-damage synergy.
+	assert.equal(first!.summary, 'synergy: deal 8');
+	// An unknown card shows by its id with unknown costs.
+	assert.deepEqual([second!.cardIndex, second!.cardId, second!.card, second!.name], [1, 'no-such-card', null, 'no-such-card']);
+	assert.equal(second!.rows.action.cost, null);
+	assert.equal(second!.rows.synergy.cost, null);
+	assert.equal(second!.summary, '');
+});
+
+test('a seat whose combatant carries no hand has no hand cards', () => {
+	assert.deepEqual(handCards(makeView(0)), []);
+});
+
+test('rows the server lists as available are playable with no disabled reason', () => {
+	const [card] = handCards(viewWithHand(['ember']), [
+		{ cardIndex: 0, availableRows: ['action', 'synergy'], unavailableReasons: {}, targetIndices: [] }
+	]);
+	assert.deepEqual(card!.rows.action, { cost: 1, playable: true, disabledReason: null });
+	assert.deepEqual(card!.rows.synergy, { cost: 1, playable: true, disabledReason: null });
 });
 
 test('unavailable rows are disabled with their server-provided reason', () => {
-	const { root } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
-		{ cardIndex: 0, availableRows: [], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: [] }
+	const [card] = handCards(viewWithHand(['ember']), [
+		{ cardIndex: 0, availableRows: ['synergy'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: [] }
 	]);
-	const actionButton = root.querySelector<HTMLButtonElement>('[data-row="action"]')!;
-	assert.equal(actionButton.disabled, true);
-	assert.equal(actionButton.dataset.reason, 'insufficient_resource');
+	assert.deepEqual(card!.rows.action, { cost: 1, playable: false, disabledReason: 'insufficient_resource' });
+	assert.equal(card!.rows.synergy.playable, true);
+});
+
+test('every server rejection reason carries through as the row\'s disabled reason', () => {
+	const reasons = ['battle_over', 'out_of_turn', 'invalid_card_index', 'row_unavailable', 'insufficient_resource', 'invalid_target', 'combo_blocked'] as const;
+	for (const reason of reasons) {
+		const [card] = handCards(viewWithHand(['ember']), [
+			{ cardIndex: 0, availableRows: [], unavailableReasons: { action: reason, synergy: reason }, targetIndices: [] }
+		]);
+		assert.equal(card!.rows.action.disabledReason, reason);
+		assert.equal(card!.rows.synergy.disabledReason, reason);
+	}
+});
+
+test('a card with no valid action, or an unavailable row with no reason, reads as out of turn', () => {
+	const [noAction, noReason] = handCards(viewWithHand(['ember', 'ember']), [
+		{ cardIndex: 1, availableRows: [], unavailableReasons: {}, targetIndices: [] }
+	]);
+	assert.deepEqual(noAction!.rows.action, { cost: 1, playable: false, disabledReason: 'out_of_turn' });
+	assert.equal(noReason!.rows.synergy.disabledReason, 'out_of_turn');
+});
+
+function flags(interaction: HandInteraction): boolean[][] {
+	return handCards(viewWithHand(['ember', 'ember', 'ember']), [], interaction).map(card => [card.hovered, card.selected]);
+}
+
+test('no hand card is hovered or selected before any interaction', () => {
+	assert.deepEqual(flags(NO_HAND_INTERACTION), [[false, false], [false, false], [false, false]]);
+});
+
+test('hovering a card marks only that card hovered, and moving the pointer moves it', () => {
+	const hovered = setHoveredCard(NO_HAND_INTERACTION, 1);
+	assert.deepEqual(flags(hovered), [[false, false], [true, false], [false, false]]);
+	assert.deepEqual(flags(setHoveredCard(hovered, 2)), [[false, false], [false, false], [true, false]]);
+	assert.deepEqual(flags(setHoveredCard(hovered, null)), [[false, false], [false, false], [false, false]]);
+});
+
+test('selecting a card marks only that card selected, independent of hover', () => {
+	const selected = setSelectedCard(setHoveredCard(NO_HAND_INTERACTION, 2), 0);
+	assert.deepEqual(flags(selected), [[false, true], [false, false], [true, false]]);
+	assert.deepEqual(flags(setHoveredCard(selected, null)), [[false, true], [false, false], [false, false]]);
+	assert.deepEqual(flags(setSelectedCard(selected, null)), [[false, false], [false, false], [true, false]]);
+});
+
+test('hover and selection transitions do not mutate the prior interaction state', () => {
+	const hovered = setHoveredCard(NO_HAND_INTERACTION, 1);
+	setSelectedCard(hovered, 0);
+	setHoveredCard(hovered, 2);
+	assert.deepEqual(hovered, { hoveredIndex: 1, selectedIndex: null });
+	assert.deepEqual(NO_HAND_INTERACTION, { hoveredIndex: null, selectedIndex: null });
+});
+
+test('the screen view-model carries the hand cards', () => {
+	const view = viewWithHand(['ember']);
+	const validActions: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] }];
+	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, validActions, handInteraction: NO_HAND_INTERACTION });
+	assert.deepEqual(model.hand, handCards(view, validActions));
 });
 
 // --- targeting ---
