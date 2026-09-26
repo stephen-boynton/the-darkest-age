@@ -13,8 +13,8 @@ test('pve constructs the expected combatants, teams, controllers, stats, and dec
     { id: 'player', team: 0, controller: 'human', hp: 40, maxHp: 40, energy: 3, maxEnergy: 3 },
     { id: 'enemy', team: 1, controller: 'ai', hp: 40, maxHp: 40, energy: 3, maxEnergy: 3 }
   ]);
-  assert.deepEqual(battle.combatants[0]!.deck.length + battle.combatants[0]!.hand.length, catalog.decks.get('player_starter')!.length);
-  assert.deepEqual(battle.combatants[1]!.deck.length + battle.combatants[1]!.hand.length, catalog.decks.get('enemy_starter')!.length);
+  assert.deepEqual(battle.combatants[0]!.deck.length + battle.combatants[0]!.hand.length, catalog.decks.get('player_starter')!.cards.length);
+  assert.deepEqual(battle.combatants[1]!.deck.length + battle.combatants[1]!.hand.length, catalog.decks.get('enemy_starter')!.cards.length);
 });
 
 test('coop constructs three combatants across two teams with correct stats', () => {
@@ -22,13 +22,13 @@ test('coop constructs three combatants across two teams with correct stats', () 
   assert.deepEqual(battle.combatants.map(c => c.team), [0, 0, 1]);
   assert.deepEqual(battle.combatants.map(c => c.controller), ['human', 'human', 'ai']);
   assert.deepEqual(battle.combatants.map(c => [c.hp, c.maxHp, c.energy, c.maxEnergy]), [[35, 35, 3, 3], [35, 35, 3, 3], [90, 90, 4, 4]]);
-  assert.deepEqual(battle.combatants[2]!.deck.length + battle.combatants[2]!.hand.length, catalog.decks.get('enemy_starter')!.length);
+  assert.deepEqual(battle.combatants[2]!.deck.length + battle.combatants[2]!.hand.length, catalog.decks.get('enemy_starter')!.cards.length);
 });
 
 test('pvp constructs two human combatants on opposing teams', () => {
   const battle = createBattle('pvp', 42, catalog);
   assert.deepEqual(battle.combatants.map(c => [c.id, c.team, c.controller]), [['north', 0, 'human'], ['south', 1, 'human']]);
-  assert.deepEqual(battle.combatants[0]!.deck.length + battle.combatants[0]!.hand.length, catalog.decks.get('shared_skirmish')!.length);
+  assert.deepEqual(battle.combatants[0]!.deck.length + battle.combatants[0]!.hand.length, catalog.decks.get('shared_skirmish')!.cards.length);
 });
 
 test('initial state starts at MAIN, combatant 0, turn 1, with full energy', () => {
@@ -47,7 +47,7 @@ test('every combatant starts a fresh battle with a non-empty hand dealt from the
   for (const mode of ['pve', 'coop', 'pvp'] as Mode[]) {
     const battle = createBattle(mode, 5, catalog);
     for (const combatant of battle.combatants) {
-      const fullDeck = catalog.decks.get(catalog.modeSpecs[mode].find(spec => spec.id === combatant.id)!.deck)!;
+      const fullDeck = catalog.decks.get(catalog.modeSpecs[mode].find(spec => spec.id === combatant.id)!.deck)!.cards;
       assert.ok(combatant.hand.length > 0, `${mode}/${combatant.id} should start with a playable hand`);
       assert.equal(combatant.hand.length + combatant.deck.length, fullDeck.length, `${mode}/${combatant.id} hand+deck should still total the full deck`);
       for (const cardId of combatant.hand) assert.ok(fullDeck.includes(cardId), `${mode}/${combatant.id} hand card ${cardId} should come from their own deck`);
@@ -60,7 +60,7 @@ test('decks are shuffled with the seeded battle rng in specification order', () 
   // Replay the chained shuffle manually: each combatant's deck shuffles from the previous state.
   let state = 123 >>> 0;
   const expectedDecks = specs.map(spec => {
-    const result = shuffle(catalog.decks.get(spec.deck)!, state);
+    const result = shuffle(catalog.decks.get(spec.deck)!.cards, state);
     state = result.state;
     return result.items;
   });

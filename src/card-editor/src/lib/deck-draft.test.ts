@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	addCard,
+	canonicalDeckToDefinition,
+	deckDefinitionToDraft,
 	deckDraftToDefinition,
 	deckSummary,
 	emptyDeckDraft,
@@ -50,25 +52,33 @@ describe('deckSummary', () => {
 });
 
 describe('validateDeckDraft', () => {
+	const complete: DeckDraft = { ...emptyDeckDraft(), id: 'test_deck', name: 'Test', deckType: 'player', description: 'A test deck.', entries: [{ cardId: 'attack', count: 2 }] };
+
 	it('accepts a complete draft', () => {
-		const draft: DeckDraft = { ...emptyDeckDraft(), id: 'test_deck', displayName: 'Test', deckType: 'player', entries: [{ cardId: 'attack', count: 2 }] };
-		expect(validateDeckDraft(draft)).toEqual([]);
+		expect(validateDeckDraft(complete)).toEqual([]);
 	});
 
-	it('requires id, display name, deck type, and at least one card', () => {
-		const errors = validateDeckDraft(emptyDeckDraft());
-		const fields = errors.map((e) => e.field);
-		expect(fields).toContain('id');
-		expect(fields).toContain('display_name');
-		expect(fields).toContain('cards');
+	it('requires id, name, description, and at least one card', () => {
+		const fields = validateDeckDraft(emptyDeckDraft()).map((e) => e.field);
+		expect(fields).toEqual(expect.arrayContaining(['id', 'name', 'description', 'cards']));
+	});
+
+	it('rejects a name another deck already uses, ignoring case and surrounding space', () => {
+		const errors = validateDeckDraft({ ...complete, name: '  TEST ' }, ['Starter', 'test']);
+		expect(errors).toContainEqual({ field: 'name', message: expect.stringMatching(/already used/) });
+		expect(validateDeckDraft(complete, ['Starter'])).toEqual([]);
 	});
 });
 
 describe('round-trip', () => {
-	it('converts draft to definition with duplicate card ids', () => {
-		const draft: DeckDraft = { ...emptyDeckDraft(), id: 'd', displayName: 'D', deckType: 'both', entries: [{ cardId: 'attack', count: 3 }] };
-		const def = deckDraftToDefinition(draft);
-		expect(def.cards).toEqual(['attack', 'attack', 'attack']);
-		expect(def).toEqual({ cards: ['attack', 'attack', 'attack'], deck_type: 'both', display_name: 'D', id: 'd' });
+	it('converts a draft to a definition with the canonical keys and duplicate card ids', () => {
+		const draft: DeckDraft = { ...emptyDeckDraft(), id: 'd', name: ' D ', deckType: 'both', description: ' Desc. ', entries: [{ cardId: 'attack', count: 3 }] };
+		expect(deckDraftToDefinition(draft)).toEqual({ id: 'd', name: 'D', deckType: 'both', description: 'Desc.', cards: ['attack', 'attack', 'attack'] });
+	});
+
+	it('loads a canonical deck with its real metadata', () => {
+		const def = canonicalDeckToDefinition('starter', { name: 'Starter', description: 'Basic.', deckType: 'enemy', cards: ['attack', 'attack'] });
+		expect(def).toEqual({ id: 'starter', name: 'Starter', description: 'Basic.', deckType: 'enemy', cards: ['attack', 'attack'] });
+		expect(deckDefinitionToDraft(def)).toMatchObject({ id: 'starter', name: 'Starter', description: 'Basic.', deckType: 'enemy', entries: [{ cardId: 'attack', count: 2 }] });
 	});
 });

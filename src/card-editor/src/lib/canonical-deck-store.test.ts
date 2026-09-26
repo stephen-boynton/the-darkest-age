@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { deleteCanonicalDeck, loadCanonicalDecks, saveCanonicalDeck } from './canonical-deck-store';
 
+const starterEntry = { name: 'Starter', description: 'Just attacks.', deckType: 'player', cards: ['attack'] };
+
 let dir: string;
 let deckFile: string;
 let cardsFile: string;
@@ -16,7 +18,7 @@ beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), 'canonical-deck-store-'));
 	deckFile = join(dir, 'decks.json');
 	cardsFile = join(dir, 'cards.json');
-	writeFileSync(deckFile, JSON.stringify({ starter: ['attack'] }, null, '\t') + '\n');
+	writeFileSync(deckFile, JSON.stringify({ starter: starterEntry }, null, '\t') + '\n');
 	writeFileSync(cardsFile, JSON.stringify([
 		{ id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] },
 		{ id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, synergyCost: 1, action: [{ kind: 'defend', amount: 5 }] },
@@ -27,12 +29,13 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-const deck = { id: 'skirmish', display_name: 'Skirmish', deck_type: 'player', cards: ['attack', 'defend'] };
+const deck = { id: 'skirmish', name: 'Skirmish', description: 'Attack and defend.', deckType: 'both', cards: ['attack', 'defend'] };
+const skirmishEntry = { name: 'Skirmish', description: 'Attack and defend.', deckType: 'both', cards: ['attack', 'defend'] };
 
 describe('loadCanonicalDecks', () => {
 	it('loads the deck record with its content hash', () => {
 		const { decks, hash } = loadCanonicalDecks(deckFile);
-		expect(decks).toEqual({ starter: ['attack'] });
+		expect(decks).toEqual({ starter: starterEntry });
 		expect(hash).toMatch(/^[0-9a-f]{64}$/);
 	});
 
@@ -46,9 +49,11 @@ describe('loadCanonicalDecks', () => {
 		expect(() => loadCanonicalDecks(deckFile)).toThrow(/JSON object/);
 	});
 
-	it('rejects entries that are not card id lists', () => {
+	it('rejects entries that are not deck objects with a card id list', () => {
 		writeFileSync(deckFile, JSON.stringify({ bad: 'attack' }));
 		expect(() => loadCanonicalDecks(deckFile)).toThrow(/card ids/);
+		writeFileSync(deckFile, JSON.stringify({ legacy: ['attack'] }));
+		expect(() => loadCanonicalDecks(deckFile)).toThrow(/legacy/);
 	});
 });
 
@@ -57,8 +62,8 @@ describe('saveCanonicalDeck', () => {
 		const result = saveCanonicalDeck(deckFile, deck, cardsFile);
 		expect(result.status).toBe('saved');
 		expect(loadCanonicalDecks(deckFile).decks).toEqual({
-			starter: ['attack'],
-			skirmish: ['attack', 'defend'],
+			starter: starterEntry,
+			skirmish: skirmishEntry,
 		});
 		expect(loadCanonicalDecks(deckFile).hash).toBe((result as { hash: string }).hash);
 	});
@@ -67,7 +72,7 @@ describe('saveCanonicalDeck', () => {
 		const result = saveCanonicalDeck(deckFile, { ...deck, cards: ['attack', 'no_such_card'] }, cardsFile);
 		expect(result.status).toBe('error');
 		expect((result as { error: string }).error).toContain('unknown card: no_such_card');
-		expect(loadCanonicalDecks(deckFile).decks).toEqual({ starter: ['attack'] });
+		expect(loadCanonicalDecks(deckFile).decks).toEqual({ starter: starterEntry });
 	});
 
 	it('rejects empty decks with an actionable error', () => {
@@ -80,10 +85,19 @@ describe('saveCanonicalDeck', () => {
 		expect(saveCanonicalDeck(deckFile, { ...deck, id: '' }, cardsFile).status).toBe('error');
 	});
 
-	it('rejects invalid display_name and deck_type', () => {
-		const bad = saveCanonicalDeck(deckFile, { ...deck, display_name: '', deck_type: 'banana' }, cardsFile);
-		expect((bad as { error: string }).error).toContain('display_name');
-		expect((bad as { error: string }).error).toContain('deck_type');
+	it('rejects a missing name or description and an invalid deckType', () => {
+		const bad = saveCanonicalDeck(deckFile, { ...deck, name: '', description: ' ', deckType: 'banana' }, cardsFile);
+		expect((bad as { error: string }).error).toContain('name');
+		expect((bad as { error: string }).error).toContain('description');
+		expect((bad as { error: string }).error).toContain('deckType');
+	});
+
+	it('rejects a name another deck already uses, ignoring case and surrounding space', () => {
+		const bad = saveCanonicalDeck(deckFile, { ...deck, name: ' starter ' }, cardsFile);
+		expect(bad.status).toBe('error');
+		expect((bad as { error: string }).error).toContain('Duplicate deck name');
+		// Re-saving a deck under its own name is fine.
+		expect(saveCanonicalDeck(deckFile, { ...deck, id: 'starter', name: 'Starter' }, cardsFile, { mode: 'upsert' }).status).toBe('saved');
 	});
 
 	it("'create' mode refuses to overwrite an existing deck id", () => {
@@ -95,7 +109,7 @@ describe('saveCanonicalDeck', () => {
 	it("'upsert' mode replaces an existing deck in place", () => {
 		const result = saveCanonicalDeck(deckFile, { ...deck, id: 'starter', cards: ['defend'] }, cardsFile, { mode: 'upsert' });
 		expect(result.status).toBe('saved');
-		expect(loadCanonicalDecks(deckFile).decks.starter).toEqual(['defend']);
+		expect(loadCanonicalDecks(deckFile).decks.starter).toEqual({ ...skirmishEntry, cards: ['defend'] });
 	});
 
 	it("reports 'conflict' when the file changed since the caller loaded it", () => {
@@ -107,7 +121,7 @@ describe('saveCanonicalDeck', () => {
 
 	it('preserves duplicate card ids in the canonical list', () => {
 		saveCanonicalDeck(deckFile, { ...deck, cards: ['attack', 'attack'] }, cardsFile);
-		expect(loadCanonicalDecks(deckFile).decks.skirmish).toEqual(['attack', 'attack']);
+		expect(loadCanonicalDecks(deckFile).decks.skirmish.cards).toEqual(['attack', 'attack']);
 	});
 });
 

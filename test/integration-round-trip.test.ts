@@ -43,7 +43,7 @@ const BASE_CARDS: RawContent['cards'] = [
 	},
 ];
 
-function modeContent(cards: RawContent['cards'], decks: Record<string, string[]>): RawContent {
+function modeContent(cards: RawContent['cards'], decks: RawContent['decks']): RawContent {
 	const combatant = (id: string, team: number, deck: string) => ({
 		id, name: id, team, controller: 'human' as const, maxHp: 30, energy: 3, deck,
 	});
@@ -81,7 +81,7 @@ test('editor-saved card and deck resolve through the validated catalog, a mode s
 		assert.equal(
 			saveCanonicalDeck(
 				decksFile,
-				{ id: 'hero_deck', display_name: 'Hero Deck', deck_type: 'player', cards: ['attack', 'storm_banner'] },
+				{ id: 'hero_deck', name: 'Hero Deck', description: 'Attack and storm.', deckType: 'player', cards: ['attack', 'storm_banner'] },
 				cardsFile,
 				{ mode: 'create' },
 			).status,
@@ -92,11 +92,11 @@ test('editor-saved card and deck resolve through the validated catalog, a mode s
 		//    come back from the raw editor-saved file; saveCanonicalDeck already
 		//    validated every reference against the cards file.
 		const { cards } = loadCanonicalCards(cardsFile);
-		const decks = JSON.parse(readFileSync(decksFile, 'utf-8')) as Record<string, string[]>;
+		const decks = JSON.parse(readFileSync(decksFile, 'utf-8')) as RawContent['decks'];
 		const catalog = validateContent(modeContent(cards, decks));
 		const saved = catalog.cards.find((c) => c.id === 'storm_banner');
 		assert.ok(saved, 'editor-saved card is present in the validated catalog');
-		assert.ok(catalog.decks.get('hero_deck')!.includes('storm_banner'), 'editor-saved deck resolves in the catalog');
+		assert.ok(catalog.decks.get('hero_deck')!.cards.includes('storm_banner'), 'editor-saved deck resolves in the catalog');
 
 		// 3. A runtime mode specification resolves the deck into a battle.
 		const battle = createBattle('pve', 7, catalog);

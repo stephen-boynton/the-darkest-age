@@ -6,15 +6,28 @@ import type { CardDefinition, Controller, Effect, Mode, SynergyDefinition } from
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
 export type RawEffect = { kind: string; amount?: unknown; duration?: unknown };
 export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; exhaust?: unknown; action?: RawEffect[]; synergy?: { effect: RawEffect; expiresAfterTurn?: unknown }; art_family?: unknown; art_tier?: unknown };
+export type RawDeck = { name?: unknown; description?: unknown; deckType?: unknown; cards?: unknown };
 export type RawContent = {
   cards: RawCard[];
-  decks: Record<string, string[]>;
+  decks: Record<string, RawDeck>;
   modes: Record<Mode, Array<{ id?: string; name?: string; team?: number; controller?: string; maxHp?: number; energy?: number; deck?: string }>>;
 };
 
+/** A playtesting label for who a deck is meant for; nothing filters or restricts by it. */
+export type DeckType = 'player' | 'enemy' | 'both';
+export const DECK_TYPES: readonly DeckType[] = ['player', 'enemy', 'both'];
+
+/** A canonical deck: its player-facing metadata and the card ids it deals. */
+export interface CanonicalDeck {
+  readonly name: string;
+  readonly description: string;
+  readonly deckType: DeckType;
+  readonly cards: readonly string[];
+}
+
 export interface ContentCatalog {
   cards: readonly CardDefinition[];
-  decks: ReadonlyMap<string, readonly string[]>;
+  decks: ReadonlyMap<string, CanonicalDeck>;
   modeSpecs: Readonly<Record<Mode, readonly CombatantSpec[]>>;
 }
 
@@ -77,7 +90,7 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
   } as CardDefinition;
 }
 
-function validateCombatantSpec(spec: RawContent['modes'][Mode][number], mode: Mode, seen: Set<string>, decks: ReadonlyMap<string, readonly string[]>): CombatantSpec {
+function validateCombatantSpec(spec: RawContent['modes'][Mode][number], mode: Mode, seen: Set<string>, decks: ReadonlyMap<string, CanonicalDeck>): CombatantSpec {
   if (!isObject(spec)) throw new Error(`Mode ${mode} has a non-object combatant spec`);
   if (typeof spec.id !== 'string' || spec.id === '') throw new Error(`Mode ${mode} combatant is missing id`);
   if (seen.has(spec.id)) throw new Error(`Mode ${mode} has duplicate combatant id: ${spec.id}`);
@@ -91,17 +104,36 @@ function validateCombatantSpec(spec: RawContent['modes'][Mode][number], mode: Mo
   return { id: spec.id, name: spec.name, team: spec.team, controller: spec.controller as Controller, maxHp: spec.maxHp, energy: spec.energy, deck: spec.deck };
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function validateDeck(deckId: string, deck: RawDeck, cardIds: Set<string>): CanonicalDeck {
+  if (Array.isArray(deck)) throw new Error(`Deck ${deckId} uses the legacy bare card list; migrate it to { name, description, deckType, cards }`);
+  if (!isObject(deck)) throw new Error(`Deck ${deckId} is not an object`);
+  if (!isNonEmptyString(deck.name)) throw new Error(`Deck ${deckId} is missing name`);
+  if (!isNonEmptyString(deck.description)) throw new Error(`Deck ${deckId} is missing description`);
+  if (!DECK_TYPES.includes(deck.deckType as DeckType)) throw new Error(`Deck ${deckId} has an invalid deckType: ${String(deck.deckType)}`);
+  if (!Array.isArray(deck.cards) || deck.cards.length === 0) throw new Error(`Deck ${deckId} is empty`);
+  for (const cardId of deck.cards) {
+    if (!cardIds.has(cardId as string)) throw new Error(`Deck ${deckId} references unknown card: ${String(cardId)}`);
+  }
+  return { name: deck.name, description: deck.description, deckType: deck.deckType as DeckType, cards: [...(deck.cards as string[])] };
+}
+
 /** Validates the full content catalog: cards, decks, and every mode spec. Throws on the first problem. */
-export function validateContent(content: RawContent): { cards: CardDefinition[]; decks: Map<string, readonly string[]>; modeSpecs: Record<Mode, CombatantSpec[]> } {
+export function validateContent(content: RawContent): { cards: CardDefinition[]; decks: Map<string, CanonicalDeck>; modeSpecs: Record<Mode, CombatantSpec[]> } {
   const ids = new Set<string>();
   const cards = content.cards.map(card => validateCard(card, ids));
-  const decks = new Map<string, readonly string[]>();
-  for (const [deckId, cardIds] of Object.entries(content.decks)) {
-    if (!Array.isArray(cardIds) || cardIds.length === 0) throw new Error(`Deck ${deckId} is empty`);
-    for (const cardId of cardIds) {
-      if (!ids.has(cardId)) throw new Error(`Deck ${deckId} references unknown card: ${cardId}`);
-    }
-    decks.set(deckId, [...cardIds]);
+  const decks = new Map<string, CanonicalDeck>();
+  const deckNames = new Map<string, string>();
+  for (const [deckId, raw] of Object.entries(content.decks)) {
+    const deck = validateDeck(deckId, raw, ids);
+    const key = deck.name.trim().toLowerCase();
+    const clash = deckNames.get(key);
+    if (clash !== undefined) throw new Error(`Duplicate deck name "${deck.name.trim()}": decks ${clash} and ${deckId}`);
+    deckNames.set(key, deckId);
+    decks.set(deckId, deck);
   }
   const expectedModes: Mode[] = ['pve', 'coop', 'pvp'];
   const validatedSpecs = new Map<Mode, CombatantSpec[]>();
@@ -145,7 +177,7 @@ const defaultCache = new ContentCatalogCache();
 export function loadContentCatalog(cache: ContentCatalogCache = defaultCache): ContentCatalog {
   const cached = cache.get();
   if (cached) return cached;
-  const validated = validateContent({ cards: cardsJson as RawCard[], decks: decksJson, modes: modeSpecs });
+  const validated = validateContent({ cards: cardsJson as RawCard[], decks: decksJson as Record<string, RawDeck>, modes: modeSpecs });
   const catalog = Object.freeze({ cards: Object.freeze(validated.cards), decks: validated.decks, modeSpecs: Object.fromEntries(Object.entries(validated.modeSpecs).map(([mode, specs]) => [mode, Object.freeze(specs)])) as Record<Mode, readonly CombatantSpec[]> });
   return cache.set(catalog);
 }

@@ -15,7 +15,7 @@ const validContent = (): RawContent => ({
     { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] },
     { id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, synergyCost: 1, action: [{ kind: 'defend', amount: 5 }] }
   ],
-  decks: { starter: ['attack', 'defend'] },
+  decks: { starter: { name: 'Starter', description: 'Attack and defend.', deckType: 'player', cards: ['attack', 'defend'] } },
   modes: {
     pve: [{ id: 'player', name: 'Player', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'starter' }],
     coop: [{ id: 'warden', name: 'Warden', team: 0, controller: 'human', maxHp: 35, energy: 3, deck: 'starter' }],
@@ -30,7 +30,7 @@ test('catalog loads shipped content without throwing', () => {
   for (const mode of ['pve', 'coop', 'pvp'] as const) {
     for (const spec of catalog.modeSpecs[mode]) {
       assert.ok(catalog.decks.has(spec.deck), `${mode} deck ${spec.deck} resolves`);
-      for (const cardId of catalog.decks.get(spec.deck)!) assert.ok(ids.has(cardId));
+      for (const cardId of catalog.decks.get(spec.deck)!.cards) assert.ok(ids.has(cardId));
     }
   }
 });
@@ -114,16 +114,65 @@ test('invalid effect definitions fail', () => {
   assert.throws(() => validateContent(negativeAmount), /amount/i);
 });
 
+test('shipped decks carry the approved player-facing metadata', () => {
+  const catalog = loadContentCatalog();
+  const summary = Object.fromEntries([...catalog.decks].map(([id, deck]) => [id, { name: deck.name, deckType: deck.deckType }]));
+  assert.deepEqual(summary, {
+    player_starter: { name: 'Starter', deckType: 'player' },
+    enemy_starter: { name: 'Enemy Starter', deckType: 'enemy' },
+    coop_skirmish: { name: 'Co-op Skirmish', deckType: 'player' },
+    shared_skirmish: { name: 'Skirmish', deckType: 'both' }
+  });
+  assert.equal(catalog.decks.get('coop_skirmish')!.description, 'Adds Mend and Fire Strike for team play.');
+});
+
+test('valid decks keep their name, description, deck type, and cards in the catalog', () => {
+  const catalog = validateContent(validContent());
+  assert.deepEqual(catalog.decks.get('starter'), { name: 'Starter', description: 'Attack and defend.', deckType: 'player', cards: ['attack', 'defend'] });
+});
+
 test('decks referencing unknown cards fail', () => {
   const content = validContent();
-  content.decks.starter = ['attack', 'ghost'];
+  content.decks.starter!.cards = ['attack', 'ghost'];
   assert.throws(() => validateContent(content), /unknown card/i);
 });
 
 test('empty decks fail', () => {
   const content = validContent();
-  content.decks.starter = [];
+  content.decks.starter!.cards = [];
   assert.throws(() => validateContent(content), /deck .* empty|empty/i);
+});
+
+test('a deck with a missing or empty name or description fails', () => {
+  for (const field of ['name', 'description'] as const) {
+    const missing = validContent();
+    delete (missing.decks.starter as Record<string, unknown>)[field];
+    assert.throws(() => validateContent(missing), new RegExp(`Deck starter .*${field}`));
+    const blank = validContent();
+    (blank.decks.starter as Record<string, unknown>)[field] = '   ';
+    assert.throws(() => validateContent(blank), new RegExp(`Deck starter .*${field}`));
+  }
+});
+
+test('a deck type outside player, enemy, or both fails', () => {
+  const content = validContent();
+  (content.decks.starter as Record<string, unknown>).deckType = 'boss';
+  assert.throws(() => validateContent(content), /Deck starter .*deckType/);
+  const missing = validContent();
+  delete (missing.decks.starter as Record<string, unknown>).deckType;
+  assert.throws(() => validateContent(missing), /Deck starter .*deckType/);
+});
+
+test('two decks with the same name, ignoring case and surrounding space, fail', () => {
+  const content = validContent();
+  content.decks.other = { name: '  STARTER ', description: 'Another.', deckType: 'enemy', cards: ['attack'] };
+  assert.throws(() => validateContent(content), /duplicate deck name/i);
+});
+
+test('a legacy bare card-list deck fails with an error naming the deck', () => {
+  const content = validContent();
+  (content.decks as Record<string, unknown>).starter = ['attack', 'defend'];
+  assert.throws(() => validateContent(content), /Deck starter .*legacy/i);
 });
 
 test('mode specs referencing unknown decks fail', () => {

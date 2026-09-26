@@ -49,7 +49,7 @@ export interface SessionOptions {
 /** Content needed to construct a session from a mode: specs, decks, and cards. */
 export interface BattleCatalog {
   modeSpecs: Readonly<Record<Mode, readonly CombatantSpec[]>>;
-  decks: ReadonlyMap<string, readonly string[]>;
+  decks: ReadonlyMap<string, { readonly cards: readonly string[] }>;
   cards: readonly CardDefinition[];
 }
 

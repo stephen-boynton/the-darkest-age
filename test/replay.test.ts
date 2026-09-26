@@ -26,7 +26,7 @@ const catalog: BattleFactory = {
     pvp: [{ id: 'north', name: 'North', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'duel' },
           { id: 'south', name: 'South', team: 1, controller: 'human', maxHp: 40, energy: 3, deck: 'duel' }]
   },
-  decks: new Map([['duel', ['scout', 'attack', 'defend', 'venom', 'heavy', 'ember', 'heavy', 'attack', 'defend', 'ward'] as readonly string[]]])
+  decks: new Map([['duel', { cards: ['scout', 'attack', 'defend', 'venom', 'heavy', 'ember', 'heavy', 'attack', 'defend', 'ward'] }]])
 };
 
 /** Plays every available card each turn (targeting the first suggested enemy), then ends the turn. */

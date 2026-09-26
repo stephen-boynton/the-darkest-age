@@ -10,13 +10,13 @@
 	import { diffLines } from './lib/diff';
 	import type { ArtTuple } from './lib/api';
 	import { EditorSession } from './lib/editor-session.svelte';
-	import type { DeckDefinition } from './lib/types';
+	import type { CanonicalDeckEntry, DeckDefinition, FieldError } from './lib/types';
 	import CardForm from './lib/components/CardForm.svelte';
 	import CardPreview from './lib/components/CardPreview.svelte';
 
 	let cardFile = $state<{ cards: CanonicalCard[]; hash: string }>({ cards: [], hash: '' });
-	// Canonical deck catalog: { deckId: cardId[] } plus the file content hash.
-	let decks = $state<{ decks: Record<string, string[]>; hash: string }>({ decks: {}, hash: '' });
+	// Canonical deck catalog: { deckId: { name, description, deckType, cards } } plus the file content hash.
+	let decks = $state<{ decks: Record<string, CanonicalDeckEntry>; hash: string }>({ decks: {}, hash: '' });
 	let families: ArtTuple[] = $state([]);
 
 	const firstFamily = $derived(families.length > 0 ? families[0].family : '');
@@ -38,7 +38,8 @@
 		blank: () => emptyDeckDraft(),
 		toDoc: deckDraftToDefinition,
 		fromDoc: deckDefinitionToDraft,
-		validate: validateDeckDraft,
+		// Names must stay unique across decks, as the content catalog requires.
+		validate: (draft: DeckDraft): FieldError[] => validateDeckDraft(draft, Object.entries(decks.decks).filter(([id]) => id !== deckSession.originalId).map(([, deck]) => deck.name)),
 	});
 
 	let showDiff = $state(false);
@@ -236,10 +237,10 @@
 				<button class="rounded bg-indigo-600 px-3 py-1 text-sm font-semibold hover:bg-indigo-500" onclick={() => { deckSession.create(); deckBuilderVersion++; }}>+ New Deck</button>
 			</h2>
 			<ul class="list-inside list-disc text-sm text-gray-400">
-				{#each Object.entries(decks.decks) as [deckId, cardIds], i (deckId)}
+				{#each Object.entries(decks.decks) as [deckId, deck], i (deckId)}
 					<li class="flex items-center gap-2">
-						<span>{deckId} <span class="text-gray-600">({cardIds.length} cards)</span></span>
-						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-deck-{deckId}" onclick={() => { deckSession.edit(canonicalDeckToDefinition(deckId, cardIds), decks.hash); deckBuilderVersion++; }}>Edit</button>
+						<span>{deck.name} <span class="text-gray-600">({deckId} · {deck.deckType} · {deck.cards.length} cards)</span></span>
+						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-deck-{deckId}" onclick={() => { deckSession.edit(canonicalDeckToDefinition(deckId, deck), decks.hash); deckBuilderVersion++; }}>Edit</button>
 					<button class="rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/20 hover:text-red-300" title="Delete deck {deckId}" data-testid="delete-deck-{deckId}" onclick={() => void deleteDeckEntry(deckId)}>🗑</button>
 					</li>
 				{/each}

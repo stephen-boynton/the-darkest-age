@@ -22,7 +22,7 @@ const BASE: RawContent = {
 			action: [{ kind: 'damage', amount: 6 }],
 		},
 	],
-	decks: { starter: ['attack'] },
+	decks: { starter: { name: 'Starter', description: 'Attacks.', deckType: 'player', cards: ['attack'] } },
 	modes: {
 		pve: [{ id: 'hero', name: 'Hero', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'starter' }],
 		coop: [],
@@ -88,13 +88,14 @@ test('editor-saved deck round-trips and resolves via a runtime mode specificatio
 		const cardsFile = join(dir, 'cards.json');
 		const decksFile = join(dir, 'decks.json');
 		writeFileSync(cardsFile, JSON.stringify([...BASE.cards, { id: 'storm_banner', name: 'Storm Banner', colour: 'blue', actionCost: 2, synergyCost: 1, action: [{ kind: 'damage', amount: 4 }] }], null, '\t') + '\n');
-		writeFileSync(decksFile, JSON.stringify({ starter: ['attack'] }, null, '\t') + '\n');
+		writeFileSync(decksFile, JSON.stringify(BASE.decks, null, '\t') + '\n');
 
 		// The editor saves a new deck straight into the canonical deck catalog.
 		const deck = {
 			id: 'storm_deck',
-			display_name: 'Storm Deck',
-			deck_type: 'player',
+			name: 'Storm Deck',
+			description: 'Thunder and steel.',
+			deckType: 'both',
 			cards: ['attack', 'storm_banner'],
 		};
 		assert.equal(saveCanonicalDeck(decksFile, deck, cardsFile, { mode: 'create' }).status, 'saved');
@@ -111,7 +112,8 @@ test('editor-saved deck round-trips and resolves via a runtime mode specificatio
 		const { decks } = loadCanonicalDecks(decksFile);
 		const validated = validateContent({ cards: cards as RawContent['cards'], decks, modes: modes as unknown as RawContent['modes'] });
 		assert.ok(validated.decks.has('storm_deck'));
-		assert.deepEqual(validated.decks.get('storm_deck'), ['attack', 'storm_banner']);
+		// The metadata the editor authored is what a player will see in the lobby.
+		assert.deepEqual(validated.decks.get('storm_deck'), { name: 'Storm Deck', description: 'Thunder and steel.', deckType: 'both', cards: ['attack', 'storm_banner'] });
 		assert.equal(validated.modeSpecs.pve[0]?.deck, 'storm_deck');
 
 		// Unknown card references are rejected before the catalog ever sees them.

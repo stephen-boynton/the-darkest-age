@@ -1,6 +1,26 @@
 {
-  "player_starter": ["attack", "attack", "attack", "defend", "defend", "ember"],
-  "enemy_starter": ["attack", "attack", "attack", "defend", "defend", "ember"],
-  "coop_skirmish": ["attack", "attack", "defend", "mend", "ember", "ember", "fire_strike"],
-  "shared_skirmish": ["attack", "attack", "defend", "defend", "ember", "fire_strike"]
+  "player_starter": {
+    "name": "Starter",
+    "description": "Basic attacks, defends, and one Ember. The default solo player deck.",
+    "deckType": "player",
+    "cards": ["attack", "attack", "attack", "defend", "defend", "ember"]
+  },
+  "enemy_starter": {
+    "name": "Enemy Starter",
+    "description": "Basic attacks, defends, and one Ember. The default AI opponent deck.",
+    "deckType": "enemy",
+    "cards": ["attack", "attack", "attack", "defend", "defend", "ember"]
+  },
+  "coop_skirmish": {
+    "name": "Co-op Skirmish",
+    "description": "Adds Mend and Fire Strike for team play.",
+    "deckType": "player",
+    "cards": ["attack", "attack", "defend", "mend", "ember", "ember", "fire_strike"]
+  },
+  "shared_skirmish": {
+    "name": "Skirmish",
+    "description": "Attack, defend, Ember, and Fire Strike. The default PvP deck.",
+    "deckType": "both",
+    "cards": ["attack", "attack", "defend", "defend", "ember", "fire_strike"]
+  }
 }

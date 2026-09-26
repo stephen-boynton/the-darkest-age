@@ -96,8 +96,8 @@ export function deleteCanonicalCard(
 	// reference to resolve. Refuse to delete a card a deck still uses.
 	if (opts.deckFile && existsSync(opts.deckFile)) {
 		try {
-			const decks = JSON.parse(readFileSync(opts.deckFile, 'utf-8')) as Record<string, string[]>;
-			const users = Object.keys(decks).filter((deckId) => Array.isArray(decks[deckId]) && decks[deckId].includes(id));
+			const decks = JSON.parse(readFileSync(opts.deckFile, 'utf-8')) as Record<string, { cards?: unknown }>;
+			const users = Object.entries(decks).filter(([, deck]) => Array.isArray(deck?.cards) && deck.cards.includes(id)).map(([deckId]) => deckId);
 			if (users.length > 0) {
 				return {
 					status: 'error',

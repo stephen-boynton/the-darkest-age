@@ -46,7 +46,7 @@ const modeSpecs = {
     { id: 'wight', name: 'Wight', team: 1, controller: 'ai' as const, maxHp: 60, energy: 4, deck: 'ai_cast' }
   ]
 };
-const decks = new Map<string, readonly string[]>([...shipped.decks, ['brawl', brawl], ['ai_cast', aiCast]]);
+const decks = new Map<string, { readonly cards: readonly string[] }>([...shipped.decks, ['brawl', { cards: brawl }], ['ai_cast', { cards: aiCast }]]);
 const testCatalog = { modeSpecs, decks, cards: [...cards.values()] } as unknown as BattleCatalog;
 
 /**

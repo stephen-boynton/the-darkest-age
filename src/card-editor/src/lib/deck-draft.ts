@@ -1,7 +1,7 @@
 // Deck builder draft model. Bridges between the DeckDefinition JSON shape
 // (src/lib/types.ts) and the interactive deck builder UI. Pure functions so
 // the logic is unit-testable without a browser.
-import type { DeckDefinition, DeckType, FieldError } from './types';
+import type { CanonicalDeckEntry, DeckDefinition, DeckType, FieldError } from './types';
 export type { FieldError } from './types';
 
 export interface DeckEntry {
@@ -13,7 +13,7 @@ export interface DeckDraft {
 	id: string;
 	/** True once the user has edited the id manually; stops auto-slug on blur. */
 	idEdited: boolean;
-	displayName: string;
+	name: string;
 	deckType: DeckType;
 	description: string;
 	/** Card counts in first-added order. Duplicate card IDs are represented as counts. */
@@ -27,7 +27,7 @@ export interface DeckSummary {
 }
 
 export function emptyDeckDraft(): DeckDraft {
-	return { id: '', idEdited: false, displayName: '', deckType: 'player', description: '', entries: [] };
+	return { id: '', idEdited: false, name: '', deckType: 'player', description: '', entries: [] };
 }
 
 /** Adds one copy of cardId, incrementing an existing entry if present. Returns a new array. */
@@ -76,46 +76,47 @@ export function deckSummary(
 }
 
 export function deckDraftToDefinition(draft: DeckDraft): DeckDefinition {
-	const def: DeckDefinition = {
-		cards: entriesToCardIds(draft.entries),
-		deck_type: draft.deckType,
-		display_name: draft.displayName,
+	return {
 		id: draft.id,
+		name: draft.name.trim(),
+		deckType: draft.deckType,
+		description: draft.description.trim(),
+		cards: entriesToCardIds(draft.entries),
 	};
-	if (draft.description.trim() !== '') def.description = draft.description.trim();
-	return def;
 }
 
-/**
- * Builds an editable draft document from a canonical deck entry (ticket 02).
- * The canonical decks.json contract stores only the id → card id list, so
- * editor-only metadata (display name, type, description) is defaulted here:
- * display name falls back to the deck id.
- */
-export function canonicalDeckToDefinition(deckId: string, cards: readonly string[]): DeckDefinition {
-	return { id: deckId, display_name: deckId, deck_type: 'player', cards: [...cards] };
+/** Builds an editable document from a canonical decks.json entry, metadata and all. */
+export function canonicalDeckToDefinition(deckId: string, deck: CanonicalDeckEntry): DeckDefinition {
+	return { id: deckId, name: deck.name, deckType: deck.deckType, description: deck.description, cards: [...deck.cards] };
 }
 
 export function deckDefinitionToDraft(def: DeckDefinition): DeckDraft {
 	return {
 		id: def.id,
 		idEdited: true, // existing decks keep their id; don't regenerate on name blur
-		displayName: def.display_name,
-		deckType: def.deck_type,
-		description: def.description ?? '',
+		name: def.name,
+		deckType: def.deckType,
+		description: def.description,
 		entries: countsToEntries(def.cards),
 	};
 }
 
-/** Shape validation only — game-rule constraints (deck size, duplicate limits) are deferred to Godot. */
-export function validateDeckDraft(draft: DeckDraft): FieldError[] {
+/**
+ * Shape validation matching the game's content catalog: id, name,
+ * description, and cards are required, and the name must not clash with
+ * `otherNames` (every other deck's name), ignoring case and surrounding space.
+ */
+export function validateDeckDraft(draft: DeckDraft, otherNames: readonly string[] = []): FieldError[] {
 	const errors: FieldError[] = [];
 	if (draft.id.trim() === '') {
 		errors.push({ field: 'id', message: 'ID is required' });
 	} else if (/[/\\]/.test(draft.id) || draft.id.includes('..')) {
 		errors.push({ field: 'id', message: 'ID may not contain path separators' });
 	}
-	if (draft.displayName.trim() === '') errors.push({ field: 'display_name', message: 'Display name is required' });
+	const name = draft.name.trim().toLowerCase();
+	if (name === '') errors.push({ field: 'name', message: 'Name is required' });
+	else if (otherNames.some((other) => other.trim().toLowerCase() === name)) errors.push({ field: 'name', message: 'Name is already used by another deck' });
+	if (draft.description.trim() === '') errors.push({ field: 'description', message: 'Description is required' });
 	if (draft.entries.length === 0) errors.push({ field: 'cards', message: 'Deck must contain at least one card' });
 	return errors;
 }

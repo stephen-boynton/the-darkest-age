@@ -13,7 +13,7 @@ test('shipped content defines the Ember and Mend synergy cards and the coop_skir
   const mend = catalog.cards.find(c => c.id === 'mend');
   assert.deepEqual(ember?.synergy, { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 });
   assert.deepEqual(mend?.synergy, { effect: { kind: 'heal', amount: 5 }, expiresAfterTurn: 1 });
-  assert.deepEqual(catalog.decks.get('coop_skirmish'), ['attack', 'attack', 'defend', 'mend', 'ember', 'ember', 'fire_strike']);
+  assert.deepEqual(catalog.decks.get('coop_skirmish')?.cards, ['attack', 'attack', 'defend', 'mend', 'ember', 'ember', 'fire_strike']);
   assert.ok(catalog.modeSpecs.coop.every(spec => catalog.decks.has(spec.deck)));
 });
 

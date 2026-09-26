@@ -25,7 +25,7 @@
 	let entries = $state(draft.entries);
 
 	// svelte-ignore state_referenced_locally
-	let displayName = $state(draft.displayName);
+	let name = $state(draft.name);
 	// svelte-ignore state_referenced_locally
 	let id = $state(draft.id);
 	// svelte-ignore state_referenced_locally
@@ -36,7 +36,7 @@
 	let description = $state(draft.description);
 
 	function emit() {
-		onupdate({ id, idEdited, displayName, deckType, description, entries });
+		onupdate({ id, idEdited, name, deckType, description, entries });
 	}
 
 	function add(cardId: string) {
@@ -65,7 +65,7 @@
 	const summary = $derived(deckSummary(entriesToCardIds(entries), definitions));
 
 	function onNameBlur() {
-		if (!idEdited && displayName) id = slugify(displayName);
+		if (!idEdited && name) id = slugify(name);
 		emit();
 	}
 </script>
@@ -117,11 +117,11 @@
 
 		<div class="space-y-3 rounded border border-gray-700 bg-gray-800/40 p-4">
 			<div>
-				<label class="block text-xs text-gray-400" for="deck-display-name">Display name</label>
+				<label class="block text-xs text-gray-400" for="deck-name">Name</label>
 				<input
-					id="deck-display-name"
+					id="deck-name"
 					class="w-full rounded border border-gray-700 bg-gray-900 px-3 py-1.5 text-sm"
-					bind:value={displayName}
+					bind:value={name}
 					onblur={onNameBlur}
 				/>
 			</div>
@@ -144,7 +144,7 @@
 				{/each}
 			</fieldset>
 			<div>
-				<label class="block text-xs text-gray-400" for="deck-description">Description (optional)</label>
+				<label class="block text-xs text-gray-400" for="deck-description">Description</label>
 				<textarea id="deck-description" class="w-full rounded border border-gray-700 bg-gray-900 px-3 py-1.5 text-sm" rows="2" bind:value={description} oninput={emit}></textarea>
 			</div>
 		</div>

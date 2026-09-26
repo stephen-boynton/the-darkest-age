@@ -210,7 +210,7 @@ describe('deleteCanonicalCard', () => {
 		const file = tempFile();
 		writeFileSync(file, JSON.stringify([validCard], null, '\t') + '\n');
 		const deckFile = join(dir, 'decks.json');
-		writeFileSync(deckFile, JSON.stringify({ starter: ['fire_bolt'] }, null, '\t') + '\n');
+		writeFileSync(deckFile, JSON.stringify({ starter: { name: 'Starter', description: 'Bolts.', deckType: 'player', cards: ['fire_bolt'] } }, null, '\t') + '\n');
 		const result = deleteCanonicalCard(file, 'fire_bolt', { deckFile });
 		expect(result.status).toBe('error');
 		expect((result as { error: string }).error).toMatch(/fire_bolt/);

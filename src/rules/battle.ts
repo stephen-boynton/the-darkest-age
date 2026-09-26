@@ -4,7 +4,8 @@ import type { BattleState, Combatant, CombatantSpec, Mode } from './types.js';
 
 export interface BattleFactory {
   modeSpecs: Readonly<Record<Mode, readonly CombatantSpec[]>>;
-  decks: ReadonlyMap<string, readonly string[]>;
+  /** Only a deck's cards matter to Rules; content carries the player-facing metadata. */
+  decks: ReadonlyMap<string, { readonly cards: readonly string[] }>;
 }
 
 /**
@@ -24,7 +25,7 @@ export function createBattle(mode: Mode, seed: number, catalog: BattleFactory): 
   const combatants: Combatant[] = specs.map(spec => {
     const deck = catalog.decks.get(spec.deck);
     if (!deck) throw new Error(`Mode ${mode} combatant ${spec.id} references unknown deck: ${spec.deck}`);
-    const shuffled = shuffle(deck, rngState);
+    const shuffled = shuffle(deck.cards, rngState);
     rngState = shuffled.state;
     return {
       id: spec.id, name: spec.name, team: spec.team, controller: spec.controller, alive: true,
