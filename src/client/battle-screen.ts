@@ -62,6 +62,20 @@ export interface BattleStage {
 	 * not: the combatant panel or synergy strip under the pointer, or null.
 	 */
 	onPointerTarget(handler: (target: DropTarget | null) => void): void;
+	/** Draws the end banner over the whole board, or removes it for null. */
+	renderEndBanner(banner: EndBanner | null): void;
+	/** Sets the one handler for the Leave button in the turn header. */
+	onLeave(handler: () => void): void;
+	/** Sets the one handler for the end banner's Return to lobby button. */
+	onReturnToLobby(handler: () => void): void;
+}
+
+/** The banner over a finished battle's final board. */
+export interface EndBanner {
+	/** Victory, Defeat, or why the battle stopped. */
+	title: string;
+	/** The turn count, or empty. */
+	detail: string;
 }
 
 /** The aim line: from the selected or dragged hand card to the target it would play on. */
@@ -110,6 +124,10 @@ export interface BattleScreenOptions {
 	cards: ReadonlyMap<string, CardDefinition>;
 	/** The single exit for player intents; ignored while animation-locked. */
 	onIntent: (intent: Intent) => void;
+	/** The Leave button was clicked; the caller confirms and leaves. */
+	onLeave: () => void;
+	/** The end banner's Return to lobby button was clicked. */
+	onReturnToLobby: () => void;
 }
 
 export interface BattleScreen {
@@ -124,6 +142,10 @@ export interface BattleScreen {
 	isTargeting(): boolean;
 	/** Leaves targeting mode without submitting anything. */
 	cancelTargeting(): void;
+	/** Shows the end banner over the final board and locks every input, or removes it for null. */
+	showEndBanner(banner: EndBanner | null): void;
+	/** Clears everything the previous battle drew, ready for a new battle's first commit. */
+	reset(): void;
 }
 
 /** How many of the most recent event log entries the screen keeps. */
@@ -134,6 +156,11 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 
 	// --- mutable screen state ---
 
+	/** The animation lock, as the animator last set it. */
+	let animating = false;
+	/** The battle is over and its banner covers the board. */
+	let ended = false;
+	/** Every input is ignored: animating, or under the end banner. */
 	let locked = false;
 	let seat = 0;
 	let targeting: TargetingState = NOT_TARGETING;
@@ -339,9 +366,40 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	// --- locking and wiring ---
 
 	function setLocked(next: boolean): void {
-		locked = next;
+		animating = next;
+		applyLock();
+	}
+
+	function applyLock(): void {
+		locked = animating || ended;
 		if (locked) cancelTargeting();
 		refreshControls();
+	}
+
+	function showEndBanner(banner: EndBanner | null): void {
+		ended = banner !== null;
+		draggingIndex = null;
+		stage.renderEndBanner(banner);
+		applyLock();
+		renderAim();
+	}
+
+	function reset(): void {
+		current = null;
+		targeting = NOT_TARGETING;
+		lastPlayedCards = NO_LAST_PLAYED_CARDS;
+		handInteraction = NO_HAND_INTERACTION;
+		eventLogLines = [];
+		draggingIndex = null;
+		pointerTarget = null;
+		ended = false;
+		stage.renderEndBanner(null);
+		stage.renderPanels([]);
+		stage.renderCenterPlay([]);
+		stage.renderSynergyStrip([]);
+		stage.renderEventLog([]);
+		applyLock();
+		renderAim();
 	}
 
 	// While targeting, clicking a combatant panel on the stage chooses it (a
@@ -364,6 +422,8 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		pointerTarget = target;
 		renderAim();
 	});
+	stage.onLeave(options.onLeave);
+	stage.onReturnToLobby(options.onReturnToLobby);
 	stage.onEndTurn(() => {
 		if (!endTurnEnabled) return;
 		// One end turn per commit: the control stays disabled until the server answers.
@@ -372,5 +432,5 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		submit({ kind: 'END_TURN' });
 	});
 
-	return { commit, showEvent, updateTurnTime, setLocked, isTargeting: () => targeting.isTargeting, cancelTargeting };
+	return { commit, showEvent, updateTurnTime, setLocked, isTargeting: () => targeting.isTargeting, cancelTargeting, showEndBanner, reset };
 }

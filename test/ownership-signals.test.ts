@@ -1,8 +1,6 @@
-// Ticket 04: safe structured ownership signals and recovery semantics.
-// Signals are observed at the public boundary (registry + runtime sink) and
-// must carry outcome metadata only — never credentials, displayName, or
-// another player's ownership details. Cleanup outcomes name their handoff
-// points (Room-seat release, queue detachment) explicitly.
+// Safe structured ownership signals: identity lifecycle and the Room
+// lifecycle. Signals are observed at the public boundary (registry + runtime
+// sink) and carry outcome metadata only — never credentials or display names.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadContentCatalog } from '../src/content/catalog.js';
@@ -10,10 +8,12 @@ import { RoomRuntime, type RoomSocket } from '../src/server/room-runtime.js';
 import { PlayerSessionRegistry } from '../src/server/player-sessions.js';
 import type { OwnershipSignal } from '../src/server/player-sessions.js';
 import type { ServerMsg } from '../src/net/protocol.js';
+import { BattleSession } from '../src/session/battle-session.js';
+import type { BattleState, CardDefinition } from '../src/rules/types.js';
+import { createRoom, joinRoom, lobbyRuntime, player, readyAndStart } from './lobby-fixtures.js';
 
 const catalog = loadContentCatalog();
 const WINDOW = 60_000;
-const DISPOSAL_MS = 5 * 60 * 1000;
 
 class FakeSocket implements RoomSocket {
   readonly sent: ServerMsg[] = [];
@@ -54,7 +54,6 @@ interface Harness {
   signals: OwnershipSignal[];
   runtime: RoomRuntime;
   establish(socket: FakeSocket, displayName?: string): { playerId: string; credential: string };
-  join(socket: FakeSocket, roomId: string, credential: string, token?: string): void;
   advance(ms: number): void;
 }
 
@@ -76,8 +75,6 @@ function harness(): Harness {
     signals,
     runtime,
     establish,
-    join: (socket, roomId, credential, token) =>
-      runtime.handleMessage(socket, { t: 'join', roomId, mode: 'pve', credential, ...(token ? { token } : {}) }),
     advance: ms => clock.advance(ms)
   };
 }
@@ -116,29 +113,6 @@ test('establishment, resume, socket replacement, disconnect, and expiry each emi
   assertSignalsAreSafe(h, credential, 'secret-name');
 });
 
-test('a disconnected session that expires releases its Room seats through named handoff points', () => {
-  const h = harness();
-  const socket = new FakeSocket();
-  const { credential, playerId } = h.establish(socket);
-  h.join(socket, 'room-sig', credential);
-  h.runtime.disconnect(socket);
-  h.advance(WINDOW);
-
-  const ended = h.signals.find(s => s.event === 'session_expired');
-  assert.ok(ended);
-  // The cleanup outcome names both handoff points explicitly: Room-seat
-  // release today, queue detachment when a queue exists.
-  assert.deepEqual(ended.handoffs, ['room_seat_release', 'queue_detach']);
-
-  const released = h.signals.find(s => s.event === 'room_seats_released');
-  assert.ok(released);
-  assert.equal(released.roomId, 'room-sig');
-  assert.equal(released.seats, 1);
-  assert.deepEqual(released.handoffs, ['room_seat_release', 'queue_detach']);
-  assert.ok(!JSON.stringify(released).includes(playerId), 'other players must not learn who owned the seat');
-  assertSignalsAreSafe(h, credential);
-});
-
 test('rejected credential use emits an outcome-only signal without the input', () => {
   const h = harness();
   const socket = new FakeSocket();
@@ -160,78 +134,6 @@ test('a malformed credential emits the invalid_shape refusal signal without the 
   assert.deepEqual(h.signals, [{ event: 'rejected_credential', outcome: 'rejected', reason: 'invalid_shape' }]);
 });
 
-test('an ownership conflict signals the room only — never the token or the seat owner', () => {
-  const h = harness();
-  const alice = new FakeSocket();
-  const { credential: aliceCred } = h.establish(alice);
-  h.join(alice, 'room-conf', aliceCred);
-  const token = (alice.last('joined') as Extract<ServerMsg, { t: 'joined' }>).token;
-
-  const bob = new FakeSocket();
-  const { credential: bobCred, playerId: bobId } = h.establish(bob);
-  h.join(bob, 'room-conf', bobCred, token);
-  assert.equal(
-    (bob.last('error') as Extract<ServerMsg, { t: 'error' }>).message,
-    'Room room-conf is not rejoinable with this token'
-  );
-
-  const conflicts = h.signals.filter(s => s.event === 'ownership_conflict');
-  assert.equal(conflicts.length, 1);
-  assert.equal(conflicts[0]!.outcome, 'rejected');
-  assert.equal(conflicts[0]!.roomId, 'room-conf');
-  const serialized = JSON.stringify(conflicts);
-  assert.ok(!serialized.includes(token), 'the reconnect token must never appear in signals');
-  assert.ok(!serialized.includes(bobId), 'signals name no player identity for a rejected attempt');
-  assertSignalsAreSafe(h, aliceCred, bobCred);
-});
-
-test('idle disposal terminates seated sessions and signals the process-local loss', () => {
-  // A reconnect window longer than the disposal delay keeps the departed
-  // session alive until the room disposal terminates it explicitly.
-  const clock = new FakeClock();
-  const signals: OwnershipSignal[] = [];
-  const runtime = new RoomRuntime({
-    catalog,
-    clock,
-    reconnectWindowMs: DISPOSAL_MS * 2,
-    onSignal: s => signals.push(s)
-  });
-  const establish = (socket: FakeSocket) => {
-    runtime.handleMessage(socket, { t: 'session_establish' });
-    return socket.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>;
-  };
-  const socketA = new FakeSocket();
-  const socketB = new FakeSocket();
-  const { credential: credA } = establish(socketA);
-  const { credential: credB, playerId: playerB } = establish(socketB);
-  const joinCoop = (socket: FakeSocket, credential: string) =>
-    runtime.handleMessage(socket, { t: 'join', roomId: 'room-gone', mode: 'coop', credential });
-  joinCoop(socketA, credA);
-  joinCoop(socketB, credB);
-  // A leaves; its socket is cleared but the room stays occupied by B, so no
-  // disposal is armed and no session ends yet.
-  runtime.disconnect(socketA);
-  clock.advance(WINDOW);
-  assert.ok(!signals.some(s => s.event === 'session_expired'));
-  assert.ok(!signals.some(s => s.event === 'room_disposed'), 'an occupied room is not disposed');
-
-  // B leaves and stays past disposal: the room is disposed and B's departed
-  // session is terminated — process-local loss, no durable recovery.
-  runtime.disconnect(socketB);
-  clock.advance(DISPOSAL_MS);
-  assert.ok(signals.some(s => s.event === 'session_terminated' && s.playerId === playerB));
-  const disposed = signals.find(s => s.event === 'room_disposed');
-  assert.ok(disposed);
-  assert.equal(disposed.roomId, 'room-gone');
-  assert.deepEqual(disposed.handoffs, ['room_seat_release']);
-
-  const probe = new FakeSocket();
-  runtime.handleMessage(probe, { t: 'session_resume', credential: credB });
-  assert.equal((probe.last('identity_error') as Extract<ServerMsg, { t: 'identity_error' }>).reason, 'session_terminated');
-  const serialized = JSON.stringify(signals);
-  assert.ok(!serialized.includes(credA) && !serialized.includes(credB));
-});
-
 test('the registry seam emits the same safe signals when used directly', () => {
   const signals: OwnershipSignal[] = [];
   const registry = new PlayerSessionRegistry({
@@ -244,7 +146,83 @@ test('the registry seam emits the same safe signals when used directly', () => {
     signals.map(s => s.event),
     ['session_established', 'session_terminated']
   );
-  assert.ok(signals[1]!.handoffs?.includes('room_seat_release'));
   assert.ok(!JSON.stringify(signals).includes(session.credential));
   assert.ok(!JSON.stringify(signals).includes('shown-name'));
 });
+
+// --- Room lifecycle signals ---
+
+/** A pvp battle one attack from over, so a test can win it in one intent. */
+function oneHitFromVictory(): BattleSession {
+  const attack = { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] } as CardDefinition;
+  const combatant = (i: number, hp: number): BattleState['combatants'][number] => ({
+    id: `c${i}`, name: `C${i}`, team: i, controller: 'human', alive: true, hp, maxHp: 40, energy: 3, maxEnergy: 3, block: 0,
+    deck: ['attack'], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false
+  });
+  const state: BattleState = { phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, synergySlots: [null, null], combatants: [combatant(0, 40), combatant(1, 3)] };
+  return new BattleSession(state, new Map([['attack', attack]]));
+}
+
+/** The room signals, without the identity ones. */
+function roomSignals(signals: OwnershipSignal[]): OwnershipSignal[] {
+  return signals.filter(s => !s.event.startsWith('session_') && s.event !== 'socket_replaced' && s.event !== 'rejected_credential');
+}
+
+test('create, join, start, win, and leave emit the room lifecycle in order with safe fields', () => {
+  const { runtime, signals } = lobbyRuntime({ sessionFor: () => oneHitFromVictory() });
+  const ann = player(runtime, 'Ann-secret-name');
+  const bo = player(runtime, 'Bo-secret-name');
+  const roomId = createRoom(runtime, ann.socket, 'pvp');
+  joinRoom(runtime, bo.socket, roomId);
+  // Ready toggles and deck choices are not signalled.
+  runtime.handleMessage(bo.socket, { t: 'select_deck', deckId: 'player_starter' });
+  readyAndStart(runtime, ann.socket, bo.socket);
+  runtime.handleMessage(ann.socket, { t: 'intent', seq: 1, intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 } });
+  runtime.handleMessage(ann.socket, { t: 'leave' });
+  runtime.handleMessage(bo.socket, { t: 'leave' });
+  assert.deepEqual(roomSignals(signals), [
+    { event: 'room_created', outcome: 'ok', roomId, mode: 'pvp' },
+    { event: 'seat_claimed', outcome: 'ok', roomId, playerId: ann.playerId, seat: 0 },
+    { event: 'seat_claimed', outcome: 'ok', roomId, playerId: bo.playerId, seat: 1 },
+    { event: 'battle_started', outcome: 'ok', roomId },
+    { event: 'battle_ended', outcome: 'ok', roomId, result: 'won', winnerTeam: 0 },
+    { event: 'seat_released', outcome: 'ok', roomId, playerId: ann.playerId, seat: 0, reason: 'leave' },
+    { event: 'host_passed', outcome: 'ok', roomId, playerId: bo.playerId, seat: 1 },
+    { event: 'seat_released', outcome: 'ok', roomId, playerId: bo.playerId, seat: 1, reason: 'leave' },
+    { event: 'room_closed', outcome: 'ok', roomId }
+  ]);
+  const serialized = JSON.stringify(signals);
+  for (const secret of [ann.credential, bo.credential, 'secret-name']) assert.ok(!serialized.includes(secret), `signal leak: ${secret}`);
+});
+
+test('a host leaving mid-battle signals the release, the abandon, then the host passing', () => {
+  const { runtime, signals } = lobbyRuntime();
+  const ann = player(runtime, 'Ann');
+  const bo = player(runtime, 'Bo');
+  const roomId = createRoom(runtime, ann.socket, 'pvp');
+  joinRoom(runtime, bo.socket, roomId);
+  readyAndStart(runtime, ann.socket, bo.socket);
+  signals.length = 0;
+  runtime.handleMessage(ann.socket, { t: 'leave' });
+  assert.deepEqual(roomSignals(signals), [
+    { event: 'seat_released', outcome: 'ok', roomId, playerId: ann.playerId, seat: 0, reason: 'leave' },
+    { event: 'battle_ended', outcome: 'ok', roomId, result: 'abandoned' },
+    { event: 'host_passed', outcome: 'ok', roomId, playerId: bo.playerId, seat: 1 }
+  ]);
+});
+
+test('the last owner expiring mid-battle signals release, abandon, then close — with no host_passed', () => {
+  const { runtime, clock, signals } = lobbyRuntime();
+  const solo = player(runtime, 'Ann');
+  const roomId = createRoom(runtime, solo.socket, 'pve');
+  readyAndStart(runtime, solo.socket);
+  runtime.disconnect(solo.socket);
+  signals.length = 0;
+  clock.advance(5 * 60 * 1000);
+  assert.deepEqual(roomSignals(signals), [
+    { event: 'seat_released', outcome: 'ok', roomId, playerId: solo.playerId, seat: 0, reason: 'expired' },
+    { event: 'battle_ended', outcome: 'ok', roomId, result: 'abandoned' },
+    { event: 'room_closed', outcome: 'ok', roomId }
+  ]);
+});
+

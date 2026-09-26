@@ -3,8 +3,8 @@ import { describe, it } from 'node:test';
 import {
   buildStartupBanner,
   formatStartupFailure,
-  buildRoomEntryUrls,
-  buildRoomEntryBanner,
+  buildEntryUrls,
+  buildEntryBanner,
   type StartupFailureKind
 } from '../src/server/startup-diagnostics.js';
 import { EndpointConfigError, resolveEndpointConfig } from '../src/server/endpoint-config.js';
@@ -103,42 +103,27 @@ describe('startup diagnostics seam', () => {
     });
   });
 
-  describe('room entry URLs', () => {
-    it('builds a host URL and a LAN URL for the same room', () => {
-      const { hostUrl, lanUrl } = buildRoomEntryUrls(LAN_IP);
-      assert.ok(hostUrl.includes('localhost:5173'), hostUrl);
-      assert.ok(lanUrl.includes('192.168.1.10:5173'), lanUrl);
-      // Same shared room by default.
-      const room = /[?&]room=([^&]+)/.exec(hostUrl)?.[1];
-      assert.equal(room, 'playtest');
-      assert.equal(/[?&]room=([^&]+)/.exec(lanUrl)?.[1], room);
-      // Both point at the effective server endpoint, whose page origin differs
-      // from the Vite client origin -> explicit ?server= override.
-      assert.ok(hostUrl.includes('?server='), hostUrl);
-      assert.ok(lanUrl.includes(`ws://192.168.1.10:9000/ws`), lanUrl);
+  describe('lobby entry URLs', () => {
+    it('builds a host URL and a LAN URL into the lobby, with no room or mode', () => {
+      const { hostUrl, lanUrl } = buildEntryUrls(LAN_IP);
+      assert.equal(hostUrl, 'http://localhost:5173/?server=ws://192.168.1.10:9000/ws');
+      assert.equal(lanUrl, 'http://192.168.1.10:5173/?server=ws://192.168.1.10:9000/ws');
     });
 
-    it('honours a configured client port, room, and mode', () => {
-      const { hostUrl, lanUrl } = buildRoomEntryUrls(LAN_IP, {
-        clientPort: 8000,
-        room: 'alpha-1',
-        mode: 'coop'
-      });
+    it('honours a configured client port', () => {
+      const { hostUrl, lanUrl } = buildEntryUrls(LAN_IP, { clientPort: 8000 });
       assert.ok(/localhost:8000/.test(hostUrl), hostUrl);
       assert.ok(/192\.168\.1\.10:8000/.test(lanUrl), lanUrl);
-      assert.ok(/room=alpha-1/.test(hostUrl), hostUrl);
-      assert.ok(/mode=coop/.test(hostUrl), hostUrl);
-      assert.equal(/room=alpha-1/.test(lanUrl), true);
     });
 
     it('uses the effective endpoint port and ws path', () => {
-      const { lanUrl } = buildRoomEntryUrls(LOOPBACK);
+      const { lanUrl } = buildEntryUrls(LOOPBACK);
       assert.ok(lanUrl.includes('ws://127.0.0.1:8787/ws'), lanUrl);
     });
 
     it('emits a copy-paste line block labelling host and lan', () => {
-      const { hostUrl, lanUrl } = buildRoomEntryUrls(LAN_IP);
-      const lines = buildRoomEntryBanner({ hostUrl, lanUrl });
+      const { hostUrl, lanUrl } = buildEntryUrls(LAN_IP);
+      const lines = buildEntryBanner({ hostUrl, lanUrl });
       const text = lines.join('\n');
       assert.ok(text.includes('host:'), text);
       assert.ok(text.includes('lan:'), text);

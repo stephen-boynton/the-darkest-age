@@ -4,12 +4,12 @@
 
 **Blocked by:** 12 (Client lobby screen)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Reducer gains `reconnecting`: transport drop → reconnecting; reconnect resumes into the prior screen
-- [ ] "Reconnecting…" overlay shows the endpoint diagnostics, makes the lobby inert, and locks battle input
-- [ ] Identity failures (`session_expired`, `session_terminated`, unknown credential, `no_session`) drop the stored credential, establish a fresh session, and land in browsing with "Your session ended — you left the room."
-- [ ] Saving a new name while browsing re-establishes a fresh session and replaces the stored credential
-- [ ] The client's full-screen `error` state and the DOM connection-status line are retired
-- [ ] Tests: connection client credential replacement on identity failure and on name change; reducer reconnecting and identity-failure transitions
-- [ ] `pnpm verify` passes
+- [x] Reducer gains `reconnecting`: transport drop → reconnecting; reconnect resumes into the prior screen
+- [x] "Reconnecting…" overlay shows the endpoint diagnostics, makes the lobby inert, and locks battle input
+- [x] Identity failures (`session_expired`, `session_terminated`, unknown credential, `no_session`) drop the stored credential, establish a fresh session, and land in browsing with "Your session ended — you left the room."
+- [x] Saving a new name while browsing re-establishes a fresh session and replaces the stored credential
+- [x] The client's full-screen `error` state and the DOM connection-status line are retired
+- [x] Tests: connection client credential replacement on identity failure and on name change; reducer reconnecting and identity-failure transitions
+- [x] `pnpm verify` passes

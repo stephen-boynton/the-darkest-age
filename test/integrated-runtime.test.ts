@@ -1,4 +1,5 @@
-// Ticket 07: prove the integrated authoritative runtime end to end.
+// Prove the integrated authoritative runtime end to end, through the Room
+// lobby: create, join, pick decks, ready, start, win, rematch, and abandon.
 // The tests drive the real room runtime over in-memory sockets with an
 // injectable clock, the real protocol, the real rules seam, and the real
 // Session. The shipped content catalog has no draw effects, so the
@@ -55,8 +56,8 @@ const testCatalog = { modeSpecs, decks, cards: [...cards.values()] } as unknown 
  * initial draw). Used identically by the room runtime and by the direct
  * Session replay comparison, so both sides stay byte-identical.
  */
-function makeInjectedSession(mode: Mode, seed: number): BattleSession {
-  const state = createBattle(mode, seed, { modeSpecs, decks });
+function makeInjectedSession(mode: Mode, seed: number, deckIds?: readonly string[]): BattleSession {
+  const state = createBattle(mode, seed, { modeSpecs, decks }, deckIds);
   for (const combatant of state.combatants) combatant.hand = ['attack', 'fire_strike', 'focus', 'defend'];
   return new BattleSession(state, cards);
 }
@@ -107,6 +108,9 @@ class FakeSocket implements RoomSocket {
   updates(): Array<Extract<ServerMsg, { t: 'update' }>> {
     return this.of('update') as Array<Extract<ServerMsg, { t: 'update' }>>;
   }
+  room(): Extract<ServerMsg, { t: 'room_state' }> {
+    return this.last('room_state') as Extract<ServerMsg, { t: 'room_state' }>;
+  }
 }
 
 type Update = Extract<ServerMsg, { t: 'update' }>;
@@ -116,50 +120,52 @@ interface RuntimeFixture {
   clock: FakeClock;
 }
 
-/** Deterministic runtime: fixed seed, stable tokens, injectable clock. */
+/** Deterministic runtime: fixed seed, stable ids, injectable clock. */
 function makeRuntime(clock: FakeClock, seed = 4242): RuntimeFixture {
-  let tokenCounter = 0;
+  let counter = 0;
   const runtime = new RoomRuntime({
     catalog: testCatalog,
     clock,
     seed: () => seed,
-    token: () => `token-${++tokenCounter}-0000000000000000`,
-    sessionFor: (mode, sessionSeed) => makeInjectedSession(mode, sessionSeed)
+    token: () => `token-${++counter}-0000000000000000`,
+    roomId: () => `room-${++counter}`,
+    sessionFor: (mode, sessionSeed, _catalog, deckIds) => makeInjectedSession(mode, sessionSeed, deckIds)
   });
   return { runtime, clock };
 }
 
-// Ticket 02: joins carry a session credential. These helpers map room tokens
-// to the owning session's credential so rejoin sockets present the original
-// owner's credential, like a real reconnecting client.
-const runtimeTokens = new WeakMap<RoomRuntime, Map<string, string>>();
-const runtimeSocketCredentials = new WeakMap<RoomRuntime, WeakMap<RoomSocket, string>>();
-
-function establish(runtime: RoomRuntime, socket: FakeSocket): string {
-  const existing = runtimeSocketCredentials.get(runtime)?.get(socket);
-  if (existing) return existing;
-  runtime.handleMessage(socket, { t: 'session_establish' });
-  const reply = socket.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>;
-  let perSocket = runtimeSocketCredentials.get(runtime);
-  if (!perSocket) { perSocket = new WeakMap(); runtimeSocketCredentials.set(runtime, perSocket); }
-  perSocket.set(socket, reply.credential);
-  return reply.credential;
+/** A player's socket with an established session; returns its credential. */
+function establish(runtime: RoomRuntime, socket: FakeSocket, displayName: string): string {
+  runtime.handleMessage(socket, { t: 'session_establish', displayName });
+  return (socket.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>).credential;
 }
 
-function join(runtime: RoomRuntime, socket: FakeSocket, roomId: string, mode: Mode, token?: string): void {
-  let credential = runtimeSocketCredentials.get(runtime)?.get(socket);
-  if (!credential) credential = establish(runtime, socket);
-  let tokens = runtimeTokens.get(runtime);
-  if (!tokens) { tokens = new Map(); runtimeTokens.set(runtime, tokens); }
-  const useCredential = token ? (tokens.get(token) ?? credential) : credential;
-  // A reconnecting client resumes the owning session (identity socket) before
-  // the seat rejoin, so the session is active at the join gate.
-  if (token) runtime.handleMessage(socket, { t: 'session_resume', credential: useCredential });
-  runtime.handleMessage(socket, { t: 'join', roomId, mode, token, credential: useCredential });
-  if (!token) {
-    const joined = socket.of('joined').at(-1) as Extract<ServerMsg, { t: 'joined' }> | undefined;
-    if (joined) tokens.set(joined.token, credential);
-  }
+/** The host creates a room for the mode and returns its id. */
+function openRoom(runtime: RoomRuntime, host: FakeSocket, mode: Mode): string {
+  runtime.handleMessage(host, { t: 'create_room', mode });
+  return host.room().roomId;
+}
+
+/** Every seat readies, then the host starts. */
+function readyAndStart(runtime: RoomRuntime, host: FakeSocket, ...others: FakeSocket[]): void {
+  for (const socket of [host, ...others]) runtime.handleMessage(socket, { t: 'set_ready', ready: true });
+  runtime.handleMessage(host, { t: 'start' });
+}
+
+/** A solo pve battle started through the lobby; returns the socket and its credential. */
+function soloBattle(runtime: RoomRuntime): { socket: FakeSocket; credential: string } {
+  const socket = new FakeSocket();
+  const credential = establish(runtime, socket, 'Solo');
+  openRoom(runtime, socket, 'pve');
+  readyAndStart(runtime, socket);
+  return { socket, credential };
+}
+
+/** A reload: a fresh socket resumes the session and is re-seated. */
+function resume(runtime: RoomRuntime, credential: string): FakeSocket {
+  const socket = new FakeSocket();
+  runtime.handleMessage(socket, { t: 'session_resume', credential });
+  return socket;
 }
 
 /** Submits one intent for a seat. */
@@ -228,17 +234,16 @@ function driveToCompletion(runtime: RoomRuntime, socket: FakeSocket, seat: numbe
   assert.fail('battle did not complete within 500 mutations');
 }
 
-// --- Scenario 1: PvE — join, initial update, intent + AI response, reconnect, timer expiry, completion ---
+// --- Scenario 1: PvE — lobby start, intent + AI response, reload, timer expiry, win, rematch ---
 
-test('integrated PvE room: join through battle completion with reconnect and timer expiry', () => {
+test('integrated PvE room: lobby start through a win, back to the lobby, and a rematch', () => {
   const clock = new FakeClock();
   const { runtime } = makeRuntime(clock);
-  const socket = new FakeSocket();
-  join(runtime, socket, 'pve-integrated', 'pve');
+  const { socket, credential } = soloBattle(runtime);
 
-  // Initial update: joined, seat 0, opening events.
-  const joined = socket.last('joined') as Extract<ServerMsg, { t: 'joined' }>;
-  assert.equal(joined.you, 0);
+  // Initial update: seat 0, opening events.
+  assert.equal(socket.room().you, 0);
+  assert.equal(socket.room().status, 'in_battle');
   const initial = socket.updates()[0]!;
   assert.ok((initial.events as BattleEvent[]).length > 0, 'initial update carries opening events');
   assert.equal(initial.ackSeq, null);
@@ -255,11 +260,10 @@ test('integrated PvE room: join through battle completion with reconnect and tim
     'the AI response resolves inside the same authoritative mutation');
   assert.equal(typeof intentUpdate.turnMsRemaining, 'number', 'the human turn timer is armed');
 
-  // Reconnect: the token restores the seat with a complete no-event snapshot.
+  // Reload: resuming the session re-seats the socket with a complete no-event snapshot.
   runtime.disconnect(socket);
-  const reconnected = new FakeSocket();
-  join(runtime, reconnected, 'pve-integrated', 'pve', joined.token);
-  assert.equal((reconnected.last('joined') as Extract<ServerMsg, { t: 'joined' }>).you, 0);
+  const reconnected = resume(runtime, credential);
+  assert.equal(reconnected.room().you, 0);
   const snapshot = reconnected.updates().at(-1)!;
   assert.equal(snapshot.events.length, 0, 'reconnect snapshots replay no events');
   assert.deepEqual(snapshot.view, afterEnd.view, 'the snapshot is the complete current view');
@@ -288,20 +292,48 @@ test('integrated PvE room: join through battle completion with reconnect and tim
   for (const draw of aiDraws) assert.equal((draw as Extract<BattleEvent, { type: 'CardsDrawn' }>).cardIds, null, 'AI draws are redacted for the human seat');
   const ownDraws = allEvents.filter(event => event.type === 'CardsDrawn' && event.combatantIndex === 0);
   assert.ok(ownDraws.every(draw => Array.isArray((draw as Extract<BattleEvent, { type: 'CardsDrawn' }>).cardIds)), 'own draws keep their card ids');
+
+  // Battle end: right after the final update the room is back in its lobby,
+  // seat and deck kept, ready cleared, and the result recorded.
+  const back = reconnected.room();
+  assert.equal(reconnected.sent.at(-1)!.t, 'room_state', 'the lobby snapshot follows the final update');
+  assert.equal(back.status, 'lobby');
+  assert.deepEqual(back.lastResult, { kind: 'won', winnerTeam: (finalUpdate.view as { winnerTeam: number }).winnerTeam });
+  assert.deepEqual(back.seats.map(seat => [seat.deckId, seat.ready]), [['brawl', false], ['ai_cast', false]]);
+
+  // Rematch: one ready and one start deal a fresh battle.
+  readyAndStart(runtime, reconnected);
+  assert.equal(reconnected.room().lastResult, null);
+  const rematch = reconnected.updates().at(-1)!;
+  assert.equal((rematch.view as { turnNumber: number; phase: string }).turnNumber, 1);
+  assert.equal((rematch.view as { phase: string }).phase, 'MAIN');
 });
 
-// --- Scenario 2: two humans — waiting, full-room start, acks, private rejection, reconnect, redaction ---
+// --- Scenario 2: two humans — create, join, pick decks, start, acks, private rejection, reload, redaction ---
 
-test('integrated two-human room: waiting, per-seat updates, acks, private rejection, redaction', () => {
+test('integrated two-human room: lobby through per-seat updates, acks, private rejection, redaction', () => {
   const clock = new FakeClock();
   const { runtime } = makeRuntime(clock, 777);
   const seat0 = new FakeSocket();
   const seat1 = new FakeSocket();
-  join(runtime, seat0, 'coop-integrated', 'coop');
-  assert.deepEqual(seat0.last('waiting'), { t: 'waiting', seatsFilled: 1, seatsNeeded: 2 }, 'waiting until the room fills');
-  assert.equal(seat0.updates().length, 0, 'no battle before every human seat is present');
+  const browser = new FakeSocket();
+  establish(runtime, seat0, 'Ann');
+  const seat1Credential = establish(runtime, seat1, 'Bo');
+  establish(runtime, browser, 'Cy');
+  const roomId = openRoom(runtime, seat0, 'coop');
+  assert.deepEqual((browser.last('room_list') as Extract<ServerMsg, { t: 'room_list' }>).rooms,
+    [{ roomId, mode: 'coop', status: 'lobby', hostName: 'Ann', seatsFilled: 1, seatsTotal: 2 }], 'browsers see the new room');
+  runtime.handleMessage(seat1, { t: 'join_room', roomId });
+  assert.equal(seat1.room().you, 1);
 
-  join(runtime, seat1, 'coop-integrated', 'coop');
+  // Deck picks: each human picks their own, the host overrides the AI seat.
+  runtime.handleMessage(seat1, { t: 'select_deck', deckId: 'shared_skirmish' });
+  runtime.handleMessage(seat0, { t: 'set_ai_deck', seat: 2, deckId: 'player_starter' });
+  assert.deepEqual(seat0.room().seats.map(seat => seat.deckId), ['brawl', 'shared_skirmish', 'player_starter']);
+  runtime.handleMessage(seat0, { t: 'start' });
+  assert.equal(seat0.updates().length, 0, 'no battle before every human seat is ready');
+
+  readyAndStart(runtime, seat0, seat1);
   const initial0 = seat0.updates()[0]!;
   const initial1 = seat1.updates()[0]!;
   assert.notDeepEqual(initial0, initial1, 'each seat receives its own per-seat update');
@@ -309,6 +341,10 @@ test('integrated two-human room: waiting, per-seat updates, acks, private reject
   assert.ok(hands0[0]!.hand !== null && hands0[1]!.hand === null, 'seat 0 sees only its own hand');
   const hands1 = (initial1.view as { combatants: Array<{ hand: string[] | null }> }).combatants;
   assert.ok(hands1[0]!.hand === null && hands1[1]!.hand !== null, 'seat 1 sees only its own hand');
+  // The chosen decks were dealt: hand plus deck per seat.
+  const counts = (initial0.view as { combatants: Array<{ handCount: number; deckCount: number }> }).combatants
+    .map(c => c.handCount + c.deckCount);
+  assert.deepEqual(counts, [brawl.length, 6, 6]);
 
   // Acknowledgement is private to the submitting seat.
   const activeIsSeat0 = (initial0.view as { activeIndex: number }).activeIndex === 0;
@@ -332,10 +368,9 @@ test('integrated two-human room: waiting, per-seat updates, acks, private reject
   assert.deepEqual(other.updates().at(-1)!.view, viewBefore, 'a rejected intent never mutates the battle');
   assert.equal(observer.updates().length, updatesBefore, 'the rejecting seat emits no broadcast');
 
-  // Reconnect restores the seat with a snapshot and the same redaction rules.
+  // A reload restores the seat with a snapshot and the same redaction rules.
   runtime.disconnect(other);
-  const rejoined = new FakeSocket();
-  join(runtime, rejoined, 'coop-integrated', 'coop', (other.last('joined') as Extract<ServerMsg, { t: 'joined' }>).token);
+  const rejoined = resume(runtime, other === seat1 ? seat1Credential : (seat0.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>).credential);
   const snapshot = rejoined.updates().at(-1)!;
   assert.equal(snapshot.events.length, 0, 'reconnect snapshots replay no events');
   const snapshotHands = (snapshot.view as { combatants: Array<{ hand: string[] | null }> }).combatants;
@@ -360,8 +395,7 @@ test('integrated two-human room: waiting, per-seat updates, acks, private reject
 test('client animator over integrated updates: batches animate before committing, snapshots commit immediately', () => {
   const clock = new FakeClock();
   const { runtime } = makeRuntime(clock, 999);
-  const socket = new FakeSocket();
-  join(runtime, socket, 'anim-room', 'pve');
+  const { socket, credential } = soloBattle(runtime);
 
   const batchUpdate = socket.updates()[0] as unknown as BatchUpdate;
   assert.ok(batchUpdate.events.length > 0, 'the initial update is a playable batch');
@@ -413,9 +447,7 @@ test('client animator over integrated updates: batches animate before committing
   // sends (empty events, full view, armed timer) — commits immediately with
   // no fake animation, straight through the production reconnect flow.
   runtime.disconnect(socket);
-  const reconnector = new FakeSocket();
-  const token = (socket.last('joined') as Extract<ServerMsg, { t: 'joined' }>).token;
-  join(runtime, reconnector, 'anim-room', 'pve', token);
+  const reconnector = resume(runtime, credential);
   const snapshot = reconnector.updates().at(-1) as unknown as BatchUpdate;
   assert.equal(snapshot.events.length, 0, 'the reconnect snapshot replays no events');
   assert.deepEqual(snapshot.view, batchUpdate.view, 'the reconnect snapshot is the complete current view');
@@ -438,8 +470,7 @@ test('deterministic replay: byte-identical state and events through the Session-
   const runRoom = (): { events: BattleEvent[][]; finalView: unknown; log: DriveResult['log'] } => {
     const clock = new FakeClock();
     const { runtime } = makeRuntime(clock, seed);
-    const socket = new FakeSocket();
-    join(runtime, socket, 'replay-room', 'pve');
+    const { socket } = soloBattle(runtime);
     const driven = driveToCompletion(runtime, socket, 0);
     return { events: driven.eventStream, finalView: driven.finalUpdate.view, log: driven.log };
   };
@@ -488,7 +519,36 @@ test('deterministic replay: byte-identical state and events through the Session-
   assert.equal(JSON.stringify(replayed.state), JSON.stringify(session.state), 'replay() state is byte-identical to the live session state');
 });
 
-// --- Scenario 5: architectural boundaries are preserved ---
+// --- Scenario 5: abandon — a player leaves mid-battle ---
+
+test('integrated abandon: a leaving player ends the battle for everyone, and the room refills for a new start', () => {
+  const clock = new FakeClock();
+  const { runtime } = makeRuntime(clock, 31);
+  const host = new FakeSocket();
+  const guest = new FakeSocket();
+  const late = new FakeSocket();
+  establish(runtime, host, 'Ann');
+  establish(runtime, guest, 'Bo');
+  establish(runtime, late, 'Cy');
+  const roomId = openRoom(runtime, host, 'pvp');
+  runtime.handleMessage(guest, { t: 'join_room', roomId });
+  readyAndStart(runtime, host, guest);
+  submit(runtime, host, 1, { kind: 'END_TURN' });
+
+  runtime.handleMessage(guest, { t: 'leave' });
+  const back = host.room();
+  assert.equal(back.status, 'lobby');
+  assert.deepEqual(back.lastResult, { kind: 'abandoned' });
+  assert.equal(back.seats[1]!.occupant, null);
+  assert.equal((guest.last('room_list') as Extract<ServerMsg, { t: 'room_list' }>).rooms[0]!.status, 'lobby', 'the leaver is browsing again');
+
+  runtime.handleMessage(late, { t: 'join_room', roomId });
+  readyAndStart(runtime, host, late);
+  assert.equal(late.room().status, 'in_battle');
+  assert.equal((late.updates().at(-1)!.view as { turnNumber: number }).turnNumber, 1, 'a fresh battle starts');
+});
+
+// --- Scenario 6: architectural boundaries are preserved ---
 
 const readSource = (path: string): string =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');

@@ -11,7 +11,7 @@
 // No rules resolver, no sockets, no invented battle state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBattleScreen, type AimLine, type BattleScreen, type BattleStage, type ChromeState, type HandBlock, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
+import { createBattleScreen, type AimLine, type BattleScreen, type BattleStage, type ChromeState, type EndBanner, type HandBlock, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
 import type { CenterPlaySlot, CombatantPanel, DropTarget, FloatEffect, HandCardState, SynergySlotState, TurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
@@ -36,7 +36,11 @@ interface FakeStage extends BattleStage {
 	chrome: ChromeState | null;
 	eventLog: readonly string[];
 	aimLine: AimLine | null;
+	banner: EndBanner | null;
 	click(combatantIndex: number | null): void;
+	/** The Leave button and the end banner's Return to lobby button. */
+	leaveBattle(): void;
+	returnToLobby(): void;
 	play(cardIndex: number, row: CardRow): void;
 	enter(cardIndex: number): void;
 	leave(cardIndex: number): void;
@@ -52,6 +56,8 @@ function fakeStage(): FakeStage {
 	let hand: HandInput = NO_HAND_INPUT;
 	let endTurn = () => {};
 	let pointerTarget: (target: DropTarget | null) => void = () => {};
+	let leave = () => {};
+	let returnToLobby = () => {};
 	const stage: FakeStage = {
 		turn: null,
 		panels: [],
@@ -64,6 +70,7 @@ function fakeStage(): FakeStage {
 		chrome: null,
 		eventLog: [],
 		aimLine: null,
+		banner: null,
 		renderTurn: turn => { stage.turn = turn; },
 		// Rendering panels redraws them from scratch, dropping any floats.
 		renderPanels: panels => { stage.panels = panels; stage.floats = []; },
@@ -78,7 +85,12 @@ function fakeStage(): FakeStage {
 		onEndTurn: next => { endTurn = next; },
 		renderAimLine: aim => { stage.aimLine = aim; },
 		onPointerTarget: next => { pointerTarget = next; },
+		renderEndBanner: banner => { stage.banner = banner; },
+		onLeave: next => { leave = next; },
+		onReturnToLobby: next => { returnToLobby = next; },
 		click: combatantIndex => handler(combatantIndex),
+		leaveBattle: () => leave(),
+		returnToLobby: () => returnToLobby(),
 		play: (cardIndex, row) => hand.play(cardIndex, row),
 		enter: cardIndex => hand.enter(cardIndex),
 		leave: cardIndex => hand.leave(cardIndex),
@@ -94,17 +106,22 @@ interface Harness {
 	screen: BattleScreen;
 	stage: FakeStage;
 	intents: Intent[];
+	/** Leave and Return to lobby clicks the screen passed on. */
+	exits: string[];
 }
 
 function makeScreen(view: BattleView, validActions: ValidAction[] = []): Harness {
 	const intents: Intent[] = [];
+	const exits: string[] = [];
 	const stage = fakeStage();
 	const screen = createBattleScreen({
 		cards, stage,
-		onIntent: intent => intents.push(intent)
+		onIntent: intent => intents.push(intent),
+		onLeave: () => exits.push('leave'),
+		onReturnToLobby: () => exits.push('return')
 	});
 	screen.commit(view, validActions, 45_000, 0);
-	return { screen, stage, intents };
+	return { screen, stage, intents, exits };
 }
 
 // --- stage ---
@@ -486,4 +503,46 @@ test('the hand draws locked and every input is ignored while the presentation is
 	assert.equal(stage.chrome?.endTurnEnabled, true);
 	stage.endTurn();
 	assert.deepEqual(intents, [{ kind: 'END_TURN' }]);
+});
+
+// --- battle end, leave, and a new battle ---
+
+test('the end banner covers the board, locks every input, and Return to lobby passes on', () => {
+	const { screen, stage, intents, exits } = targetingSetup();
+	screen.showEndBanner({ title: 'Victory', detail: '7 turns' });
+	assert.deepEqual(stage.banner, { title: 'Victory', detail: '7 turns' });
+	assert.equal(stage.handBlock, 'locked');
+	assert.equal(stage.chrome?.endTurnEnabled, false);
+	stage.play(0, 'action');
+	stage.endTurn();
+	assert.equal(stage.drop(0, { kind: 'panel', combatantIndex: 1 }), false);
+	assert.deepEqual(intents, []);
+	// A commit arriving under the banner keeps input locked.
+	screen.setLocked(false);
+	assert.equal(stage.handBlock, 'locked');
+	stage.returnToLobby();
+	assert.deepEqual(exits, ['return']);
+});
+
+test('the Leave button passes on to the caller, which confirms it', () => {
+	const { stage, exits } = makeScreen(makeView(0));
+	stage.leaveBattle();
+	assert.deepEqual(exits, ['leave']);
+});
+
+test('reset clears the previous battle: event log, center play, aim, and banner', () => {
+	const { screen, stage } = makeScreen(makeView(0));
+	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 0 });
+	screen.showEndBanner({ title: 'Defeat', detail: '3 turns' });
+	assert.ok(stage.eventLog.length > 0);
+	screen.reset();
+	assert.deepEqual(stage.eventLog, []);
+	assert.deepEqual(stage.centerPlay, []);
+	assert.deepEqual(stage.panels, []);
+	assert.deepEqual(stage.hand, []);
+	assert.equal(stage.aimLine, null);
+	assert.equal(stage.banner, null);
+	// The next battle's first commit takes input again.
+	screen.commit(makeView(0), [], 60_000, 0);
+	assert.equal(stage.handBlock, 'open');
 });

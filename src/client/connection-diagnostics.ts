@@ -1,7 +1,7 @@
 /**
  * Client connection diagnostics (LAN playtest ticket 05). When the
  * multiplayer transport cannot be established, the client classifies the
- * failure into one of four player-actionable classes:
+ * failure into one of three player-actionable classes:
  *
  *   - `server-unavailable` — nothing answers at the address at all (server
  *     not running, wrong address, offline). The HTTP health probe gets no
@@ -11,8 +11,6 @@
  *   - `ws-endpoint-unavailable` — the game server's HTTP side is up, but
  *     the WebSocket handshake fails (wrong `?server=` override, scheme
  *     mismatch, path change).
- *   - `room-rejected` — transport is fine; the server refused the join or
- *     the identity at the application level (server-provided message).
  *
  * Messages are player-readable and expose only the address the player
  * already knows — never credentials, tokens, seeds, bind configuration, or
@@ -27,8 +25,7 @@
 export type ConnectionFailureKind =
   | 'server-unavailable'
   | 'http-page-unavailable'
-  | 'ws-endpoint-unavailable'
-  | 'room-rejected';
+  | 'ws-endpoint-unavailable';
 
 /** Outcome of probing the game server's HTTP health endpoint. */
 export interface HttpProbeResult {
@@ -94,8 +91,6 @@ export function describeFailure(kind: ConnectionFailureKind, detail: string): st
       return `${detail} answered, but it is not running the game server. Check the address — the port may be wrong or another service is using it.`;
     case 'ws-endpoint-unavailable':
       return `The game server page at ${detail} is up, but the multiplayer connection failed. If this page uses a ?server= override, make sure it matches the host's advertised address exactly.`;
-    case 'room-rejected':
-      return `The server refused the connection: ${detail}`;
   }
 }
 

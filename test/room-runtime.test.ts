@@ -1,341 +1,343 @@
-// Ticket 02: room lifecycle and seat ownership — headless socket-like tests.
-// External behavior only: what each seat's socket receives on the wire, plus
-// injectable clock/seed/token providers for deterministic tests.
+// Room lobby lifecycle through the room runtime's public seam: what each
+// socket receives on the wire. Browsing, creating, joining, seats, the Host,
+// ready and start, deck selection, and refusals.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RoomRuntime, type RoomSocket } from '../src/server/room-runtime.js';
-import { loadContentCatalog } from '../src/content/catalog.js';
-import type { ServerMsg } from '../src/net/protocol.js';
+import { createBattleSession } from '../src/session/index.js';
+import { createRoom, FakeSocket, joinRoom, lastError, lobbyRuntime, player, readyAndStart } from './lobby-fixtures.js';
 
-const catalog = loadContentCatalog();
+// --- browsing and the room list ---
 
-class FakeClock {
-  private next = 0;
-  private timers = new Map<number, { at: number; fn: () => void }>();
-  setTimeout(fn: () => void, ms: number): number {
-    const id = ++this.next;
-    this.timers.set(id, { at: ms, fn });
-    return id;
-  }
-  now(): number {
-    return 0;
-  }
-  advance(ms: number): void {
-    for (const [id, timer] of [...this.timers]) {
-      if (timer.at <= ms) {
-        this.timers.delete(id);
-        timer.fn();
-      }
-    }
-  }
-}
+test('a fresh session is browsing and gets the room list at once', () => {
+  const { runtime } = lobbyRuntime();
+  const { socket } = player(runtime, 'Ann');
+  assert.deepEqual(socket.rooms, []);
+});
 
-class FakeSocket implements RoomSocket {
-  readonly sent: ServerMsg[] = [];
-  closeCode: number | null = null;
-  closed = false;
-  send(data: string): void {
-    this.sent.push(JSON.parse(data) as ServerMsg);
-  }
-  close(code: number): void {
-    this.closed = true;
-    this.closeCode = code;
-  }
-  /** The server messages of types the test cares about. */
-  of(type: ServerMsg['t']): ServerMsg[] {
-    return this.sent.filter(m => m.t === type);
-  }
-  last(type: ServerMsg['t']): ServerMsg {
-    const found = this.of(type);
-    assert.ok(found.length > 0, `socket received no ${type} message`);
-    return found.at(-1)!;
-  }
-}
-
-/** Test double for the seed/token randomness: a stable counter. */
-function deterministicRuntime(clock: FakeClock) {
-  let counter = 0;
-  const runtime = new RoomRuntime({
-    catalog,
-    clock,
-    seed: () => 1000 + ++counter,
-    token: () => `token-${++counter}-0000000000000000`
+test('creating a room makes the creator its Host in the first human seat, with mode-default decks', () => {
+  const { runtime } = lobbyRuntime();
+  const { socket } = player(runtime, 'Ann');
+  createRoom(runtime, socket, 'coop');
+  assert.deepEqual(socket.room, {
+    t: 'room_state', roomId: 'room-3', mode: 'coop', status: 'lobby', hostSeat: 0, you: 0, lastResult: null,
+    seats: [
+      { index: 0, name: 'Warden', team: 0, controller: 'human', occupant: { displayName: 'Ann', connected: true }, deckId: 'coop_skirmish', ready: false },
+      { index: 1, name: 'Pyre', team: 0, controller: 'human', occupant: null, deckId: 'coop_skirmish', ready: false },
+      { index: 2, name: 'Wight', team: 1, controller: 'ai', occupant: null, deckId: 'enemy_starter', ready: false }
+    ]
   });
-  return { runtime, nextCounter: () => counter };
-}
+});
 
-// Ticket 02: joins carry a session credential. These helpers keep the
-// mapping from room token to the owning session's credential, so a rejoin
-// socket presents the original owner's credential like a real client would.
-const runtimeTokens = new WeakMap<RoomRuntime, Map<string, string>>();
-const socketCredentials = new WeakMap<RoomRuntime, WeakMap<RoomSocket, string>>();
+test('browsing players see rooms appear, fill, start, and close live; seated players get no list', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const watcher = player(runtime, 'Cy').socket;
+  const roomId = createRoom(runtime, host, 'pvp');
+  assert.deepEqual(watcher.rooms, [{ roomId, mode: 'pvp', status: 'lobby', hostName: 'Ann', seatsFilled: 1, seatsTotal: 2 }]);
+  joinRoom(runtime, guest, roomId);
+  assert.deepEqual(watcher.rooms, [{ roomId, mode: 'pvp', status: 'lobby', hostName: 'Ann', seatsFilled: 2, seatsTotal: 2 }]);
+  readyAndStart(runtime, host, guest);
+  assert.equal(watcher.rooms[0]!.status, 'in_battle');
+  host.clear();
+  guest.clear();
+  runtime.handleMessage(guest, { t: 'leave' });
+  runtime.handleMessage(host, { t: 'leave' });
+  assert.deepEqual(watcher.rooms, []);
+  // Seated, the host got no list for the guest leaving; browsing, it got one for its own leave.
+  assert.equal(host.of('room_list').length, 1);
+});
 
-function socketCredential(runtime: RoomRuntime, socket: RoomSocket): string | undefined {
-  return socketCredentials.get(runtime)?.get(socket);
-}
+test('a display name that never arrived shows as "Player"', () => {
+  const { runtime } = lobbyRuntime();
+  const { socket } = player(runtime);
+  const watcher = player(runtime, 'Bo').socket;
+  createRoom(runtime, socket, 'pve');
+  assert.deepEqual(socket.room.seats[0]!.occupant, { displayName: 'Player', connected: true });
+  assert.equal(watcher.rooms[0]!.hostName, 'Player');
+});
 
-function establish(runtime: RoomRuntime, socket: FakeSocket): string {
-  const existing = socketCredential(runtime, socket);
-  if (existing) return existing;
-  runtime.handleMessage(socket, { t: 'session_establish' });
-  const reply = socket.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>;
-  let perSocket = socketCredentials.get(runtime);
-  if (!perSocket) { perSocket = new WeakMap(); socketCredentials.set(runtime, perSocket); }
-  perSocket.set(socket, reply.credential);
-  return reply.credential;
-}
+// --- seats ---
 
-function join(runtime: RoomRuntime, socket: FakeSocket, roomId: string, mode: 'pve' | 'coop' | 'pvp', token?: string): void {
-  let credential = socketCredential(runtime, socket);
-  if (!credential) credential = establish(runtime, socket);
-  const tokens = runtimeTokens.get(runtime) ?? (() => { const m = new Map<string, string>(); runtimeTokens.set(runtime, m); return m; })();
-  // A fresh join mints its token bound to this session; a rejoin reuses the
-  // token's owning credential.
-  const useCredential = token ? (tokens.get(token) ?? credential) : credential;
-  // A reconnecting client resumes the owning session (identity socket) before
-  // the seat rejoin, so the session is active at the join gate.
-  if (token) runtime.handleMessage(socket, { t: 'session_resume', credential: useCredential });
-  runtime.handleMessage(socket, { t: 'join', roomId, mode, token, credential: useCredential });
-  if (!token) {
-    const joined = socket.of('joined').at(-1) as Extract<ServerMsg, { t: 'joined' }> | undefined;
-    if (joined) tokens.set(joined.token, credential);
+test('a joiner takes the lowest empty human seat and every seated socket gets the new snapshot', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const roomId = createRoom(runtime, host, 'coop');
+  joinRoom(runtime, guest, roomId);
+  assert.equal(guest.room.you, 1);
+  assert.equal(guest.room.hostSeat, 0);
+  for (const socket of [host, guest]) {
+    assert.deepEqual(socket.room.seats.map(seat => seat.occupant?.displayName ?? null), ['Ann', 'Bo', null]);
   }
-}
-
-/** Narrows a server message after asserting its discriminant. */
-function assertType<T extends ServerMsg>(message: ServerMsg, t: T['t']): T {
-  assert.equal(message.t, t);
-  return message as T;
-}
-
-// --- Creation and immediate start ---
-
-test('first pve join creates the room, assigns seat 0, and sends joined then an initial update', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const socket = new FakeSocket();
-  join(runtime, socket, 'room-1', 'pve');
-
-  const joined = assertType<Extract<ServerMsg, { t: 'joined' }>>(socket.last('joined'), 'joined');
-  assert.deepEqual(joined, { t: 'joined', roomId: 'room-1', you: 0, token: 'token-3-0000000000000000' });
-  const update = socket.last('update');
-  assert.equal(update.t, 'update');
-  assert.ok(Array.isArray(update.events) && update.events.length > 0, 'initial update carries opening events');
-  assert.equal((update.view as { phase: string }).phase, 'MAIN');
-  assert.equal(update.ackSeq, null);
 });
 
-test('subsequent joins reuse the existing room mode and battle, not the requested one', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const first = new FakeSocket();
-  join(runtime, first, 'room-2', 'pve');
-  const firstJoined = assertType<Extract<ServerMsg, { t: 'joined' }>>(first.last('joined'), 'joined');
-  const updateBefore = assertType<Extract<ServerMsg, { t: 'update' }>>(first.last('update'), 'update');
+test('a seat held for a disconnected owner counts as occupied', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const late = player(runtime, 'Cy').socket;
+  const roomId = createRoom(runtime, host, 'coop');
+  joinRoom(runtime, guest, roomId);
+  runtime.disconnect(guest);
+  assert.deepEqual(host.room.seats[1]!.occupant, { displayName: 'Bo', connected: false });
+  joinRoom(runtime, late, roomId);
+  assert.equal(lastError(late), 'that room is full');
+  assert.equal(late.of('room_state').length, 0);
+});
 
-  // A tokenless join to a started room is refused; the owner rejoins by token.
+test('a full room or a room in battle refuses joins and changes nothing', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const late = player(runtime, 'Cy').socket;
+  const roomId = createRoom(runtime, host, 'pve');
+  joinRoom(runtime, late, roomId);
+  assert.equal(lastError(late), 'that room is full');
+  readyAndStart(runtime, host);
+  joinRoom(runtime, late, roomId);
+  assert.equal(lastError(late), 'that room is in battle');
+  joinRoom(runtime, late, 'room-404');
+  assert.equal(lastError(late), 'that room no longer exists');
+  assert.equal(late.of('room_state').length, 0);
+});
+
+test('creating or joining another room releases the current seat first', () => {
+  const { runtime } = lobbyRuntime();
+  const a = player(runtime, 'Ann').socket;
+  const b = player(runtime, 'Bo').socket;
+  const first = createRoom(runtime, a, 'coop');
+  joinRoom(runtime, b, first);
+  const second = createRoom(runtime, b, 'pvp');
+  assert.equal(a.room.seats[1]!.occupant, null);
+  assert.equal(b.room.roomId, second);
+  a.clear();
+  joinRoom(runtime, a, second);
+  assert.equal(a.room.roomId, second);
+  assert.equal(a.room.you, 1);
+  // Moving between rooms never passes through browsing.
+  assert.equal(a.of('room_list').length, 0);
+  // The first room lost its last owner and closed.
+  const watcher = player(runtime, 'Cy').socket;
+  assert.deepEqual(watcher.rooms.map(room => room.roomId), [second]);
+});
+
+test('leave releases the seat at once and returns the socket to browsing', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const roomId = createRoom(runtime, host, 'coop');
+  joinRoom(runtime, guest, roomId);
+  runtime.handleMessage(guest, { t: 'leave' });
+  assert.equal(host.room.seats[1]!.occupant, null);
+  assert.deepEqual(guest.rooms, [{ roomId, mode: 'coop', status: 'lobby', hostName: 'Ann', seatsFilled: 1, seatsTotal: 2 }]);
+  runtime.handleMessage(guest, { t: 'leave' });
+  assert.equal(lastError(guest), 'you are not seated in a room');
+});
+
+test('a released seat resets to the mode-default deck for its next occupant', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const roomId = createRoom(runtime, host, 'pvp');
+  joinRoom(runtime, guest, roomId);
+  runtime.handleMessage(guest, { t: 'select_deck', deckId: 'enemy_starter' });
+  runtime.handleMessage(guest, { t: 'leave' });
+  assert.equal(host.room.seats[1]!.deckId, 'shared_skirmish');
+});
+
+// --- host ---
+
+test('when the Host leaves, the role passes to the lowest-numbered seated human', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const roomId = createRoom(runtime, host, 'coop');
+  joinRoom(runtime, guest, roomId);
+  runtime.handleMessage(host, { t: 'leave' });
+  assert.equal(guest.room.hostSeat, 1);
+  // The new Host is refilled around: a rejoining player takes seat 0 but not the crown.
+  joinRoom(runtime, host, roomId);
+  assert.equal(host.room.you, 0);
+  assert.equal(host.room.hostSeat, 1);
+});
+
+// --- ready and start ---
+
+test('set_ready is explicit and idempotent; joins, leaves, and host changes keep it', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const late = player(runtime, 'Cy').socket;
+  const roomId = createRoom(runtime, host, 'coop');
+  joinRoom(runtime, guest, roomId);
+  runtime.handleMessage(guest, { t: 'set_ready', ready: true });
+  runtime.handleMessage(guest, { t: 'set_ready', ready: true });
+  assert.equal(guest.room.seats[1]!.ready, true);
+  runtime.handleMessage(host, { t: 'leave' });
+  joinRoom(runtime, late, roomId);
+  assert.equal(late.room.seats[1]!.ready, true);
+  runtime.handleMessage(guest, { t: 'set_ready', ready: false });
+  assert.equal(late.room.seats[1]!.ready, false);
+});
+
+test('start is host-only and needs every human seat filled and ready', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const roomId = createRoom(runtime, host, 'coop');
+  runtime.handleMessage(host, { t: 'set_ready', ready: true });
+  runtime.handleMessage(host, { t: 'start' });
+  assert.equal(lastError(host), 'every human seat must be filled and ready');
+  joinRoom(runtime, guest, roomId);
+  runtime.handleMessage(host, { t: 'start' });
+  assert.equal(lastError(host), 'every human seat must be filled and ready');
+  runtime.handleMessage(guest, { t: 'set_ready', ready: true });
+  runtime.handleMessage(guest, { t: 'start' });
+  assert.equal(lastError(guest), 'only the host can do that');
+  assert.equal(host.room.status, 'lobby');
+  runtime.handleMessage(host, { t: 'start' });
+  assert.equal(host.room.status, 'in_battle');
+});
+
+test('start sends every seat the in-battle snapshot, then its own opening update', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const roomId = createRoom(runtime, host, 'pvp');
+  joinRoom(runtime, guest, roomId);
+  host.clear();
+  guest.clear();
+  readyAndStart(runtime, host, guest);
+  for (const [you, socket] of [host, guest].entries()) {
+    const kinds = socket.sent.map(m => m.t);
+    assert.ok(kinds.indexOf('room_state') < kinds.indexOf('update'));
+    const update = socket.last('update');
+    assert.deepEqual(update.events, [{ type: 'TurnStarted', turnNumber: 1, activeIndex: 0 }]);
+    assert.equal((update.view as { combatants: { hand: unknown }[] }).combatants[you]!.hand !== null, true);
+  }
+});
+
+test('solo pve goes through the same lobby: create, ready, start', () => {
+  const { runtime } = lobbyRuntime();
+  const solo = player(runtime, 'Ann').socket;
+  createRoom(runtime, solo, 'pve');
+  readyAndStart(runtime, solo);
+  assert.equal(solo.room.status, 'in_battle');
+  assert.equal(solo.of('update').length, 1);
+});
+
+test('every lobby message except leave is refused in battle and changes nothing', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  createRoom(runtime, host, 'pve');
+  readyAndStart(runtime, host);
+  const snapshots = host.of('room_state').length;
+  for (const message of [
+    { t: 'select_deck', deckId: 'player_starter' },
+    { t: 'set_ai_deck', seat: 1, deckId: 'player_starter' },
+    { t: 'set_ready', ready: false },
+    { t: 'start' }
+  ]) {
+    runtime.handleMessage(host, message);
+    assert.equal(lastError(host), 'the room is in battle');
+  }
+  assert.equal(host.of('room_state').length, snapshots);
+});
+
+// --- deck selection ---
+
+test('a player picks any canonical deck for their own seat, which clears only their ready', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const roomId = createRoom(runtime, host, 'coop');
+  joinRoom(runtime, guest, roomId);
+  runtime.handleMessage(host, { t: 'set_ready', ready: true });
+  runtime.handleMessage(guest, { t: 'set_ready', ready: true });
+  // Any deck, whatever its deck type or the mode.
+  runtime.handleMessage(guest, { t: 'select_deck', deckId: 'enemy_starter' });
+  assert.deepEqual(host.room.seats.map(seat => [seat.deckId, seat.ready]), [['coop_skirmish', true], ['enemy_starter', false], ['enemy_starter', false]]);
+});
+
+test('an unknown deck id is refused and changes nothing', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  createRoom(runtime, host, 'pve');
+  runtime.handleMessage(host, { t: 'set_ready', ready: true });
+  runtime.handleMessage(host, { t: 'select_deck', deckId: 'ghost_deck' });
+  assert.equal(lastError(host), 'unknown deck: ghost_deck');
+  assert.deepEqual([host.room.seats[0]!.deckId, host.room.seats[0]!.ready], ['player_starter', true]);
+});
+
+test('the Host overrides an AI seat deck without clearing anyone\'s ready; the override outlives a battle', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  createRoom(runtime, host, 'pve');
+  runtime.handleMessage(host, { t: 'set_ready', ready: true });
+  runtime.handleMessage(host, { t: 'set_ai_deck', seat: 1, deckId: 'shared_skirmish' });
+  assert.deepEqual(host.room.seats.map(seat => [seat.deckId, seat.ready]), [['player_starter', true], ['shared_skirmish', false]]);
+  runtime.handleMessage(host, { t: 'start' });
+  runtime.handleMessage(host, { t: 'leave' });
+  // A fresh room starts from the mode defaults, so the override belonged to that room.
+  createRoom(runtime, host, 'pve');
+  assert.equal(host.room.seats[1]!.deckId, 'enemy_starter');
+});
+
+test('only the Host may override, and only an AI seat', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  const roomId = createRoom(runtime, host, 'coop');
+  joinRoom(runtime, guest, roomId);
+  runtime.handleMessage(guest, { t: 'set_ai_deck', seat: 2, deckId: 'player_starter' });
+  assert.equal(lastError(guest), 'only the host can do that');
+  runtime.handleMessage(host, { t: 'set_ai_deck', seat: 1, deckId: 'player_starter' });
+  assert.equal(lastError(host), 'only an AI seat can be given a deck this way');
+  runtime.handleMessage(host, { t: 'set_ai_deck', seat: 9, deckId: 'player_starter' });
+  assert.equal(lastError(host), 'only an AI seat can be given a deck this way');
+  assert.deepEqual(host.room.seats.map(seat => seat.deckId), ['coop_skirmish', 'coop_skirmish', 'enemy_starter']);
+});
+
+test('each combatant is dealt from its seat\'s selected deck when the battle starts', () => {
+  const dealt: (readonly string[])[] = [];
+  const { runtime } = lobbyRuntime({
+    sessionFor: (mode, seed, cat, deckIds) => {
+      dealt.push(deckIds);
+      return createBattleSession(mode, seed, cat, undefined, deckIds);
+    }
+  });
+  const host = player(runtime, 'Ann').socket;
+  createRoom(runtime, host, 'pve');
+  runtime.handleMessage(host, { t: 'select_deck', deckId: 'coop_skirmish' });
+  runtime.handleMessage(host, { t: 'set_ai_deck', seat: 1, deckId: 'shared_skirmish' });
+  readyAndStart(runtime, host);
+  assert.deepEqual(dealt, [['coop_skirmish', 'shared_skirmish']]);
+  // The dealt battle really holds those decks: hand plus deck count per seat.
+  const view = host.last('update').view as { combatants: { handCount: number; deckCount: number }[] };
+  assert.equal(view.combatants[0]!.handCount + view.combatants[0]!.deckCount, 7);
+  assert.equal(view.combatants[1]!.handCount + view.combatants[1]!.deckCount, 6);
+});
+
+// --- the session gate and malformed input ---
+
+test('a lobby message from a socket without an active session is refused with no_session', () => {
+  const { runtime } = lobbyRuntime();
   const stranger = new FakeSocket();
-  join(runtime, stranger, 'room-2', 'pvp');
-  assert.ok(stranger.last('error').t === 'error');
-
-  const again = new FakeSocket();
-  join(runtime, again, 'room-2', 'pvp', firstJoined.token);
-  const joined = assertType<Extract<ServerMsg, { t: 'joined' }>>(again.last('joined'), 'joined');
-  assert.equal(joined.you, firstJoined.you, 'restored to the original seat');
-  assert.equal(joined.token, firstJoined.token, 'room mode, not the requested mode, governs');
-  const update = assertType<Extract<ServerMsg, { t: 'update' }>>(again.last('update'), 'update');
-  assert.deepEqual(update.view, updateBefore.view, 'same battle, not a new one');
+  runtime.handleMessage(stranger, { t: 'create_room', mode: 'pve' });
+  assert.deepEqual(stranger.last('identity_error'), { t: 'identity_error', reason: 'no_session', message: 'establish or resume a session first' });
+  const watcher = player(runtime, 'Bo').socket;
+  assert.deepEqual(watcher.rooms, []);
 });
 
-// --- Waiting behaviour for multi-human modes ---
-
-test('coop joins send waiting until both human seats fill, then each seat gets its own initial update', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const a = new FakeSocket();
-  const b = new FakeSocket();
-  join(runtime, a, 'coop-room', 'coop');
-  assert.equal(a.of('update').length, 0, 'no battle before seats fill');
-  const waiting = assertType<Extract<ServerMsg, { t: 'waiting' }>>(a.last('waiting'), 'waiting');
-  assert.deepEqual(waiting, { t: 'waiting', seatsFilled: 1, seatsNeeded: 2 });
-
-  join(runtime, b, 'coop-room', 'coop');
-  const updateA = a.last('update');
-  const updateB = b.last('update');
-  assert.ok(updateA.t === 'update' && updateB.t === 'update', 'battle started, both seats get updates');
-  assertType<Extract<ServerMsg, { t: 'update' }>>(updateA, 'update');
-  assertType<Extract<ServerMsg, { t: 'update' }>>(updateB, 'update');
-  const viewA = updateA.view as { combatants: Array<{ hand: string[] | null }> };
-  const viewB = updateB.view as { combatants: Array<{ hand: string[] | null }> };
-  assert.ok(viewA.combatants[0]!.hand !== null, 'seat 0 sees own hand');
-  assert.equal(viewB.combatants[0]!.hand, null, 'seat 1 does not see seat 0 hand');
+test('malformed lobby messages get a generic error and mutate nothing', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  createRoom(runtime, host, 'pve');
+  const snapshots = host.of('room_state').length;
+  runtime.handleMessage(host, { t: 'select_deck', deckId: 'player_starter', seat: 1 });
+  runtime.handleMessage(host, { t: 'create_room', mode: 'raid' });
+  runtime.handleMessage(host, 'not json at all');
+  assert.equal(host.of('error').length, 3);
+  assert.equal(host.of('room_state').length, snapshots);
 });
 
-test('pvp fills two seats then starts; seat assignment follows human spec order', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const a = new FakeSocket();
-  const b = new FakeSocket();
-  join(runtime, a, 'pvp-room', 'pvp');
-  join(runtime, b, 'pvp-room', 'pvp');
-  assert.deepEqual(assertType<Extract<ServerMsg, { t: 'joined' }>>(a.last('joined'), 'joined').you, 0);
-  assert.deepEqual(assertType<Extract<ServerMsg, { t: 'joined' }>>(b.last('joined'), 'joined').you, 1);
-  assert.equal(a.of('waiting').length, 1);
-  assert.equal(b.of('waiting').length, 0, 'no waiting after the battle already started');
-  assert.ok(a.last('update').t === 'update' && b.last('update').t === 'update');
-});
-
-// --- Full-room rejection ---
-
-test('joining a full room sends error and does not alter room or battle state', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const a = new FakeSocket();
-  const b = new FakeSocket();
-  join(runtime, a, 'pvp-full', 'pvp');
-  join(runtime, b, 'pvp-full', 'pvp');
-  const stateBefore = a.last('update');
-
-  const third = new FakeSocket();
-  join(runtime, third, 'pvp-full', 'pvp');
-  const error = assertType<Extract<ServerMsg, { t: 'error' }>>(third.last('error'), 'error');
-  assert.ok(error.t === 'error' && error.message.length > 0);
-  assert.equal(third.of('joined').length, 0);
-  assert.deepEqual(third.of('update'), [], 'no snapshot to a rejected joiner');
-  assert.deepEqual(a.of('update'), [stateBefore], 'existing seats unaffected');
-});
-
-// --- Reconnect tokens ---
-
-test('a valid token restores the original seat with a complete no-event snapshot', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const first = new FakeSocket();
-  join(runtime, first, 're-room', 'pve');
-  const firstJoined = assertType<Extract<ServerMsg, { t: 'joined' }>>(first.last('joined'), 'joined');
-  const { you, token } = firstJoined;
-
-  runtime.disconnect(first);
-  const reconnected = new FakeSocket();
-  join(runtime, reconnected, 're-room', 'pve', token);
-  assert.deepEqual(assertType<Extract<ServerMsg, { t: 'joined' }>>(reconnected.last('joined'), 'joined').you, you, 'restored to the original seat');
-  const snapshot = assertType<Extract<ServerMsg, { t: 'update' }>>(reconnected.last('update'), 'update');
-  assert.equal(snapshot.events.length, 0, 'reconnect snapshot replays no events');
-  assert.equal((snapshot.view as { phase: string }).phase, 'MAIN');
-});
-
-test('an unknown or wrong token is rejected with an error', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  join(runtime, new FakeSocket(), 'tok-room', 'pve');
-
-  const bad = new FakeSocket();
-  join(runtime, bad, 'tok-room', 'pve', 'not-a-real-token');
-  assert.ok(bad.last('error').t === 'error');
-  assert.equal(bad.of('joined').length, 0);
-});
-
-test('reconnecting to a not-yet-full room restores the seat and re-sends waiting', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const a = new FakeSocket();
-  join(runtime, a, 'wait-room', 'coop');
-  const { token } = assertType<Extract<ServerMsg, { t: 'joined' }>>(a.last('joined'), 'joined');
-  runtime.disconnect(a);
-
-  const again = new FakeSocket();
-  join(runtime, again, 'wait-room', 'coop', token);
-  assert.deepEqual(assertType<Extract<ServerMsg, { t: 'joined' }>>(again.last('joined'), 'joined').you, 0);
-  assert.deepEqual(assertType<Extract<ServerMsg, { t: 'waiting' }>>(again.last('waiting'), 'waiting'), { t: 'waiting', seatsFilled: 1, seatsNeeded: 2 });
-  assert.equal(again.of('update').length, 0);
-});
-
-// --- Socket replacement ---
-
-test('rebinding a seat closes the previous socket with code 4000', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const first = new FakeSocket();
-  join(runtime, first, 'swap-room', 'pve');
-  const { token } = assertType<Extract<ServerMsg, { t: 'joined' }>>(first.last('joined'), 'joined');
-
-  const second = new FakeSocket();
-  join(runtime, second, 'swap-room', 'pve', token);
-  assert.equal(first.closeCode, 4000, 'stale socket closed with the replacement code');
-  assert.ok(second.last('update').t === 'update', 'new socket receives its snapshot');
-  assert.equal(second.closeCode, null);
-});
-
-// --- Malformed inbound messages ---
-
-test('handleMessage rejects malformed input with error and mutates nothing', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const socket = new FakeSocket();
-  runtime.handleMessage(socket, null);
-  runtime.handleMessage(socket, { t: 'join', roomId: 'bad id!', mode: 'pve' });
-  assert.equal(socket.of('error').length, 2);
-  assert.equal(socket.of('joined').length, 0);
-  // A valid join afterwards still works.
-  const credential = establish(runtime, socket);
-  runtime.handleMessage(socket, { t: 'join', roomId: 'good-id', mode: 'pve', credential });
-  assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(socket.last('joined'), 'joined').you, 0);
-});
-
-test('a socket already seated in a room cannot re-join tokenlessly and break disposal', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const socket = new FakeSocket();
-  join(runtime, socket, 'dup-room', 'coop');
-  const joinedCount = socket.of('joined').length;
-  join(runtime, socket, 'dup-room', 'coop');
-  assert.equal(socket.of('joined').length, joinedCount, 'duplicate join changes nothing');
-
-  const roomLeaver = new FakeSocket();
-  join(runtime, roomLeaver, 'room-a', 'pve');
-  const other = new FakeSocket();
-  join(runtime, other, 'room-b', 'pve');
-  runtime.disconnect(other);
-  clock.advance(6 * 60 * 1000);
-  const fresh = new FakeSocket();
-  join(runtime, fresh, 'room-b', 'pve');
-  assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(fresh.last('joined'), 'joined').you, 0,
-    'abandoned room disposed despite the socket having moved on');
-});
-
-// --- Idle disposal ---
-
-test('a room with no open sockets is disposed five minutes after its last socket closes', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const socket = new FakeSocket();
-  join(runtime, socket, 'dead-room', 'pve');
-  runtime.disconnect(socket);
-
-  const late = new FakeSocket();
-  clock.advance(4 * 60 * 1000);
-  join(runtime, late, 'dead-room', 'pve', 'stale-token');
-  assert.ok(late.last('error').t === 'error', 'room still exists before five minutes');
-  assert.equal(late.closeCode, null);
-
-  clock.advance(6 * 60 * 1000);
-  const fresh = new FakeSocket();
-  join(runtime, fresh, 'dead-room', 'pve');
-  assert.deepEqual(assertType<Extract<ServerMsg, { t: 'joined' }>>(fresh.last('joined'), 'joined').you, 0, 'room was disposed, a new one is created');
-});
-
-test('a room that regained a socket is not disposed', () => {
-  const clock = new FakeClock();
-  const { runtime } = deterministicRuntime(clock);
-  const a = new FakeSocket();
-  join(runtime, a, 'alive-room', 'pve');
-  const { token } = assertType<Extract<ServerMsg, { t: 'joined' }>>(a.last('joined'), 'joined');
-  runtime.disconnect(a);
-
-  clock.advance(2 * 60 * 1000);
-  const reconnected = new FakeSocket();
-  join(runtime, reconnected, 'alive-room', 'pve', token);
-  clock.advance(10 * 60 * 1000);
-  const still = assertType<Extract<ServerMsg, { t: 'joined' }>>(reconnected.last('joined'), 'joined');
-  assert.equal(still.t, 'joined', 'room survived; reconnect still valid');
-});

@@ -60,41 +60,41 @@ function runtimeWith(clock: FakeClock, sessionFor?: (mode: Mode, seed: number, c
     clock,
     seed: () => 4242,
     token: () => `token-${++counter}-0000000000000000`,
+    roomId: () => `room-${++counter}`,
     ...(sessionFor ? { sessionFor } : {})
   });
 }
 
-// Ticket 02: joins carry a session credential; room tokens map to the owning
-// session's credential so rejoin sockets present the original owner's
-// credential, like a real reconnecting client.
-const runtimeTokens = new WeakMap<RoomRuntime, Map<string, string>>();
-const runtimeSocketCredentials = new WeakMap<RoomRuntime, WeakMap<RoomSocket, string>>();
+// Test rooms are named by label: the first player to "join" a label creates a
+// room for the mode and hosts it; later players join it. Once every human
+// seat is filled, everyone readies and the host starts the battle.
+const labelledRooms = new WeakMap<RoomRuntime, Map<string, { roomId: string; host: FakeSocket; sockets: FakeSocket[] }>>();
+const credentials = new WeakMap<FakeSocket, string>();
 
-function establish(runtime: RoomRuntime, socket: FakeSocket): string {
-  const existing = runtimeSocketCredentials.get(runtime)?.get(socket);
-  if (existing) return existing;
+function join(runtime: RoomRuntime, socket: FakeSocket, label: string, mode: Mode): void {
   runtime.handleMessage(socket, { t: 'session_establish' });
-  const reply = socket.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>;
-  let perSocket = runtimeSocketCredentials.get(runtime);
-  if (!perSocket) { perSocket = new WeakMap(); runtimeSocketCredentials.set(runtime, perSocket); }
-  perSocket.set(socket, reply.credential);
-  return reply.credential;
+  credentials.set(socket, (socket.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>).credential);
+  let rooms = labelledRooms.get(runtime);
+  if (!rooms) { rooms = new Map(); labelledRooms.set(runtime, rooms); }
+  let room = rooms.get(label);
+  if (!room) {
+    runtime.handleMessage(socket, { t: 'create_room', mode });
+    const roomId = (socket.last('room_state') as Extract<ServerMsg, { t: 'room_state' }>).roomId;
+    room = { roomId, host: socket, sockets: [] };
+    rooms.set(label, room);
+  } else {
+    runtime.handleMessage(socket, { t: 'join_room', roomId: room.roomId });
+  }
+  room.sockets.push(socket);
+  const humans = catalog.modeSpecs[mode].filter(spec => spec.controller === 'human').length;
+  if (room.sockets.length < humans) return;
+  for (const seated of room.sockets) runtime.handleMessage(seated, { t: 'set_ready', ready: true });
+  runtime.handleMessage(room.host, { t: 'start' });
 }
 
-function join(runtime: RoomRuntime, socket: FakeSocket, roomId: string, mode: Mode, token?: string): void {
-  let credential = runtimeSocketCredentials.get(runtime)?.get(socket);
-  if (!credential) credential = establish(runtime, socket);
-  let tokens = runtimeTokens.get(runtime);
-  if (!tokens) { tokens = new Map(); runtimeTokens.set(runtime, tokens); }
-  const useCredential = token ? (tokens.get(token) ?? credential) : credential;
-  // A reconnecting client resumes the owning session (identity socket) before
-  // the seat rejoin, so the session is active at the join gate.
-  if (token) runtime.handleMessage(socket, { t: 'session_resume', credential: useCredential });
-  runtime.handleMessage(socket, { t: 'join', roomId, mode, token, credential: useCredential });
-  if (!token) {
-    const joined = socket.of('joined').at(-1) as Extract<ServerMsg, { t: 'joined' }> | undefined;
-    if (joined) tokens.set(joined.token, credential);
-  }
+/** A reload: a new socket resumes the session another socket established, and is re-seated. */
+function resumeOn(runtime: RoomRuntime, from: FakeSocket, to: FakeSocket): void {
+  runtime.handleMessage(to, { t: 'session_resume', credential: credentials.get(from)! });
 }
 
 function intent(runtime: RoomRuntime, socket: FakeSocket, seq: number, body: unknown): void {
@@ -382,12 +382,11 @@ test('a reconnecting seat snapshots the state after a timer expiry it missed', (
   const runtime = runtimeWith(clock);
   const a = new FakeSocket();
   join(runtime, a, 'race-room', 'pve');
-  const { token } = a.last('joined') as { t: 'joined'; token: string };
 
   runtime.disconnect(a);
   clock.advance(60000);
   const reconnected = new FakeSocket();
-  join(runtime, reconnected, 'race-room', 'pve', token);
+  resumeOn(runtime, a, reconnected);
   const snapshot = lastUpdate(reconnected);
   assert.equal((snapshot.view as { turnNumber: number }).turnNumber, 2, 'expiry applied while away');
   assert.equal(snapshot.events.length, 0, 'snapshot replays no events');
@@ -399,11 +398,10 @@ test('timer expiry during an active turn applies END_TURN without a live socket 
   const runtime = runtimeWith(clock);
   const a = new FakeSocket();
   join(runtime, a, 'away-room', 'pve');
-  const { token } = a.last('joined') as { t: 'joined'; token: string };
   runtime.disconnect(a);
   clock.advance(30000);
   const b = new FakeSocket();
-  join(runtime, b, 'away-room', 'pve', token);
+  resumeOn(runtime, a, b);
   clock.advance(30000);
   const turn2 = lastUpdate(b);
   assert.equal((turn2.view as { turnNumber: number }).turnNumber, 2, 'timer expiry applied to the live seat');

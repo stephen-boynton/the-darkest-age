@@ -52,13 +52,20 @@ export const REGIONS = {
 /**
  * The chrome, anchored to the stage's corners clear of the regions' rows:
  * end turn bottom-right, the event log bottom-left beside the own cluster and
- * hand, and the notice (the battle-over note) across the center
- * play area.
+ * hand, the notice (the battle-over note) across the center play area, and
+ * Leave at the right end of the turn header.
  */
 export const CHROME = {
+	leave: { x: LOGICAL_WIDTH - 16 - 96, y: 6, width: 96, height: 32 },
 	endTurn: { x: LOGICAL_WIDTH - 16 - 200, y: LOGICAL_HEIGHT - 16 - 56, width: 200, height: 56 },
 	eventLog: { x: 16, y: REGIONS.ownCluster.y, width: 240, height: LOGICAL_HEIGHT - 16 - REGIONS.ownCluster.y },
 	notice: { x: 0, y: REGIONS.centerPlay.y + (REGIONS.centerPlay.height - 36) / 2, width: LOGICAL_WIDTH, height: 36 }
+} as const satisfies Record<string, Rect>;
+
+/** The end banner's panel, centered over the board, and its Return to lobby button. */
+export const END_BANNER = {
+	panel: { x: (LOGICAL_WIDTH - 760) / 2, y: (LOGICAL_HEIGHT - 240) / 2, width: 760, height: 240 },
+	button: { x: (LOGICAL_WIDTH - 240) / 2, y: (LOGICAL_HEIGHT - 240) / 2 + 160, width: 240, height: 52 }
 } as const satisfies Record<string, Rect>;
 
 export const MAX_ENEMY_SLOTS = 4;

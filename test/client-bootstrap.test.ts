@@ -1,10 +1,9 @@
 /**
- * Client bootstrap regression test (main.ts). The browser entry point must
- * evaluate cleanly with valid query params: connect the BattleClient, reach
- * the server URL, and surface the connection state on the page. This guards
- * the module-order bug where `clientConnect()` ran before the `let client`
- * binding was initialized (temporal-dead-zone ReferenceError in the browser),
- * which no other test reached because only main.ts itself triggers it.
+ * Client bootstrap smoke test (main.ts). The browser entry point must
+ * evaluate cleanly with no room in the URL and open on the DOM lobby: with a
+ * saved display name it connects one socket and establishes a session. This
+ * also guards module-order bugs (temporal-dead-zone ReferenceErrors at module
+ * evaluation), which only main.ts itself can trigger.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,14 +14,16 @@ interface FakeSocket {
 	onopen: ((ev?: unknown) => void) | null;
 	onmessage: ((ev?: { data: string }) => void) | null;
 	onclose: ((ev?: unknown) => void) | null;
+	sent: string[];
 	send(data: string): void;
 	close(): void;
 }
 
-test('client bootstrap evaluates and connects the battle client', async () => {
+test('client bootstrap opens on the lobby and connects one session socket', async () => {
 	const dom = new JSDOM('<!doctype html><html><body></body></html>', {
-		url: 'http://localhost:5173/?room=testroom1&mode=pve'
+		url: 'http://localhost:5173/?server=ws://game-host:8787'
 	});
+	dom.window.localStorage.setItem('darkest-age:display-name', 'Ann');
 	const g = globalThis as Record<string, unknown>;
 	g.window = dom.window;
 	// No-op interval source on the window itself: the bootstrap's turn-time
@@ -50,7 +51,8 @@ test('client bootstrap evaluates and connects the battle client', async () => {
 			this.url = url;
 			sockets.push(this);
 		}
-		send(): void {}
+		readonly sent: string[] = [];
+		send(data: string): void { this.sent.push(data); }
 		close(): void {}
 	}
 	g.WebSocket = FakeWebSocket;
@@ -58,15 +60,24 @@ test('client bootstrap evaluates and connects the battle client', async () => {
 	// Module evaluation IS the bug site: a TDZ ReferenceError rejects here.
 	await import('../src/client/main.js');
 
-	// The bootstrap built its screen and started exactly two connections: the
-	// player session (ticket 01) and the battle room client.
-	assert.equal(sockets.length, 2);
-	const socket = sockets.find(s => /testroom1/.test(s.url));
-	assert.ok(socket, 'the battle client should have opened a room socket');
-	assert.match(socket.url, /testroom1/);
-	const sessionSocket = sockets.find(s => !/testroom1/.test(s.url));
-	assert.ok(sessionSocket, 'the session client should have opened a session socket');
-	const statusLine = dom.window.document.getElementById('connection-status');
-	assert.ok(statusLine, 'status line should exist');
-	assert.equal(statusLine.textContent, 'Connecting…');
+	// One connection carries the session, the lobby, and the battle.
+	assert.equal(sockets.length, 1);
+	const socket = sockets[0]!;
+	assert.equal(socket.url, 'ws://game-host:8787');
+	socket.onopen?.();
+	assert.deepEqual(socket.sent.map(data => JSON.parse(data) as unknown), [{ t: 'session_establish', displayName: 'Ann' }]);
+
+	// The lobby shows (not the battle stage) with the saved name in its chip,
+	// covered by the connecting overlay until the session is up.
+	const doc = dom.window.document;
+	assert.equal(doc.getElementById('battle-stage')!.style.display, 'none');
+	assert.equal((doc.getElementById('lobby') as HTMLElement).hidden, false);
+	assert.equal((doc.querySelector('.chip input') as HTMLInputElement).value, 'Ann');
+	assert.equal((doc.getElementById('connection-overlay') as HTMLElement).hidden, false);
+
+	socket.onmessage?.({ data: JSON.stringify({ t: 'session_established', playerId: 'p1', credential: 'cred-0000000000000000' }) });
+	socket.onmessage?.({ data: JSON.stringify({ t: 'room_list', rooms: [{ roomId: 'r1', mode: 'coop', status: 'lobby', hostName: 'Bo', seatsFilled: 1, seatsTotal: 2 }] }) });
+	assert.equal((doc.getElementById('connection-overlay') as HTMLElement).hidden, true);
+	assert.match(doc.querySelector('.rail')!.textContent!, /Bo/);
+	assert.equal(dom.window.sessionStorage.getItem('darkest-age:session-credential'), 'cred-0000000000000000');
 });

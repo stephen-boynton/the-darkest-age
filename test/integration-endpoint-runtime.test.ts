@@ -210,28 +210,23 @@ describe('ticket 06 — advertised endpoint contract and runtime flow', () => {
       'ownership signal fired for establishment'
     );
 
-    // 2. Join a room — the runtime mints the room token and assigns a seat.
-    client.message({ t: 'join', roomId: 'int-room', mode: 'pve', credential: established.credential });
-    const joined = client.last('joined') as Extract<ServerMsg, { t: 'joined' }>;
-    assert.equal(joined.roomId, 'int-room');
-    assert.equal(joined.you, 0);
-    assert.ok(joined.token.length > 0);
+    // 2. Browsing: the lobby list arrives on the same socket.
+    assert.deepEqual((client.last('room_list') as Extract<ServerMsg, { t: 'room_list' }>).rooms, []);
 
-    // 3. The authoritative battle view arrived through the same socket.
+    // 3. Create a solo room, ready, and start — the lobby is the way in.
+    client.message({ t: 'create_room', mode: 'pve' });
+    const room = client.last('room_state') as Extract<ServerMsg, { t: 'room_state' }>;
+    assert.equal(room.you, 0);
+    assert.equal(room.hostSeat, 0);
+    client.message({ t: 'set_ready', ready: true });
+    client.message({ t: 'start' });
+    assert.equal((client.last('room_state') as Extract<ServerMsg, { t: 'room_state' }>).status, 'in_battle');
+
+    // 4. The authoritative battle view arrived through the same socket.
     const update = client.last('update') as Extract<ServerMsg, { t: 'update' }>;
     assert.equal((update.view as { phase: string }).phase, 'MAIN');
     assert.ok(Array.isArray(update.events) && update.events.length > 0, 'initial update carries opening events');
-
-    // 4. Disconnecting closes the room lifecycle through the runtime: the
-    // ownership signal path, not any boundary-level cleanup, reports it.
-    const reconnectSignals: OwnershipSignal[] = [];
-    const second = new ClientSocket();
-    connect(second);
-    second.message({ t: 'session_establish' });
-    const established2 = second.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>;
-    second.message({ t: 'join', roomId: 'int-room-2', mode: 'pve', credential: established2.credential });
-    assert.equal((second.last('joined') as Extract<ServerMsg, { t: 'joined' }>).roomId, 'int-room-2');
-    void reconnectSignals;
+    assert.ok(signals.some(s => s.event === 'battle_started'), 'room lifecycle signals flow through the boundary');
   });
 
   it('refuses ws clients and serves a 503 when the runtime fails to initialize', () => {

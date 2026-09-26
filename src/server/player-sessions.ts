@@ -46,32 +46,44 @@ export type OwnershipSignalEvent =
   | 'session_expired'
   | 'session_terminated'
   | 'rejected_credential'
-  | 'ownership_conflict'
-  | 'room_seats_released'
-  | 'room_disposed';
+  | 'room_created'
+  | 'seat_claimed'
+  | 'seat_released'
+  | 'host_passed'
+  | 'battle_started'
+  | 'battle_ended'
+  | 'room_closed';
 
-/** Cleanup handoff points every ended-session outcome releases through. */
-export const CLEANUP_HANDOFFS: readonly ('room_seat_release' | 'queue_detach')[] = ['room_seat_release', 'queue_detach'];
+/** Why a seat was released: an explicit leave, or its session ended. */
+export type SeatReleaseReason = 'leave' | SessionEndReason;
 
 /**
  * Safe structured signal for operators: outcome metadata only. A signal never
  * carries the session credential, displayName, or any other secret — the
  * opaque playerId identifies the session without enabling impersonation.
- * `handoffs` names the explicit cleanup points (Room-seat release today, queue
- * detachment when a queue exists) instead of implying implicit map deletion.
+ * Room signals cover ownership and the Room lifecycle only; ready toggles and
+ * deck choices are not signalled.
  */
 export interface OwnershipSignal {
   event: OwnershipSignalEvent;
   outcome: 'ok' | 'rejected';
-  /** Opaque playerId; absent for rejected unknown credentials. */
+  /** Opaque playerId; absent for rejected unknown credentials and room-wide events. */
   playerId?: string;
-  /** For rejected_credential: which identity check refused, never the input. */
-  reason?: IdentityFailureReason | 'invalid_shape';
-  /** Cleanup handoff points this outcome releases through. */
-  handoffs?: readonly ('room_seat_release' | 'queue_detach')[];  /** For room-scoped signals: the room id (client-chosen, not secret). */
+  /**
+   * For rejected_credential: which identity check refused, never the input.
+   * For seat_released: why the seat was released.
+   */
+  reason?: IdentityFailureReason | 'invalid_shape' | SeatReleaseReason;
+  /** For room-scoped signals: the server-generated room id (not secret). */
   roomId?: string;
-  /** Number of Room seats released by this cleanup outcome. */
-  seats?: number;
+  /** For room_created: the room's locked mode. */
+  mode?: string;
+  /** For seat_claimed / seat_released / host_passed: the combatant index. */
+  seat?: number;
+  /** For battle_ended: how the battle ended. */
+  result?: 'won' | 'abandoned';
+  /** For battle_ended with result won: the winning team. */
+  winnerTeam?: number;
 }
 
 export interface PlayerSessionRegistryOptions {
@@ -162,24 +174,14 @@ export class PlayerSessionRegistry {
   }
 
   /**
-   * Resolves the active session owning a credential, or null. Room entry
-   * validates ownership through this seam; only an active session may claim
-   * or rebind a seat.
+   * The lobby session gate: the active session bound to this socket, or null.
+   * Every lobby message is authorized through this lookup — never a
+   * client-supplied identity.
    */
-  resolve(credential: string): PlayerSession | null {
-    const session = this.sessions.get(credential);
-    if (!session) {
-      // Rejected credential use at the ownership seam (ticket 04): outcome
-      // metadata only — the tombstone reason or a shape refusal, never the
-      // credential itself.
-      this.emit({
-        event: 'rejected_credential',
-        outcome: 'rejected',
-        reason: resumeFailureReason(this.ended.get(credential))
-      });
-      return null;
-    }
-    return session;
+  sessionFor(socket: RoomSocket): PlayerSession | null {
+    const credential = this.socketCredentials.get(socket);
+    const session = credential === undefined ? undefined : this.sessions.get(credential);
+    return session && session.state === 'active' ? session : null;
   }
 
   /**
@@ -259,16 +261,9 @@ export class PlayerSessionRegistry {
       if (boundCredential === session.credential) this.socketCredentials.delete(boundSocket);
     }
     this.ended.set(session.credential, reason);
-    // Cleanup outcome names its handoff points explicitly (ticket 04): Room
-    // seats release now via onLifecycleEnd; queue detachment follows when a
-    // queue exists. Never an implicit map deletion.
+    // The explicit cleanup handoff: the Room owner releases seats now.
     this.onLifecycleEnd(session, reason);
-    this.emit({
-      event: reason === 'expired' ? 'session_expired' : 'session_terminated',
-      outcome: 'ok',
-      playerId: session.playerId,
-      handoffs: CLEANUP_HANDOFFS
-    });
+    this.emit({ event: reason === 'expired' ? 'session_expired' : 'session_terminated', outcome: 'ok', playerId: session.playerId });
   }
 
   private armExpiry(credential: string): void {

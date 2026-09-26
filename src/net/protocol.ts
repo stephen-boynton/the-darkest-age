@@ -1,20 +1,78 @@
-import type { Intent, Mode } from '../rules/types.js';
+import type { Controller, Intent, Mode } from '../rules/types.js';
+
+/** Lobby messages: none carries a credential; the socket's bound session is the authority. */
+export type LobbyMsg =
+  | { t: 'create_room'; mode: Mode }
+  | { t: 'join_room'; roomId: string }
+  | { t: 'leave' }
+  | { t: 'select_deck'; deckId: string }
+  | { t: 'set_ai_deck'; seat: number; deckId: string }
+  | { t: 'set_ready'; ready: boolean }
+  | { t: 'start' };
+
 export type ClientMsg =
-  | { t: 'join'; roomId: string; mode: Mode; token?: string; credential?: string }
+  | LobbyMsg
   | { t: 'intent'; seq: number; intent: Intent }
   | { t: 'session_establish'; displayName?: string }
   | { t: 'session_resume'; credential: string };
+
+/** A Room is gathering in its lobby or fighting a battle. */
+export type RoomStatus = 'lobby' | 'in_battle';
+
+/** How the room's last battle ended; cleared by the next start. */
+export type LastResult = { kind: 'won'; winnerTeam: number } | { kind: 'abandoned' };
+
+/** One seat (combatant index) of a room snapshot. */
+export interface SeatState {
+  index: number;
+  /** The combatant's name from the mode spec. */
+  name: string;
+  team: number;
+  controller: Controller;
+  /** The human holding the seat, connected or held through a disconnect; always null for AI seats. */
+  occupant: { displayName: string; connected: boolean } | null;
+  deckId: string;
+  ready: boolean;
+}
+
+/** Full room snapshot, sent to every seated socket on every change (never a delta). */
+export interface RoomStateMsg {
+  t: 'room_state';
+  roomId: string;
+  mode: Mode;
+  status: RoomStatus;
+  /** The Host's combatant index. */
+  hostSeat: number;
+  /** The receiving socket's combatant index. */
+  you: number;
+  seats: SeatState[];
+  lastResult: LastResult | null;
+}
+
+/** One room in the Room list, as a browsing player sees it. */
+export interface RoomListEntry {
+  roomId: string;
+  mode: Mode;
+  status: RoomStatus;
+  hostName: string;
+  /** Human seats occupied (held seats count) out of the human seats the mode has. */
+  seatsFilled: number;
+  seatsTotal: number;
+}
+
 export type ServerMsg =
-  | { t: 'joined'; roomId: string; you: number; token: string }
-  | { t: 'waiting'; seatsFilled: number; seatsNeeded: number }
+  | RoomStateMsg
+  | { t: 'room_list'; rooms: RoomListEntry[] }
   | { t: 'update'; events: unknown[]; view: unknown; validActions: unknown[]; ackSeq: number | null; turnMsRemaining: number | null }
   | { t: 'rejected'; seq: number; reason: string }
   | { t: 'error'; message: string }
   | { t: 'session_established'; playerId: string; credential: string }
   | { t: 'session_resumed'; playerId: string }
   | { t: 'identity_error'; reason: 'invalid_message' | 'invalid_credential' | 'session_expired' | 'session_terminated' | 'no_session'; message: string };
-/** Shared wire-level room-id grammar; the client validates the same URL config. */
+/** Wire-level room-id grammar: server-generated ids always match it. */
 export const roomPattern = /^[\w-]{1,32}$/;
+/** Wire-level deck-id grammar; the runtime checks ids against the catalog. */
+const deckPattern = /^[\w-]{1,64}$/;
 export const validModes: readonly Mode[] = ['pve', 'coop', 'pvp'];
 const intentRows = new Set(['action', 'synergy']);
 /** Opaque session-credential wire grammar; the single shared validator. */
@@ -65,15 +123,51 @@ function parseIntent(value: unknown): void {
   }
 }
 
+/** Parses lobby messages; malformed or unknown-field input throws. */
+function parseLobbyMsg(value: Record<string, unknown>): LobbyMsg | null {
+  const only = (...keys: string[]): void => {
+    if (!hasOnlyKeys(value, ['t', ...keys])) throw new Error(`unknown field in ${String(value.t)}`);
+  };
+  switch (value.t) {
+    case 'create_room':
+      only('mode');
+      if (!validModes.includes(value.mode as Mode)) throw new Error('mode must be pve, coop, or pvp');
+      return { t: 'create_room', mode: value.mode as Mode };
+    case 'join_room':
+      only('roomId');
+      if (typeof value.roomId !== 'string' || !roomPattern.test(value.roomId)) throw new Error('roomId must match the room grammar');
+      return { t: 'join_room', roomId: value.roomId };
+    case 'leave':
+      only();
+      return { t: 'leave' };
+    case 'select_deck':
+      only('deckId');
+      if (typeof value.deckId !== 'string' || !deckPattern.test(value.deckId)) throw new Error('deckId must match the deck grammar');
+      return { t: 'select_deck', deckId: value.deckId };
+    case 'set_ai_deck':
+      only('seat', 'deckId');
+      if (typeof value.seat !== 'number' || !Number.isInteger(value.seat) || value.seat < 0) throw new Error('seat must be a non-negative integer');
+      if (typeof value.deckId !== 'string' || !deckPattern.test(value.deckId)) throw new Error('deckId must match the deck grammar');
+      return { t: 'set_ai_deck', seat: value.seat, deckId: value.deckId };
+    case 'set_ready':
+      only('ready');
+      if (typeof value.ready !== 'boolean') throw new Error('ready must be a boolean');
+      return { t: 'set_ready', ready: value.ready };
+    case 'start':
+      only();
+      return { t: 'start' };
+    default:
+      return null;
+  }
+}
+
 export function parseClientMsg(input: unknown): ClientMsg {
   if (!input || typeof input !== 'object') throw new Error('message must be an object');
   const value = input as Record<string, unknown>;
   const sessionMsg = parseSessionMsg(value);
   if (sessionMsg) return sessionMsg;
-  if (value.t === 'join' && typeof value.roomId === 'string' && roomPattern.test(value.roomId) && (value.mode === 'pve' || value.mode === 'coop' || value.mode === 'pvp')) {
-    if (!hasOnlyKeys(value, ['t', 'roomId', 'mode', 'token', 'credential'])) throw new Error('unknown field in join');
-    return value as ClientMsg;
-  }
+  const lobbyMsg = parseLobbyMsg(value);
+  if (lobbyMsg) return lobbyMsg;
   if (value.t === 'intent' && typeof value.seq === 'number' && Number.isInteger(value.seq) && value.seq > 0) {
     if (!hasOnlyKeys(value, ['t', 'seq', 'intent'])) throw new Error('unknown field in intent');
     parseIntent(value.intent);

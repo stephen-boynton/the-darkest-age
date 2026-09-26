@@ -12,10 +12,10 @@
  */
 import Konva from 'konva';
 import type { CardRow } from '../rules/types.js';
-import { NO_HAND_INPUT, type AimLine, type BattleStage, type ChromeState, type HandBlock, type HandInput } from './battle-screen.js';
+import { NO_HAND_INPUT, type AimLine, type BattleStage, type ChromeState, type EndBanner, type HandBlock, type HandInput } from './battle-screen.js';
 import { isDragEligible, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type SynergySlotState, type TurnState } from './battle-view-model.js';
 import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
-import { centerPlaySlotRect, CHROME, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
+import { centerPlaySlotRect, CHROME, END_BANNER, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
 
 const FONT = 'sans-serif';
 const TEXT = '#eee';
@@ -77,8 +77,8 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	const stage = new Konva.Stage({ container, width: win.innerWidth, height: win.innerHeight });
 
 	// Bottom to top: backdrop (with the header), the five regions, the chrome
-	// (end turn, event log, notice), then the aim line and the hand card being
-	// dragged over everything.
+	// (leave, end turn, event log, notice), the aim line and the hand card
+	// being dragged, then the end banner over everything.
 	const backdrop = new Konva.Layer({ listening: false });
 	const enemyRow = new Konva.Layer();
 	const centerPlay = new Konva.Layer({ listening: false });
@@ -87,7 +87,8 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	const hand = new Konva.Layer();
 	const chrome = new Konva.Layer();
 	const dragLayer = new Konva.Layer();
-	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, hand, chrome, dragLayer);
+	const bannerLayer = new Konva.Layer({ visible: false });
+	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, hand, chrome, dragLayer, bannerLayer);
 	// Added first, so a card lifted onto the drag layer draws over it.
 	const aimArrow = new Konva.Arrow({ ...AIM_LINE, points: [], visible: false, listening: false });
 	dragLayer.add(aimArrow);
@@ -110,7 +111,22 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		new Konva.Tag({ fill: PANEL_FILL, stroke: GOLD, strokeWidth: 1, cornerRadius: 6 }),
 		new Konva.Text({ text: '', height: CHROME.notice.height, padding: 9, fontFamily: FONT, fontSize: 18, fontStyle: 'bold', fill: GOLD, verticalAlign: 'middle' })
 	);
-	chrome.add(endTurn.group, eventLog, notice);
+	let leaveHandler = (): void => {};
+	let returnHandler = (): void => {};
+	const leave = buttonNode(container, CHROME.leave, 'Leave', 16, () => leaveHandler());
+	chrome.add(endTurn.group, eventLog, notice, leave);
+
+	// The end banner: a scrim over the whole board (it takes every click, so
+	// nothing under it is reachable), a panel, and Return to lobby.
+	const bannerTitle = new Konva.Text({ ...END_BANNER.panel, y: END_BANNER.panel.y + 36, height: 60, text: '', fontFamily: FONT, fontSize: 36, fontStyle: 'bold', fill: GOLD, align: 'center', verticalAlign: 'middle', wrap: 'none', ellipsis: true, listening: false });
+	const bannerDetail = new Konva.Text({ ...END_BANNER.panel, y: END_BANNER.panel.y + 104, height: 30, text: '', fontFamily: FONT, fontSize: 18, fill: MUTED, align: 'center', listening: false });
+	bannerLayer.add(
+		new Konva.Rect({ x: 0, y: 0, width: LOGICAL_WIDTH, height: LOGICAL_HEIGHT, fill: 'rgba(0, 0, 0, 0.6)' }),
+		new Konva.Rect({ ...END_BANNER.panel, cornerRadius: 12, fill: PANEL_FILL, stroke: GOLD, strokeWidth: 2, listening: false }),
+		bannerTitle,
+		bannerDetail,
+		buttonNode(container, END_BANNER.button, 'Return to lobby', 20, () => returnHandler())
+	);
 
 	function fit(): void {
 		const { scale, offsetX, offsetY } = fitStage(win.innerWidth, win.innerHeight);
@@ -372,12 +388,27 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	function onPointerTarget(handler: (target: DropTarget | null) => void): void {
 		pointerTargetHandler = handler;
 	}
+
+	function renderEndBanner(banner: EndBanner | null): void {
+		bannerLayer.visible(banner !== null);
+		bannerTitle.text(banner?.title ?? '');
+		bannerDetail.text(banner?.detail ?? '');
+		bannerLayer.batchDraw();
+	}
+
+	function onLeave(handler: () => void): void {
+		leaveHandler = handler;
+	}
+
+	function onReturnToLobby(handler: () => void): void {
+		returnHandler = handler;
+	}
 	// Konva holds back stage pointer events mid-drag; the dragged card reports then.
 	stage.on('mousemove touchmove', reportPointerTarget);
 	// Nothing hovers once the pointer leaves or a finger lifts.
 	stage.on('mouseleave touchend', () => pointerTargetHandler(null));
 
-	return { renderTurn, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn, renderAimLine, onPointerTarget };
+	return { renderTurn, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn, renderAimLine, onPointerTarget, renderEndBanner, onLeave, onReturnToLobby };
 }
 
 /** A stage-space point, in logical pixels. */
@@ -435,6 +466,20 @@ function endTurnNode(container: HTMLDivElement, click: () => void): EndTurnNode 
 		},
 		isHovered: () => hovered
 	};
+}
+
+/** A plain always-enabled button, built once so its handlers survive redraws. */
+function buttonNode(container: HTMLDivElement, rect: Rect, label: string, fontSize: number, click: () => void): Konva.Group {
+	const group = new Konva.Group({ ...rect });
+	const button = new Konva.Rect({ width: rect.width, height: rect.height, cornerRadius: 8, fill: ROW_FILL, stroke: GOLD, strokeWidth: 2 });
+	group.add(
+		button,
+		new Konva.Text({ width: rect.width, height: rect.height, text: label, fontFamily: FONT, fontSize, fontStyle: 'bold', fill: TEXT, align: 'center', verticalAlign: 'middle', listening: false })
+	);
+	group.on('click tap', click);
+	group.on('mouseenter', () => { button.fill(ROW_HOVER_FILL); container.style.cursor = 'pointer'; group.getLayer()?.batchDraw(); });
+	group.on('mouseleave', () => { button.fill(ROW_FILL); container.style.cursor = ''; group.getLayer()?.batchDraw(); });
+	return group;
 }
 
 /** The values a panel's bars show. */

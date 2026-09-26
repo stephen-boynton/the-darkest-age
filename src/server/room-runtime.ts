@@ -1,14 +1,12 @@
-import { randomInt } from 'node:crypto';
-import { randomUUID } from 'node:crypto';
-import { parseClientMsg, type ClientMsg } from '../net/protocol.js';
+import { randomInt, randomUUID } from 'node:crypto';
+import { parseClientMsg, type ClientMsg, type LastResult, type LobbyMsg, type RoomListEntry, type RoomStateMsg, type ServerMsg } from '../net/protocol.js';
 import { createBattleSession } from '../session/index.js';
 import { BattleSession, redactEventsForViewer } from '../session/battle-session.js';
-import { PlayerSessionRegistry, isValidCredentialShape, CLEANUP_HANDOFFS } from './player-sessions.js';
-import type { PlayerSession, OwnershipSignal } from './player-sessions.js';
+import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions.js';
+import type { PlayerSession, OwnershipSignal, SeatReleaseReason } from './player-sessions.js';
 import type { BattleCatalog } from '../session/index.js';
 import type { BattleFactory } from '../rules/battle.js';
-import type { BattleEvent, CardDefinition, Intent, Mode } from '../rules/types.js';
-import type { ServerMsg } from '../net/protocol.js';
+import type { BattleEvent, CardDefinition, Controller, Intent, Mode } from '../rules/types.js';
 
 /** Socket-like surface the room runtime needs; the ws adapter maps onto this. */
 export interface RoomSocket {
@@ -29,8 +27,10 @@ export interface RoomRuntimeOptions {
   clock?: Clock;
   /** Server-generated battle seed; injectable for deterministic tests. */
   seed?: () => number;
-  /** Reconnect token generator; injectable for deterministic tests. */
+  /** Opaque playerId and credential generator; injectable for deterministic tests. */
   token?: () => string;
+  /** Opaque room id generator (must match the wire room grammar); injectable for deterministic tests. */
+  roomId?: () => string;
   /** Test-only session factory; production sessions come from the content catalog. `deckIds` holds one deck id per combatant index. */
   sessionFor?: (mode: Mode, seed: number, catalog: BattleCatalog, deckIds: readonly string[]) => BattleSession;
   /** Session lifetime in milliseconds; sessions never expire when null. */
@@ -39,16 +39,17 @@ export interface RoomRuntimeOptions {
   reconnectWindowMs?: number;
   /** Test-only player-session registry; production uses the default. */
   sessions?: PlayerSessionRegistry;
-  /** Safe structured ownership-signal sink; outcome metadata only (ticket 04). */
+  /** Safe structured ownership-signal sink; outcome metadata only. */
   onSignal?: (signal: OwnershipSignal) => void;
 }
 
 const REPLACEMENT_CLOSE_CODE = 4000;
 /** Socket close code when the owning session expired or was terminated. */
 const SESSION_ENDED_CLOSE_CODE = 4001;
-const DISPOSAL_MS = 5 * 60 * 1000;
 const MAX_INBOUND_BYTES = 4096;
 const TURN_MS = 60 * 1000;
+/** Shown for an occupant whose session carried no display name. */
+const FALLBACK_DISPLAY_NAME = 'Player';
 
 interface Connection {
   roomId: string;
@@ -63,31 +64,52 @@ function isHumanTurn(view: { phase: string; activeIndex: number; combatants: Rea
   return view.phase === 'MAIN' && !!active && active.alive && active.controller === 'human';
 }
 
+/** One combatant index of a room. Human seats may be owned; AI seats never are. */
+interface Seat {
+  controller: Controller;
+  deckId: string;
+  ready: boolean;
+  /** The Player session holding this seat, connected or not. */
+  owner?: { playerId: string; displayName: string };
+  /** The owner's live socket; absent while the owner is disconnected. */
+  socket?: RoomSocket;
+}
+
 interface Room {
   id: string;
   mode: Mode;
-  /** Human combatant indices in specification order; seat i is humanSeats[i]. */
-  humanSeats: number[];
-  tokens: (string | undefined)[];
-  /** Seat i is owned by the player session with this playerId (ticket 02). */
-  owners: (string | undefined)[];
-  /** Seat i is owned by the session with this credential, for termination. */
-  credentials: (string | undefined)[];
-  sockets: (RoomSocket | undefined)[];
+  status: 'lobby' | 'in_battle';
+  /** The Host's combatant index: always an owned human seat. */
+  hostSeat: number;
+  seats: Seat[];
+  lastResult: LastResult | null;
+  /** Battles started in this room, so a rematch never matches an old battle's timer. */
+  battles: number;
   session?: BattleSession;
-  /** Timer guard: the `turnNumber:activeIndex` the armed timer belongs to. */
+  /** Timer guard: the `battle:turnNumber:activeIndex` the armed timer belongs to. */
   timerKey?: string;
   /** Wall-clock deadline of the armed turn timer, for turnMsRemaining. */
   turnDeadline?: number;
 }
 
-/** One room-runtime module owning all room lifecycle and seat ownership. */
+/** A room refusal: the sender gets `{t: 'error', message}` and nothing changes. */
+class Refusal extends Error {}
+
+/**
+ * One room-runtime module owning the Room lobby lifecycle, seat ownership,
+ * and battle routing. Every mutation runs synchronously inside
+ * `handleMessage`, `disconnect`, a session-end handoff, or a timer, so state
+ * changes are serialized.
+ */
 export class RoomRuntime {
   private readonly rooms = new Map<string, Room>();
+  /** Seated sockets: which room and combatant index each one plays. */
   private readonly connections = new Map<RoomSocket, Connection>();
+  /** Sockets that established or resumed a session; the unseated ones are browsing. */
+  private readonly sessionSockets = new Set<RoomSocket>();
   private readonly clock: Clock;
   private readonly seed: () => number;
-  private readonly token: () => string;
+  private readonly newRoomId: () => string;
   private readonly catalog: RoomRuntimeOptions['catalog'];
   private readonly sessionFor: NonNullable<RoomRuntimeOptions['sessionFor']>;
   private readonly sessions: PlayerSessionRegistry;
@@ -98,18 +120,18 @@ export class RoomRuntime {
     this.catalog = options.catalog;
     this.clock = options.clock ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), now: () => performance.now() };
     this.seed = options.seed ?? (() => randomInt(0, 2 ** 31));
-    this.token = options.token ?? (() => randomUUID());
+    const token = options.token ?? (() => randomUUID());
+    this.newRoomId = options.roomId ?? (() => randomUUID().replaceAll('-', ''));
     this.sessionFor = options.sessionFor ?? ((mode, seedValue, cat, deckIds) => createBattleSession(mode, seedValue, cat, this.cards, deckIds));
     this.onSignal = options.onSignal ?? (() => undefined);
     this.sessions = options.sessions ?? new PlayerSessionRegistry({
       clock: this.clock,
-      newPlayerId: this.token,
-      newCredential: this.token,
+      newPlayerId: token,
+      newCredential: token,
       sessionLifetimeMs: options.sessionLifetimeMs ?? null,
-      // Explicit cleanup handoff (ticket 03): when a session ends by expiry
-      // or termination, its owned Room state is released right here — seats
-      // it owned cannot be reclaimed, and empty rooms arm idle disposal.
-      onLifecycleEnd: session => this.releaseSessionSeats(session.playerId),
+      // The explicit cleanup handoff: a session ending by expiry or
+      // termination releases the seat it owned, right here.
+      onLifecycleEnd: (session, reason) => this.releaseSessionSeat(session.playerId, reason),
       onSignal: signal => this.onSignal(signal),
       ...(options.reconnectWindowMs !== undefined ? { reconnectWindowMs: options.reconnectWindowMs } : {})
     });
@@ -133,11 +155,11 @@ export class RoomRuntime {
       parsed = parseClientMsg(input);
     } catch {
       // Identity messages fail with an explicit identity error; other
-      // malformed input keeps the existing generic room/battle error shape.
+      // malformed input keeps the generic room/battle error shape.
       const kind = typeof input === 'object' && input !== null ? (input as { t?: unknown }).t : null;
       if (kind === 'session_resume') {
         // A wire-malformed resume credential is rejected credential use at the
-        // ownership seam (ticket 04): outcome only, the input never included.
+        // ownership seam: outcome only, the input never included.
         this.onSignal({ event: 'rejected_credential', outcome: 'rejected', reason: 'invalid_shape' });
         this.send(socket, { t: 'identity_error', reason: 'invalid_message', message: 'invalid client message' });
       } else if (kind === 'session_establish') {
@@ -147,126 +169,41 @@ export class RoomRuntime {
       }
       return;
     }
-    if (parsed.t === 'session_establish') {
-      this.handleSessionEstablish(socket, parsed);
-      return;
-    }
-    if (parsed.t === 'session_resume') {
-      this.handleSessionResume(socket, parsed);
-      return;
-    }
-    if (parsed.t === 'join') this.handleJoin(socket, parsed);
-    else this.handleIntent(socket, parsed);
-  }
-
-  /**
-   * Serialized mutation path: handles a parsed join message. All room state
-   * changes (creation, seat assignment, battle start, rebind) happen here.
-   */
-  handleJoin(socket: RoomSocket, join: { t: 'join'; roomId: string; mode: Mode; token?: string; credential?: string }): void {
-    // Room entry is gated on session validation before any mutation: without
-    // a validated session the socket cannot create, claim, or rebind a seat.
-    const session = this.validateJoinCredential(socket, join.credential);
-    if (!session) return;
-    // A socket already seated in this room re-sending its join changes nothing.
-    const existing = this.connections.get(socket);
-    if (existing && existing.roomId === join.roomId) return;
-    if (join.token) {
-      this.rejoin(socket, join.roomId, join.token, session);
-      return;
-    }
-    let room = this.rooms.get(join.roomId);
-    if (room?.session) {
-      // A started room only re-admits its own seats, via their reconnect token.
-      this.send(socket, { t: 'error', message: `Room ${join.roomId} already started; rejoin with your token` });
-      return;
-    }
-    if (!room) {
-      room = this.createRoom(join.roomId, join.mode);
-    }
-    const seatIndex = room.sockets.findIndex(s => s === undefined);
-    if (seatIndex === -1) {
-      this.send(socket, { t: 'error', message: `Room ${join.roomId} is full` });
-      return;
-    }
-    const seat = room.humanSeats[seatIndex]!;
-    const token = this.token();
-    room.sockets[seatIndex] = socket;
-    room.tokens[seatIndex] = token;
-    // Seat ownership binds to the validated session's playerId, not to the
-    // socket or any client-claimed identity.
-    room.owners[seatIndex] = session.playerId;
-    room.credentials[seatIndex] = session.credential;
-    this.track(socket, room.id, seat);
-    this.send(socket, { t: 'joined', roomId: room.id, you: seat, token });
-    if (room.session) {
-      this.deliverSeat(socket, room, seat, []);
-    } else {
-      this.startIfFull(room);
+    switch (parsed.t) {
+      case 'session_establish': this.handleSessionEstablish(socket, parsed); return;
+      case 'session_resume': this.handleSessionResume(socket, parsed); return;
+      case 'intent': this.handleIntent(socket, parsed); return;
+      default: this.handleLobby(socket, parsed);
     }
   }
 
   /**
-   * Socket closed: hand off to the session registry, then clear the seat's
-   * socket only. Ownership (owner, token, credential) survives so the same
-   * player can reconnect within the session's reconnect grace period.
+   * Socket closed: hand off to the session registry, then detach the socket
+   * from its seat. Ownership survives, so the seat stays held for the
+   * session's reconnect grace period; expiry releases it through
+   * `onLifecycleEnd`.
    */
   disconnect(socket: RoomSocket): void {
     this.sessions.disconnect(socket);
+    this.sessionSockets.delete(socket);
     const connection = this.connections.get(socket);
     if (!connection) return;
     this.connections.delete(socket);
     const room = this.rooms.get(connection.roomId);
-    if (!room) return;
-    const seatIndex = room.humanSeats.indexOf(connection.seat);
-    if (room.sockets[seatIndex] === socket) {
-      this.releaseSeat(room, seatIndex);
-    }
+    const seat = room?.seats[connection.seat];
+    if (!room || seat?.socket !== socket) return;
+    delete seat.socket;
+    this.sendRoomState(room);
   }
 
-  // --- internals ---
-
-  /**
-   * Room-entry session gate: resolves the active session behind the join's
-   * credential, or sends an explicit identity error and returns null so the
-   * caller mutates nothing. Failures never reveal which seats or rooms exist.
-   *
-   * This is the single ownership boundary (ticket 04): Room entry and the
-   * future lobby, queue, match-assignment, and battle handoffs must all pass
-   * through session validation here — no competing player identity is
-   * introduced anywhere else.
-   */
-  private validateJoinCredential(socket: RoomSocket, credential: string | undefined): PlayerSession | null {
-    if (credential === undefined) {
-      this.send(socket, { t: 'identity_error', reason: 'no_session', message: 'establish a session before joining' });
-      return null;
-    }
-    if (!isValidCredentialShape(credential)) {
-      // Shape refusal at the ownership seam also signals (ticket 04): the
-      // malformed input itself is never included.
-      this.onSignal({ event: 'rejected_credential', outcome: 'rejected', reason: 'invalid_shape' });
-      this.send(socket, { t: 'identity_error', reason: 'invalid_message', message: 'invalid credential shape' });
-      return null;
-    }
-    const session = this.sessions.resolve(credential);
-    if (!session) {
-      this.send(socket, { t: 'identity_error', reason: 'invalid_credential', message: 'unknown session credential' });
-      return null;
-    }
-    // Only an active session may claim or rebind a seat: a disconnected
-    // session must come back through the sanctioned resume path first, so
-    // the registry socket binding and the seat binding cannot disagree.
-    if (session.state !== 'active') {
-      this.send(socket, { t: 'identity_error', reason: 'no_session', message: 'resume your session before joining' });
-      return null;
-    }
-    return session;
-  }
+  // --- identity ---
 
   /** Serialized mutation path: establishes (or idempotently re-returns) the socket's session. */
   private handleSessionEstablish(socket: RoomSocket, message: Extract<ClientMsg, { t: 'session_establish' }>): void {
     const session = this.sessions.establish(socket, message.displayName ?? null);
-    this.sendSessionEstablished(socket, session);
+    // The established reply carries identifiers only — never presentation data.
+    this.send(socket, { t: 'session_established', playerId: session.playerId, credential: session.credential });
+    this.afterIdentity(socket, session);
   }
 
   /** Serialized mutation path: resumes a session by credential; failures are explicit identity errors. */
@@ -279,17 +216,314 @@ export class RoomRuntime {
       return;
     }
     const result = this.sessions.resume(socket, message.credential);
-    if (result.ok) {
-      this.send(socket, { t: 'session_resumed', playerId: result.session.playerId });
-    } else {
+    if (!result.ok) {
       this.send(socket, { t: 'identity_error', reason: result.reason, message: result.message });
+      return;
+    }
+    this.send(socket, { t: 'session_resumed', playerId: result.session.playerId });
+    this.afterIdentity(socket, result.session);
+  }
+
+  /**
+   * A socket now carries a session: re-seat it where that player owns a seat
+   * (a resume after a drop or reload), or it is browsing and gets the list.
+   */
+  private afterIdentity(socket: RoomSocket, session: PlayerSession): void {
+    this.sessionSockets.add(socket);
+    const owned = this.findSeat(session.playerId);
+    if (!owned) {
+      if (!this.connections.has(socket)) this.sendRoomList(socket);
+      return;
+    }
+    const { room, index } = owned;
+    const seat = room.seats[index]!;
+    const previous = seat.socket;
+    if (previous !== socket) {
+      if (previous) {
+        previous.close(REPLACEMENT_CLOSE_CODE, 'seat replaced');
+        this.connections.delete(previous);
+      }
+      seat.socket = socket;
+      this.connections.set(socket, { roomId: room.id, seat: index, lastSeq: 0 });
+    }
+    this.sendRoomState(room);
+    if (room.session) this.send(socket, this.buildUpdate(room, index, [], null));
+  }
+
+  // --- lobby ---
+
+  /**
+   * Serialized mutation path for every lobby message. The session gate runs
+   * first; each handler throws a Refusal before mutating anything, so a
+   * refused message changes no state.
+   */
+  private handleLobby(socket: RoomSocket, message: LobbyMsg): void {
+    // The single ownership boundary: the socket's bound, active Player
+    // session. Lobby messages never carry an identity of their own.
+    const session = this.sessions.sessionFor(socket);
+    if (!session) {
+      this.send(socket, { t: 'identity_error', reason: 'no_session', message: 'establish or resume a session first' });
+      return;
+    }
+    try {
+      switch (message.t) {
+        case 'create_room': this.createRoom(socket, session, message.mode); break;
+        case 'join_room': this.joinRoom(socket, session, message.roomId); break;
+        case 'leave': this.leave(session); break;
+        case 'select_deck': this.selectDeck(session, message.deckId); break;
+        case 'set_ai_deck': this.setAiDeck(session, message.seat, message.deckId); break;
+        case 'set_ready': this.setReady(session, message.ready); break;
+        case 'start': this.start(session); break;
+      }
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      this.send(socket, { t: 'error', message: error.message });
     }
   }
 
-  /** The established reply carries identifiers only — never presentation data. */
-  private sendSessionEstablished(socket: RoomSocket, session: PlayerSession): void {
-    this.send(socket, { t: 'session_established', playerId: session.playerId, credential: session.credential });
+  private createRoom(socket: RoomSocket, session: PlayerSession, mode: Mode): void {
+    this.leaveCurrentRoom(session);
+    const specs = this.catalog.modeSpecs[mode];
+    const room: Room = {
+      id: this.newRoomId(),
+      mode,
+      status: 'lobby',
+      hostSeat: specs.findIndex(spec => spec.controller === 'human'),
+      seats: specs.map(spec => ({ controller: spec.controller, deckId: spec.deck, ready: false })),
+      lastResult: null,
+      battles: 0
+    };
+    this.rooms.set(room.id, room);
+    this.onSignal({ event: 'room_created', outcome: 'ok', roomId: room.id, mode });
+    this.claimSeat(room, room.hostSeat, socket, session);
   }
+
+  private joinRoom(socket: RoomSocket, session: PlayerSession, roomId: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room) throw new Refusal('that room no longer exists');
+    const current = this.findSeat(session.playerId);
+    if (current?.room === room) {
+      this.sendRoomState(room);
+      return;
+    }
+    if (room.status === 'in_battle') throw new Refusal('that room is in battle');
+    // The lowest empty human seat; a seat held for a disconnected owner is occupied.
+    const index = room.seats.findIndex(seat => seat.controller === 'human' && !seat.owner);
+    if (index === -1) throw new Refusal('that room is full');
+    this.leaveCurrentRoom(session);
+    this.claimSeat(room, index, socket, session);
+  }
+
+  /** The released socket is browsing again, so the release's list broadcast reaches it. */
+  private leave(session: PlayerSession): void {
+    const current = this.findSeat(session.playerId);
+    if (!current) throw new Refusal('you are not seated in a room');
+    this.releaseSeat(current.room, current.index, 'leave');
+  }
+
+  private selectDeck(session: PlayerSession, deckId: string): void {
+    const { room, index } = this.lobbySeat(session);
+    this.requireDeck(deckId);
+    const seat = room.seats[index]!;
+    seat.deckId = deckId;
+    // A changed deck must be confirmed again before the battle can start.
+    seat.ready = false;
+    this.sendRoomState(room);
+  }
+
+  private setAiDeck(session: PlayerSession, seatIndex: number, deckId: string): void {
+    const { room } = this.hostSeat(session);
+    const seat = room.seats[seatIndex];
+    if (!seat || seat.controller !== 'ai') throw new Refusal('only an AI seat can be given a deck this way');
+    this.requireDeck(deckId);
+    // Overrides persist for the room's life and clear nobody's ready.
+    seat.deckId = deckId;
+    this.sendRoomState(room);
+  }
+
+  private setReady(session: PlayerSession, ready: boolean): void {
+    const { room, index } = this.lobbySeat(session);
+    room.seats[index]!.ready = ready;
+    this.sendRoomState(room);
+  }
+
+  private start(session: PlayerSession): void {
+    const { room } = this.hostSeat(session);
+    const humans = room.seats.filter(seat => seat.controller === 'human');
+    if (!humans.every(seat => seat.owner && seat.ready)) throw new Refusal('every human seat must be filled and ready');
+    room.session = this.sessionFor(room.mode, this.seed(), this.catalog, room.seats.map(seat => seat.deckId));
+    room.status = 'in_battle';
+    room.lastResult = null;
+    room.battles += 1;
+    this.onSignal({ event: 'battle_started', outcome: 'ok', roomId: room.id });
+    this.sendRoomState(room);
+    for (const [index, seat] of room.seats.entries()) {
+      if (seat.socket) this.send(seat.socket, this.buildUpdate(room, index, room.session.openingEvents, null));
+    }
+    this.armTurnTimer(room);
+    this.broadcastRoomList();
+  }
+
+  /** The sender's seat in a room that is still in its lobby, or a Refusal. */
+  private lobbySeat(session: PlayerSession): { room: Room; index: number } {
+    const current = this.findSeat(session.playerId);
+    if (!current) throw new Refusal('you are not seated in a room');
+    if (current.room.status !== 'lobby') throw new Refusal('the room is in battle');
+    return current;
+  }
+
+  /** The sender's lobby seat, which must be the Host's, or a Refusal. */
+  private hostSeat(session: PlayerSession): { room: Room; index: number } {
+    const current = this.lobbySeat(session);
+    if (current.room.hostSeat !== current.index) throw new Refusal('only the host can do that');
+    return current;
+  }
+
+  private requireDeck(deckId: string): void {
+    if (!this.catalog.decks.has(deckId)) throw new Refusal(`unknown deck: ${deckId}`);
+  }
+
+  /** Seats a session's socket in a room and tells everyone who needs to know. */
+  private claimSeat(room: Room, index: number, socket: RoomSocket, session: PlayerSession): void {
+    const seat = room.seats[index]!;
+    seat.owner = { playerId: session.playerId, displayName: session.displayName ?? FALLBACK_DISPLAY_NAME };
+    seat.socket = socket;
+    this.connections.set(socket, { roomId: room.id, seat: index, lastSeq: 0 });
+    this.onSignal({ event: 'seat_claimed', outcome: 'ok', roomId: room.id, playerId: session.playerId, seat: index });
+    this.sendRoomState(room);
+    this.broadcastRoomList();
+  }
+
+  /**
+   * Creating or joining another room releases the player's current seat
+   * first. The list broadcast waits for the new seat's claim, so the moving
+   * socket is never sent a list as if it were browsing.
+   */
+  private leaveCurrentRoom(session: PlayerSession): void {
+    const current = this.findSeat(session.playerId);
+    if (current) this.releaseSeat(current.room, current.index, 'leave', false);
+  }
+
+  /**
+   * The one seat-release path (leave, expiry, termination). The seat's deck
+   * resets to the mode default. Mid-battle, any release abandons the battle.
+   * The last owned seat closes the room; otherwise a departing Host passes
+   * the role to the lowest-numbered seated human.
+   */
+  private releaseSeat(room: Room, index: number, reason: SeatReleaseReason, broadcastList = true): void {
+    const seat = room.seats[index]!;
+    const playerId = seat.owner?.playerId;
+    if (seat.socket) this.connections.delete(seat.socket);
+    delete seat.owner;
+    delete seat.socket;
+    seat.ready = false;
+    seat.deckId = this.catalog.modeSpecs[room.mode][index]!.deck;
+    this.onSignal({ event: 'seat_released', outcome: 'ok', roomId: room.id, ...(playerId ? { playerId } : {}), seat: index, reason });
+    if (room.status === 'in_battle') this.endBattle(room, { kind: 'abandoned' }, false);
+    const nextHost = room.seats.findIndex(s => s.owner);
+    if (nextHost === -1) {
+      this.rooms.delete(room.id);
+      this.onSignal({ event: 'room_closed', outcome: 'ok', roomId: room.id });
+    } else {
+      if (room.hostSeat === index) {
+        room.hostSeat = nextHost;
+        this.onSignal({ event: 'host_passed', outcome: 'ok', roomId: room.id, ...(room.seats[nextHost]!.owner ? { playerId: room.seats[nextHost]!.owner!.playerId } : {}), seat: nextHost });
+      }
+      this.sendRoomState(room);
+    }
+    if (broadcastList) this.broadcastRoomList();
+  }
+
+  /**
+   * Cleanup handoff for an ended (expired or terminated) session: its seat is
+   * released, and a socket still bound to it is told and closed.
+   */
+  private releaseSessionSeat(playerId: string, reason: SeatReleaseReason): void {
+    const owned = this.findSeat(playerId);
+    if (!owned) return;
+    const socket = owned.room.seats[owned.index]!.socket;
+    this.releaseSeat(owned.room, owned.index, reason);
+    if (socket) {
+      this.sessionSockets.delete(socket);
+      socket.close(SESSION_ENDED_CLOSE_CODE, 'session ended');
+    }
+  }
+
+  /**
+   * Returns the room to its lobby: seats and decks stay, every ready clears,
+   * and `lastResult` records the outcome. `announce` sends the fresh
+   * snapshot; a release announces its own once host and close are settled.
+   */
+  private endBattle(room: Room, result: LastResult, announce = true): void {
+    delete room.session;
+    delete room.timerKey;
+    delete room.turnDeadline;
+    room.status = 'lobby';
+    room.lastResult = result;
+    for (const seat of room.seats) seat.ready = false;
+    this.onSignal({ event: 'battle_ended', outcome: 'ok', roomId: room.id, result: result.kind, ...(result.kind === 'won' ? { winnerTeam: result.winnerTeam } : {}) });
+    if (announce) {
+      this.sendRoomState(room);
+      this.broadcastRoomList();
+    }
+  }
+
+  private findSeat(playerId: string): { room: Room; index: number } | null {
+    for (const room of this.rooms.values()) {
+      const index = room.seats.findIndex(seat => seat.owner?.playerId === playerId);
+      if (index !== -1) return { room, index };
+    }
+    return null;
+  }
+
+  // --- snapshots ---
+
+  /** Sends every connected seat its own full room snapshot. */
+  private sendRoomState(room: Room): void {
+    const specs = this.catalog.modeSpecs[room.mode];
+    const seats = room.seats.map((seat, index) => ({
+      index,
+      name: specs[index]!.name,
+      team: specs[index]!.team,
+      controller: seat.controller,
+      occupant: seat.owner ? { displayName: seat.owner.displayName, connected: seat.socket !== undefined } : null,
+      deckId: seat.deckId,
+      ready: seat.ready
+    }));
+    for (const [index, seat] of room.seats.entries()) {
+      if (!seat.socket) continue;
+      const message: RoomStateMsg = { t: 'room_state', roomId: room.id, mode: room.mode, status: room.status, hostSeat: room.hostSeat, you: index, seats, lastResult: room.lastResult };
+      this.send(seat.socket, message);
+    }
+  }
+
+  private roomList(): RoomListEntry[] {
+    return [...this.rooms.values()].map(room => {
+      const humans = room.seats.filter(seat => seat.controller === 'human');
+      return {
+        roomId: room.id,
+        mode: room.mode,
+        status: room.status,
+        hostName: room.seats[room.hostSeat]?.owner?.displayName ?? FALLBACK_DISPLAY_NAME,
+        seatsFilled: humans.filter(seat => seat.owner).length,
+        seatsTotal: humans.length
+      };
+    });
+  }
+
+  private sendRoomList(socket: RoomSocket): void {
+    this.send(socket, { t: 'room_list', rooms: this.roomList() });
+  }
+
+  /** Every browsing socket (session-bound, unseated) gets the fresh list. */
+  private broadcastRoomList(): void {
+    const browsing = [...this.sessionSockets].filter(socket => !this.connections.has(socket) && this.sessions.sessionFor(socket));
+    if (browsing.length === 0) return;
+    const message: ServerMsg = { t: 'room_list', rooms: this.roomList() };
+    for (const socket of browsing) this.send(socket, message);
+  }
+
+  // --- battle ---
 
   /**
    * Serialized mutation path: applies one seat's intent through the Session,
@@ -320,7 +554,8 @@ export class RoomRuntime {
   /**
    * The one authoritative mutation path, shared by client intents and the turn
    * timer: submit through the Session, resolve AI turns synchronously, then
-   * broadcast the seat-specific updates.
+   * broadcast the seat-specific updates. A battle that ended returns the room
+   * to its lobby right after its final update.
    */
   private applyIntent(room: Room, seat: number, intent: Intent, reply?: { socket: RoomSocket; seq: number }): void {
     const session = room.session;
@@ -339,15 +574,15 @@ export class RoomRuntime {
     // Arm before broadcasting so turnMsRemaining reflects the fresh deadline.
     this.armTurnTimer(room);
     this.broadcast(room, events, reply ? { seat, seq: reply.seq } : undefined);
+    const winnerTeam = session.state.winnerTeam;
+    if (winnerTeam !== null) this.endBattle(room, { kind: 'won', winnerTeam });
   }
 
-  /** Sends every seated seat its own redacted view of one state change. */
+  /** Sends every connected seat its own redacted view of one state change. */
   private broadcast(room: Room, rawEvents: readonly BattleEvent[], ack?: { seat: number; seq: number }): void {
-    for (const [seatIndex, socket] of room.sockets.entries()) {
-      if (!socket || !room.session) continue;
-      const seat = room.humanSeats[seatIndex]!;
-      const message = this.buildUpdate(room, seat, rawEvents, ack && ack.seat === seat ? ack.seq : null);
-      this.send(socket, message);
+    for (const [index, seat] of room.seats.entries()) {
+      if (!seat.socket || !room.session) continue;
+      this.send(seat.socket, this.buildUpdate(room, index, rawEvents, ack && ack.seat === index ? ack.seq : null));
     }
   }
 
@@ -369,193 +604,33 @@ export class RoomRuntime {
   }
 
   /**
-   * Arms the 60-second human-turn timer, keyed to `turnNumber:activeIndex` so
-   * card plays do not reset it. A stale timer is a no-op via the key check.
+   * Arms the 60-second human-turn timer, keyed to the battle and
+   * `turnNumber:activeIndex` so card plays do not reset it. A stale timer is
+   * a no-op via the key check.
    */
   private armTurnTimer(room: Room): void {
     const session = room.session;
     if (!session) return;
     const state = session.state;
     if (!isHumanTurn(state)) return;
-    const key = `${state.turnNumber}:${state.activeIndex}`;
+    const key = `${room.battles}:${state.turnNumber}:${state.activeIndex}`;
     if (room.timerKey === key) return;
     room.timerKey = key;
     room.turnDeadline = this.clock.now() + TURN_MS;
-    this.clock.setTimeout(() => this.onTurnTimer(room.id, key), TURN_MS);
+    this.clock.setTimeout(() => this.onTurnTimer(room, key), TURN_MS);
   }
 
   /** Timer expiry: submit END_TURN for the active seat through the same mutation path. */
-  private onTurnTimer(roomId: string, key: string): void {
-    const room = this.rooms.get(roomId);
-    if (!room || room.timerKey !== key || !room.session) return;
+  private onTurnTimer(room: Room, key: string): void {
+    // The key check serializes expiry against reconnects, later turns, and
+    // ended battles: a timer left over from any of those is a no-op here.
+    if (room.timerKey !== key || !room.session) return;
     const state = room.session.state;
-    // The key check serializes expiry against reconnects and later turns: a
-    // timer left over from an old turn is a no-op here.
-    if (!isHumanTurn(state) || `${state.turnNumber}:${state.activeIndex}` !== key) return;
+    if (!isHumanTurn(state) || `${room.battles}:${state.turnNumber}:${state.activeIndex}` !== key) return;
     this.applyIntent(room, state.activeIndex, { kind: 'END_TURN' });
-  }
-
-  private createRoom(id: string, mode: Mode): Room {
-    const humanSeats: number[] = [];
-    const specs = this.catalog.modeSpecs[mode];
-    for (let index = 0; index < specs.length; index++) {
-      if (specs[index]!.controller === 'human') humanSeats.push(index);
-    }
-    const room: Room = {
-      id,
-      mode,
-      humanSeats,
-      tokens: new Array(humanSeats.length),
-      owners: new Array<string | undefined>(humanSeats.length),
-      credentials: new Array<string | undefined>(humanSeats.length),
-      sockets: new Array<RoomSocket | undefined>(humanSeats.length)
-    };
-    this.rooms.set(id, room);
-    return room;
-  }
-
-  private rejoin(socket: RoomSocket, roomId: string, token: string, session: PlayerSession): void {
-    const room = this.rooms.get(roomId);
-    const seatIndex = room ? room.tokens.indexOf(token) : -1;
-    // The room reconnect token and the session credential must agree about
-    // seat ownership: the seat's bound playerId must match this session.
-    // A mismatch is the same generic refusal as an unknown token, so a
-    // rejected attempt learns nothing about who owns the seat.
-    if (!room || seatIndex === -1 || room.owners[seatIndex] !== session.playerId) {
-      // Ownership conflict (ticket 04): a valid session tried a reconnect
-      // token that does not bind to its playerId. Safe signal: outcomes only,
-      // no token, credential, or the owning player's identity.
-      this.onSignal({ event: 'ownership_conflict', outcome: 'rejected', roomId });
-      this.send(socket, { t: 'error', message: `Room ${roomId} is not rejoinable with this token` });
-      return;
-    }
-    const seat = room.humanSeats[seatIndex]!;
-    room.credentials[seatIndex] = session.credential;
-    const previous = room.sockets[seatIndex];
-    if (previous && previous !== socket) {
-      previous.close(REPLACEMENT_CLOSE_CODE, 'seat replaced');
-      this.connections.delete(previous);
-    }
-    room.sockets[seatIndex] = socket;
-    this.track(socket, roomId, seat);
-    this.send(socket, { t: 'joined', roomId, you: seat, token });
-    if (room.session) {
-      this.deliverSeat(socket, room, seat, []);
-    } else {
-      // Restore mid-waiting: nothing new has happened while away, re-send waiting.
-      this.sendWaiting(socket, seatIndex + 1, room.humanSeats.length);
-    }
-  }
-
-  /** Creates the battle once every required human seat is filled and starts it. */
-  private startIfFull(room: Room): void {
-    const filled = room.sockets.filter(Boolean).length;
-    if (filled < room.humanSeats.length) {
-      for (const socket of room.sockets) {
-        if (socket) this.sendWaiting(socket, filled, room.humanSeats.length);
-      }
-      return;
-    }
-    // Every combatant uses its mode-spec deck until the lobby lets seats choose.
-    const deckIds = this.catalog.modeSpecs[room.mode].map(spec => spec.deck);
-    room.session = this.sessionFor(room.mode, this.seed(), this.catalog, deckIds);
-    for (const [index, socket] of room.sockets.entries()) {
-      if (socket) {
-        this.deliverSeat(socket, room, room.humanSeats[index]!, room.session.openingEvents);
-      }
-    }
-    this.armTurnTimer(room);
-  }
-
-  /** Builds and sends one seat's update message (initial or reconnect snapshot). */
-  private deliverSeat(socket: RoomSocket, room: Room, seat: number, events: readonly BattleEvent[]): void {
-    if (!room.session) return;
-    this.send(socket, this.buildUpdate(room, seat, events, null));
-  }
-
-  private sendWaiting(socket: RoomSocket, seatsFilled: number, seatsNeeded: number): void {
-    this.send(socket, { t: 'waiting', seatsFilled, seatsNeeded });
   }
 
   private send(socket: RoomSocket, message: ServerMsg): void {
     socket.send(JSON.stringify(message));
-  }
-
-  private track(socket: RoomSocket, roomId: string, seat: number): void {
-    const previous = this.connections.get(socket);
-    if (previous) {
-      this.connections.delete(socket);
-      // The socket left its previous room: release that seat and arm idle
-      // disposal so the abandoned room cannot leak.
-      const oldRoom = this.rooms.get(previous.roomId);
-      const oldSeatIndex = oldRoom ? oldRoom.humanSeats.indexOf(previous.seat) : -1;
-      if (oldRoom && oldSeatIndex !== -1 && oldRoom.sockets[oldSeatIndex] === socket) {
-        this.releaseSeat(oldRoom, oldSeatIndex);
-      }
-    }
-    this.connections.set(socket, { roomId, seat, lastSeq: 0 });
-  }
-
-  /** Clears one seat's socket and arms idle disposal when the room empties. */
-  private releaseSeat(room: Room, seatIndex: number): void {
-    room.sockets[seatIndex] = undefined;
-    if (room.sockets.every(s => s === undefined)) {
-      this.clock.setTimeout(() => this.disposeIfIdle(room.id), DISPOSAL_MS);
-    }
-  }
-
-  /**
-   * Cleanup handoff for an ended (expired or terminated) session: every seat
-   * it owns is fully released — socket, owner, token, and credential — so a
-   * stale rejoin can never reclaim them. An emptied room arms idle disposal.
-   */
-  private releaseSessionSeats(playerId: string): void {
-    for (const room of this.rooms.values()) {
-      let released = 0;
-      for (const [seatIndex, owner] of room.owners.entries()) {
-        if (owner !== playerId) continue;
-        const socket = room.sockets[seatIndex];
-        if (socket) {
-          this.send(socket, { t: 'error', message: 'your session has ended' });
-          socket.close(SESSION_ENDED_CLOSE_CODE, 'session ended');
-          this.connections.delete(socket);
-        }
-        room.sockets[seatIndex] = undefined;
-        room.owners[seatIndex] = undefined;
-        room.tokens[seatIndex] = undefined;
-        room.credentials[seatIndex] = undefined;
-        released += 1;
-      }
-      if (released > 0) {
-        // Cleanup outcome (ticket 04): names the handoff points explicitly —
-        // Room seats release now; queue detachment happens when a queue
-        // exists. Not an implicit map deletion.
-        this.onSignal({
-          event: 'room_seats_released',
-          outcome: 'ok',
-          roomId: room.id,
-          seats: released,
-          handoffs: CLEANUP_HANDOFFS
-        });
-      }
-      if (released > 0 && room.sockets.every(s => s === undefined)) {
-        this.clock.setTimeout(() => this.disposeIfIdle(room.id), DISPOSAL_MS);
-      }
-    }
-  }
-
-  private disposeIfIdle(roomId: string): void {
-    const room = this.rooms.get(roomId);
-    if (!room || room.sockets.some(Boolean)) return;
-    // Process-local restart behavior (ticket 03): a disposed room is session
-    // loss, not durable recovery. Every session still owning a seat here is
-    // terminated explicitly, tombstoning it so resume reports the reason.
-    for (const credential of room.credentials) {
-      if (credential !== undefined) this.sessions.terminate(credential);
-    }
-    this.rooms.delete(roomId);
-    // Observable restart semantics (ticket 04): a disposed room is
-    // process-local loss. No durability or cross-process recovery is implied.
-    this.onSignal({ event: 'room_disposed', outcome: 'ok', roomId, handoffs: ['room_seat_release'] });
   }
 }

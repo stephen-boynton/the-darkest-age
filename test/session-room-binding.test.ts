@@ -1,263 +1,147 @@
-// Ticket 02: player sessions bound to Room ownership — headless socket-like
-// tests at the public runtime boundary. Room entry and seat-affecting
-// operations require a validated session; seat ownership is bound to the
-// session's playerId; reconnect rebinds the session to its existing seat and
-// replaces the old socket instead of creating a second binding or seat.
+// Player sessions bound to Room seats, and the battle ending back into the
+// lobby. Seat ownership follows the session's playerId: a disconnect holds
+// the seat for the grace window, a resume re-seats the new socket, and any
+// release mid-battle abandons it. Wire messages only.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RoomRuntime, type RoomSocket } from '../src/server/room-runtime.js';
-import { loadContentCatalog } from '../src/content/catalog.js';
-import type { ServerMsg } from '../src/net/protocol.js';
+import { BattleSession } from '../src/session/battle-session.js';
+import type { BattleState, CardDefinition } from '../src/rules/types.js';
+import { createRoom, FakeSocket, joinRoom, lobbyRuntime, player, readyAndStart } from './lobby-fixtures.js';
 
-const catalog = loadContentCatalog();
+const WINDOW = 5 * 60 * 1000;
 
-class FakeClock {
-  private next = 0;
-  private timers = new Map<number, { at: number; fn: () => void }>();
-  setTimeout(fn: () => void, ms: number): number {
-    const id = ++this.next;
-    this.timers.set(id, { at: ms, fn });
-    return id;
-  }
-  now(): number {
-    return 0;
-  }
-}
-
-class FakeSocket implements RoomSocket {
-  readonly sent: ServerMsg[] = [];
-  closeCode: number | null = null;
-  closed = false;
-  send(data: string): void {
-    this.sent.push(JSON.parse(data) as ServerMsg);
-  }
-  close(code: number): void {
-    this.closed = true;
-    this.closeCode = code;
-  }
-  of(type: ServerMsg['t']): ServerMsg[] {
-    return this.sent.filter(m => m.t === type);
-  }
-  last(type: ServerMsg['t']): ServerMsg {
-    const found = this.of(type);
-    assert.ok(found.length > 0, `socket received no ${type} message`);
-    return found.at(-1)!;
-  }
-}
-
-function runtime(clock: FakeClock): RoomRuntime {
-  let counter = 0;
-  return new RoomRuntime({
-    catalog,
-    clock,
-    seed: () => 1000 + ++counter,
-    token: () => `token-${++counter}-0000000000000000`
+/** A pvp battle one attack from over: combatant 1 has 3 hp and combatant 0 holds a lethal attack. */
+function oneHitFromVictory(): BattleSession {
+  const attack: CardDefinition = { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] } as CardDefinition;
+  const combatant = (i: number, hp: number): BattleState['combatants'][number] => ({
+    id: `c${i}`, name: `C${i}`, team: i, controller: 'human', alive: true,
+    hp, maxHp: 40, energy: 3, maxEnergy: 3, block: 0,
+    deck: ['attack'], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false
   });
+  const state: BattleState = {
+    phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
+    synergySlots: [null, null], combatants: [combatant(0, 40), combatant(1, 3)]
+  };
+  return new BattleSession(state, new Map([['attack', attack]]));
 }
 
-/** Establishes a session and returns its opaque credential. */
-function establish(rt: RoomRuntime, socket: FakeSocket): string {
-  rt.handleMessage(socket, { t: 'session_establish' });
-  const reply = socket.last('session_established') as Extract<ServerMsg, { t: 'session_established' }>;
-  return reply.credential;
+function pvpBattle(options: Parameters<typeof lobbyRuntime>[0] = {}) {
+  const harness = lobbyRuntime(options);
+  const host = player(harness.runtime, 'Ann');
+  const guest = player(harness.runtime, 'Bo');
+  const roomId = createRoom(harness.runtime, host.socket, 'pvp');
+  joinRoom(harness.runtime, guest.socket, roomId);
+  readyAndStart(harness.runtime, host.socket, guest.socket);
+  return { ...harness, host, guest, roomId };
 }
 
-function join(rt: RoomRuntime, socket: FakeSocket, roomId: string, mode: 'pve' | 'coop' | 'pvp', token?: string, credential?: string): void {
-  rt.handleMessage(socket, { t: 'join', roomId, mode, token, credential });
-}
+// --- disconnect and resume ---
 
-function assertType<T extends ServerMsg>(message: ServerMsg, t: T['t']): T {
-  assert.equal(message.t, t);
-  return message as T;
-}
-
-// --- Room entry requires a validated session ---
-
-test('a join without a session credential is rejected before any room mutation', () => {
-  const rt = runtime(new FakeClock());
-  const socket = new FakeSocket();
-  join(rt, socket, 'gate-room', 'pve');
-  const error = assertType<Extract<ServerMsg, { t: 'identity_error' }>>(socket.last('identity_error'), 'identity_error');
-  assert.equal(error.reason, 'no_session');
-  assert.equal(socket.of('joined').length, 0);
-
-  // Nothing was mutated: the first valid join still gets seat 0 of a fresh room.
-  const credential = establish(rt, socket);
-  join(rt, socket, 'gate-room', 'pve', undefined, credential);
-  assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(socket.last('joined'), 'joined').you, 0);
+test('a disconnect in the lobby holds the seat; resume re-seats the new socket with a snapshot', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann');
+  const guest = player(runtime, 'Bo');
+  const roomId = createRoom(runtime, host.socket, 'coop');
+  joinRoom(runtime, guest.socket, roomId);
+  runtime.handleMessage(guest.socket, { t: 'set_ready', ready: true });
+  runtime.disconnect(guest.socket);
+  const reloaded = new FakeSocket();
+  runtime.handleMessage(reloaded, { t: 'session_resume', credential: guest.credential });
+  assert.equal(reloaded.room.you, 1);
+  // Seat, deck, and ready survive the drop; everyone sees the seat connected again.
+  assert.deepEqual(host.socket.room.seats[1], { index: 1, name: 'Pyre', team: 0, controller: 'human', occupant: { displayName: 'Bo', connected: true }, deckId: 'coop_skirmish', ready: true });
+  assert.equal(reloaded.of('room_list').length, 0);
+  assert.equal(reloaded.of('update').length, 0);
 });
 
-test('a join with an unknown credential is rejected with an identity error', () => {
-  const rt = runtime(new FakeClock());
-  const socket = new FakeSocket();
-  establish(rt, socket);
-  join(rt, socket, 'unknown-cred', 'pve', undefined, 'not-a-real-credential-000000');
-  const error = assertType<Extract<ServerMsg, { t: 'identity_error' }>>(socket.last('identity_error'), 'identity_error');
-  assert.equal(error.reason, 'invalid_credential');
-  assert.equal(socket.of('joined').length, 0);
+test('resume during a battle re-seats the socket with the room snapshot and a no-event battle update', () => {
+  const { runtime, guest } = pvpBattle();
+  runtime.disconnect(guest.socket);
+  const reloaded = new FakeSocket();
+  runtime.handleMessage(reloaded, { t: 'session_resume', credential: guest.credential });
+  const kinds = reloaded.sent.map(m => m.t);
+  assert.deepEqual(kinds, ['session_resumed', 'room_state', 'update']);
+  assert.equal(reloaded.room.status, 'in_battle');
+  assert.deepEqual(reloaded.last('update').events, []);
 });
 
-test('a malformed credential shape is rejected without creating a room', () => {
-  const rt = runtime(new FakeClock());
-  const socket = new FakeSocket();
-  join(rt, socket, 'bad-shape', 'pve', undefined, '../../etc/passwd');
-  const error = assertType<Extract<ServerMsg, { t: 'identity_error' }>>(socket.last('identity_error'), 'identity_error');
-  assert.equal(error.reason, 'invalid_message');
-  // No room was created by the rejected attempt.
-  const credential = establish(rt, socket);
-  join(rt, socket, 'bad-shape', 'pve', undefined, credential);
-  assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(socket.last('joined'), 'joined').you, 0);
-});
-
-// --- Seat ownership bound to the session ---
-
-test('a session credential cannot claim another player\'s room seat', () => {
-  const rt = runtime(new FakeClock());
-  const alice = new FakeSocket();
-  const aliceCredential = establish(rt, alice);
-  join(rt, alice, 'claim-room', 'pve', undefined, aliceCredential);
-  const aliceJoined = assertType<Extract<ServerMsg, { t: 'joined' }>>(alice.last('joined'), 'joined');
-  rt.disconnect(alice);
-
-  // Mallory holds a valid session of her own but Alice's leaked reconnect token.
-  const mallory = new FakeSocket();
-  const malloryCredential = establish(rt, mallory);
-  join(rt, mallory, 'claim-room', 'pve', aliceJoined.token, malloryCredential);
-  assert.ok(mallory.last('error').t === 'error');
-  assert.equal(mallory.of('joined').length + mallory.of('update').length, 0, 'rejected attempt reveals no protected state');
-
-  // Alice's seat is untouched: she resumes her disconnected session, then
-  // reconnects with her own credential.
-  const aliceAgain = new FakeSocket();
-  rt.handleMessage(aliceAgain, { t: 'session_resume', credential: aliceCredential });
-  join(rt, aliceAgain, 'claim-room', 'pve', aliceJoined.token, aliceCredential);
-  assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(aliceAgain.last('joined'), 'joined').you, aliceJoined.you);
-});
-
-test('a started room still refuses tokenless joins even with a valid session', () => {
-  const rt = runtime(new FakeClock());
-  const a = new FakeSocket();
-  join(rt, a, 'started-room', 'pve', undefined, establish(rt, a));
-  assert.ok(a.last('update').t === 'update');
-
-  const stranger = new FakeSocket();
-  join(rt, stranger, 'started-room', 'pve', undefined, establish(rt, stranger));
-  assert.ok(stranger.last('error').t === 'error');
-  assert.equal(stranger.of('joined').length, 0);
-});
-
-test('a disconnected session must resume before it can rejoin or claim a seat', () => {
-  const rt = runtime(new FakeClock());
-  const first = new FakeSocket();
-  const credential = establish(rt, first);
-  join(rt, first, 'resume-gate', 'pve', undefined, credential);
-  const joined = assertType<Extract<ServerMsg, { t: 'joined' }>>(first.last('joined'), 'joined');
-  rt.disconnect(first);
-
-  // The disconnected session cannot claim a fresh seat in a new room, and
-  // cannot rejoin, without the sanctioned resume path.
-  const bypass = new FakeSocket();
-  join(rt, bypass, 'other-room', 'pve', undefined, credential);
-  const freshJoin = assertType<Extract<ServerMsg, { t: 'identity_error' }>>(bypass.last('identity_error'), 'identity_error');
-  assert.equal(freshJoin.reason, 'no_session');
-
-  const rejoin = new FakeSocket();
-  join(rt, rejoin, 'resume-gate', 'pve', joined.token, credential);
-  const gate = assertType<Extract<ServerMsg, { t: 'identity_error' }>>(rejoin.last('identity_error'), 'identity_error');
-  assert.equal(gate.reason, 'no_session');
-  assert.equal(rejoin.of('joined').length, 0);
-
-  // After resume the same credential rebinds the same seat.
-  rt.handleMessage(rejoin, { t: 'session_resume', credential });
-  join(rt, rejoin, 'resume-gate', 'pve', joined.token, credential);
-  assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(rejoin.last('joined'), 'joined').you, joined.you);
-});
-
-// --- Reconnect restores the same authoritative view ---
-
-test('disconnect, resume, and rejoin restore the same per-seat snapshot and permitted actions', () => {
-  const rt = runtime(new FakeClock());
-  const first = new FakeSocket();
-  const credential = establish(rt, first);
-  join(rt, first, 'restore-room', 'pve', undefined, credential);
-  const updateBefore = assertType<Extract<ServerMsg, { t: 'update' }>>(first.last('update'), 'update');
-
-  rt.disconnect(first);
-  const again = new FakeSocket();
-  rt.handleMessage(again, { t: 'session_resume', credential });
-  join(rt, again, 'restore-room', 'pve',
-    (first.last('joined') as Extract<ServerMsg, { t: 'joined' }>).token, credential);
-  const snapshot = assertType<Extract<ServerMsg, { t: 'update' }>>(again.last('update'), 'update');
-  assert.deepEqual(snapshot.view, updateBefore.view, 'same authoritative view restored');
-  assert.deepEqual(snapshot.validActions, updateBefore.validActions,
-    'the same permitted actions are restored');
-
-  // And the restored seat still acts through the same battle.
-  rt.handleMessage(again, { t: 'intent', seq: 1, intent: { kind: 'END_TURN' } });
-  assert.ok(again.last('update').t === 'update');
-});
-
-// --- Reconnect rebinds the session to its existing seat ---
-
-test('reconnect rebinds the session to the same seat and replaces the old socket', () => {
-  const rt = runtime(new FakeClock());
-  const first = new FakeSocket();
-  const credential = establish(rt, first);
-  join(rt, first, 'rebind-room', 'pve', undefined, credential);
-  const joined = assertType<Extract<ServerMsg, { t: 'joined' }>>(first.last('joined'), 'joined');
-  const viewBefore = assertType<Extract<ServerMsg, { t: 'update' }>>(first.last('update'), 'update').view;
-
-  // The stale socket is still open when the same session reconnects.
+test('resume on a new socket while the old one is open replaces it with close code 4000', () => {
+  const { runtime, host } = pvpBattle();
   const second = new FakeSocket();
-  establish(rt, second);
-  rt.handleMessage(second, { t: 'session_resume', credential });
-  assert.ok(second.last('session_resumed').t === 'session_resumed');
-  join(rt, second, 'rebind-room', 'pve', joined.token, credential);
-
-  assert.equal(first.closeCode, 4000, 'old socket replaced, not duplicated');
-  assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(second.last('joined'), 'joined').you, joined.you, 'same seat');
-  const snapshot = assertType<Extract<ServerMsg, { t: 'update' }>>(second.last('update'), 'update');
-  assert.deepEqual(snapshot.view, viewBefore, 'same authoritative view restored');
-  assert.equal(snapshot.events.length, 0, 'reconnect snapshot replays no events');
-
-  // The replaced socket lost its seat binding: it cannot act.
-  rt.handleMessage(first, { t: 'intent', seq: 1, intent: { kind: 'END_TURN' } });
-  assert.equal(first.of('rejected').length, 0);
-  assert.ok(first.last('error').t === 'error');
-
-  // No second seat exists: the new socket acts through the same battle.
-  rt.handleMessage(second, { t: 'intent', seq: 1, intent: { kind: 'END_TURN' } });
-  assert.ok(second.last('update').t === 'update');
+  runtime.handleMessage(second, { t: 'session_resume', credential: host.credential });
+  assert.equal(host.socket.closeCode, 4000);
+  runtime.handleMessage(second, { t: 'intent', seq: 1, intent: { kind: 'END_TURN' } });
+  assert.equal(second.last('update').ackSeq, 1);
+  // The replaced socket no longer plays the seat.
+  runtime.handleMessage(host.socket, { t: 'intent', seq: 2, intent: { kind: 'END_TURN' } });
+  assert.equal(host.socket.last('error').message, 'you are not seated in a room');
 });
 
-test('resume alone does not steal a live seat socket; rejoin performs the replacement', () => {
-  const rt = runtime(new FakeClock());
-  const seated = new FakeSocket();
-  const credential = establish(rt, seated);
-  join(rt, seated, 'live-seat', 'pve', undefined, credential);
-  const joined = assertType<Extract<ServerMsg, { t: 'joined' }>>(seated.last('joined'), 'joined');
-
-  const other = new FakeSocket();
-  rt.handleMessage(other, { t: 'session_resume', credential });
-  assert.equal(seated.closeCode, null, 'a bare resume never closes the seated socket');
-  assert.equal(seated.of('identity_error').length, 0);
-
-  // Rejoining from the resumed socket is the explicit replacement path.
-  join(rt, other, 'live-seat', 'pve', joined.token, credential);
-  assert.equal(seated.closeCode, 4000);
-  assert.equal(assertType<Extract<ServerMsg, { t: 'joined' }>>(other.last('joined'), 'joined').you, joined.you);
+test('a disconnected player whose grace window runs out loses the seat', () => {
+  const { runtime, clock } = lobbyRuntime();
+  const host = player(runtime, 'Ann');
+  const guest = player(runtime, 'Bo');
+  const roomId = createRoom(runtime, host.socket, 'coop');
+  joinRoom(runtime, guest.socket, roomId);
+  runtime.disconnect(guest.socket);
+  clock.advance(WINDOW - 1);
+  assert.notEqual(host.socket.room.seats[1]!.occupant, null);
+  clock.advance(1);
+  assert.equal(host.socket.room.seats[1]!.occupant, null);
 });
 
-test('rejoin with a valid token but an expired credential is rejected', () => {
-  const rt = runtime(new FakeClock());
-  const first = new FakeSocket();
-  join(rt, first, 'expire-room', 'pve', undefined, establish(rt, first));
-  const joined = assertType<Extract<ServerMsg, { t: 'joined' }>>(first.last('joined'), 'joined');
-  rt.disconnect(first);
+// --- battle end and rematch ---
 
-  const again = new FakeSocket();
-  join(rt, again, 'expire-room', 'pve', joined.token, 'not-a-real-credential-000000');
-  const error = assertType<Extract<ServerMsg, { t: 'identity_error' }>>(again.last('identity_error'), 'identity_error');
-  assert.equal(error.reason, 'invalid_credential');
-  assert.equal(again.of('joined').length, 0);
+test('a won battle sends the final update, then returns the room to its lobby with seats, decks, and a result', () => {
+  const { runtime, host, guest } = pvpBattle({ sessionFor: () => oneHitFromVictory() });
+  runtime.handleMessage(guest.socket, { t: 'select_deck', deckId: 'player_starter' });
+  host.socket.clear();
+  runtime.handleMessage(host.socket, { t: 'intent', seq: 1, intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 } });
+  assert.deepEqual(host.socket.sent.map(m => m.t), ['update', 'room_state']);
+  assert.ok((host.socket.last('update').events as { type: string }[]).some(e => e.type === 'BattleEnded'));
+  const room = host.socket.room;
+  assert.equal(room.status, 'lobby');
+  assert.deepEqual(room.lastResult, { kind: 'won', winnerTeam: 0 });
+  assert.deepEqual(room.seats.map(s => [s.occupant?.displayName, s.ready]), [['Ann', false], ['Bo', false]]);
+  // Lobby messages work again: a rematch is a ready and a start away, and start clears the result.
+  readyAndStart(runtime, host.socket, guest.socket);
+  assert.equal(host.socket.room.status, 'in_battle');
+  assert.equal(host.socket.room.lastResult, null);
+});
+
+test('a rematch\'s turn timer is not ended early by a timer left over from the previous battle', () => {
+  const { runtime, clock, host, guest } = pvpBattle({ sessionFor: () => oneHitFromVictory() });
+  clock.advance(30_000);
+  runtime.handleMessage(host.socket, { t: 'intent', seq: 1, intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 } });
+  readyAndStart(runtime, host.socket, guest.socket);
+  const updates = host.socket.of('update').length;
+  // The old battle's turn-1 timer fires here; the rematch's turn 1 is only 30 s old.
+  clock.advance(30_000);
+  assert.equal(host.socket.of('update').length, updates);
+  clock.advance(30_000);
+  assert.equal(host.socket.of('update').length, updates + 1);
+});
+
+// --- abandon ---
+
+test('leaving mid-battle abandons it: the others return to the lobby with no winner', () => {
+  const { runtime, host, guest } = pvpBattle();
+  runtime.handleMessage(guest.socket, { t: 'leave' });
+  const room = host.socket.room;
+  assert.equal(room.status, 'lobby');
+  assert.deepEqual(room.lastResult, { kind: 'abandoned' });
+  assert.equal(room.seats[1]!.occupant, null);
+  // The battle is gone: intents are refused.
+  runtime.handleMessage(host.socket, { t: 'intent', seq: 1, intent: { kind: 'END_TURN' } });
+  assert.equal(host.socket.last('error').message, 'the battle has not started');
+});
+
+test('a grace-window expiry mid-battle abandons it too', () => {
+  const { runtime, clock, host, guest } = pvpBattle();
+  runtime.disconnect(guest.socket);
+  assert.equal(host.socket.room.status, 'in_battle');
+  // The disconnected player's turns time out meanwhile; the battle only ends when the window does.
+  clock.advance(WINDOW);
+  assert.equal(host.socket.room.status, 'lobby');
+  assert.deepEqual(host.socket.room.lastResult, { kind: 'abandoned' });
 });

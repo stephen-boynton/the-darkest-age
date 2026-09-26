@@ -57,49 +57,37 @@ function isPortInUse(error: unknown): boolean {
  */
 /** Default client origin port (the Vite dev server serves the page on 5173). */
 export const DEFAULT_CLIENT_PORT = 5173;
-/** Default room id and mode used to auto-generate the shared test URLs. */
-export const DEFAULT_PLAYTEST_ROOM = 'playtest';
-export const DEFAULT_PLAYTEST_MODE = 'pve';
 
-export interface RoomEntryUrls {
-  /** URL a host copies for the local machine (loopback pointing at the same room). */
+export interface EntryUrls {
+  /** URL a host copies for the local machine (loopback). */
   hostUrl: string;
-  /** URL a host copies for a second device on the LAN (same room). */
+  /** URL a host copies for a second device on the LAN. */
   lanUrl: string;
 }
 
 /**
- * Build the two copy-paste room-entry URLs for the SAME room: one for the
- * host machine (localhost) and one for a second device on the LAN. Both point
- * at the same WebSocket server and carry the same room/mode query params, so a
- * tester can open the host URL on one device and the LAN URL on another and
- * land in the same room.
+ * Build the two copy-paste entry URLs into the lobby: one for the host
+ * machine (localhost) and one for a second device on the LAN. Both point at
+ * the same WebSocket server; players then create or join a room in the lobby.
  *
  * Pure: derives the LAN host from the effective WebSocket endpoint and never
- * inspects machine network state. Defaults are copy-paste usable; callers may
- * override client port, room id, and mode.
+ * inspects machine network state.
  */
-export function buildRoomEntryUrls(
-  endpoint: EndpointConfig,
-  options: { clientPort?: number; room?: string; mode?: string } = {}
-): RoomEntryUrls {
+export function buildEntryUrls(endpoint: EndpointConfig, options: { clientPort?: number } = {}): EntryUrls {
   const clientPort = options.clientPort ?? DEFAULT_CLIENT_PORT;
-  const room = options.room ?? DEFAULT_PLAYTEST_ROOM;
-  const mode = options.mode ?? DEFAULT_PLAYTEST_MODE;
   const lanHost = new URL(endpoint.wsUrl).hostname;
   const wsEndpoint = `ws://${lanHost}:${endpoint.port}${endpoint.wsPath}`;
-  const makeEntry = (host: string) =>
-    `http://${host}:${clientPort}/?server=${wsEndpoint}&room=${encodeURIComponent(room)}&mode=${encodeURIComponent(mode)}`;
+  const makeEntry = (host: string) => `http://${host}:${clientPort}/?server=${wsEndpoint}`;
   return {
     hostUrl: makeEntry('localhost'),
     lanUrl: makeEntry(lanHost)
   };
 }
 
-/** Line-formatted copy-paste block for the two room-entry URLs. */
-export function buildRoomEntryBanner(urls: RoomEntryUrls): string[] {
+/** Line-formatted copy-paste block for the two entry URLs. */
+export function buildEntryBanner(urls: EntryUrls): string[] {
   return [
-    'room entry URLs (same room — copy one per device):',
+    'lobby URLs (open one per device, then create or join a room):',
     `  host: ${urls.hostUrl}`,
     `  lan:  ${urls.lanUrl}`
   ];

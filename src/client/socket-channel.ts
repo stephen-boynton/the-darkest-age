@@ -1,6 +1,5 @@
 /**
- * Shared resilient socket channel (design-sweep ticket 01). Owns everything
- * that was duplicated between `BattleClient` and `PlayerSessionClient`:
+ * Resilient socket channel under the connection client. Owns
  * opening the socket via an injected `ClientSocketFactory`, wiring
  * `onopen`/`onmessage`/`onclose`, tracking whether the server has responded
  * on the current socket, parsing incoming frames behind a single try/catch,
@@ -51,7 +50,7 @@ export function noReconnectPolicy(): ReconnectPolicy {
   };
 }
 
-/** The capped-backoff schedule both `BattleClient` and `PlayerSessionClient` reconnect on. */
+/** The capped-backoff schedule the connection client reconnects on. */
 export const DEFAULT_RECONNECT_BASE_MS = 500;
 export const DEFAULT_RECONNECT_MAX_MS = 8000;
 
@@ -89,6 +88,8 @@ export interface SocketChannelOptions<TMsg> {
   onParseError: (raw: string) => void;
   /** The close-before-heard failure classification (reported once per outage). */
   onUnreachable: (failure: { kind: ConnectionFailureKind; message: string }) => void;
+  /** The live socket closed unexpectedly; a reconnect follows per the policy. */
+  onClose?: () => void;
 }
 
 export class SocketChannel<TMsg = unknown> {
@@ -119,6 +120,17 @@ export class SocketChannel<TMsg = unknown> {
   stop(): void {
     this.stopped = true;
     this.socket?.close();
+  }
+
+  /**
+   * Closes the live socket and opens a fresh one at once, e.g. to start a new
+   * session on a new connection. The replaced socket's late close is ignored.
+   */
+  reopen(): void {
+    const previous = this.socket;
+    this.stopped = false;
+    this.open();
+    previous?.close();
   }
 
   /** Whether a live socket is currently open. */
@@ -162,8 +174,11 @@ export class SocketChannel<TMsg = unknown> {
       this.options.onMessage(message);
     };
     socket.onclose = () => {
+      // A socket replaced by a newer open() closing late changes nothing.
+      if (id !== this.openId) return;
       this.socket = null;
       if (this.stopped) return;
+      this.options.onClose?.();
       if (!heardFromServer && !this.reportedFailure) {
         this.reportedFailure = true;
         void classifyEndpointFailure(this.options.httpProbe, this.options.serverUrl).then(failure =>

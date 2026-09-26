@@ -70,8 +70,8 @@ function establish(rt: RoomRuntime, socket: FakeSocket): { playerId: string; cre
   return { playerId: reply.playerId, credential: reply.credential };
 }
 
-function join(rt: RoomRuntime, socket: FakeSocket, roomId: string, credential: string, token?: string): void {
-  rt.handleMessage(socket, { t: 'join', roomId, mode: 'pve', credential, ...(token ? { token } : {}) });
+function seatInPve(rt: RoomRuntime, socket: FakeSocket): void {
+  rt.handleMessage(socket, { t: 'create_room', mode: 'pve' });
 }
 
 // --- lifecycle outcomes at the externally observable boundary ---
@@ -194,89 +194,48 @@ test('a stale close cannot release a seat that was rebound to a newer socket', (
   const rt = runtime(clock, { reconnectWindowMs: WINDOW });
   const first = new FakeSocket();
   const { credential } = establish(rt, first);
-  join(rt, first, 'stale-seat', credential);
-  const joined = first.last('joined') as Extract<ServerMsg, { t: 'joined' }>;
-  // Resume to a second socket and rebind the seat to it, then the stale
-  // first socket closes late.
+  seatInPve(rt, first);
+  rt.handleMessage(first, { t: 'set_ready', ready: true });
+  rt.handleMessage(first, { t: 'start' });
+  // Resume on a second socket re-seats it; then the stale first socket closes late.
   const second = new FakeSocket();
   rt.handleMessage(second, { t: 'session_resume', credential });
-  join(rt, second, 'stale-seat', credential, joined.token);
+  assert.equal(first.closeCode, 4000);
   rt.disconnect(first);
-  // The seat still works from the newer socket: an intent is applied and
-  // broadcast as an update, with no rejection and no error.
+  // The seat still plays from the newer socket.
   rt.handleMessage(second, { t: 'intent', seq: 1, intent: { kind: 'END_TURN' } });
-  assert.equal(second.of('rejected').length, 0);
-  assert.equal(second.of('error').length, 0);
-  // Rejoin snapshot + the intent's update; the intent update carries ackSeq 1.
-  const updates = second.of('update') as Array<Extract<ServerMsg, { t: 'update'; ackSeq: number | null }>>;
-  assert.equal(updates.length, 2);
+  assert.equal(second.of('rejected').length + second.of('error').length, 0);
+  const updates = second.of('update') as Array<Extract<ServerMsg, { t: 'update' }>>;
   assert.equal(updates.at(-1)!.ackSeq, 1);
 });
 
-test('an ended session cannot reclaim its released seat through a stale token', () => {
+test('an expired session\'s seat is released and a fresh session cannot claim it back by credential', () => {
   const clock = new FakeClock();
   const rt = runtime(clock, { reconnectWindowMs: WINDOW });
   const first = new FakeSocket();
   const { credential } = establish(rt, first);
-  join(rt, first, 'expire-seat', credential);
-  const joined = first.last('joined') as Extract<ServerMsg, { t: 'joined' }>;
+  seatInPve(rt, first);
   rt.disconnect(first);
   clock.advance(WINDOW);
-  // After expiry the seat is released: resume fails, and the stale token
-  // cannot reclaim the seat even with the (now invalid) credential.
   const second = new FakeSocket();
   rt.handleMessage(second, { t: 'session_resume', credential });
   assert.equal((second.last('identity_error') as Extract<ServerMsg, { t: 'identity_error' }>).reason, 'session_expired');
-  join(rt, second, 'expire-seat', credential, joined.token);
-  assert.equal(second.of('joined').length, 0);
-  // Both lifecycle requests fail explicitly: resume and the stale rejoin.
-  assert.equal(second.of('identity_error').length, 2);
+  // The lobby is closed to it until it establishes a new session.
+  rt.handleMessage(second, { t: 'set_ready', ready: true });
+  assert.equal((second.last('identity_error') as Extract<ServerMsg, { t: 'identity_error' }>).reason, 'no_session');
+  establish(rt, second);
+  assert.deepEqual((second.last('room_list') as Extract<ServerMsg, { t: 'room_list' }>).rooms, []);
 });
 
-test('expiry while the socket is still bound closes the socket and releases the seat', () => {
+test('expiry while the socket is still bound releases the seat and closes the socket', () => {
   const clock = new FakeClock();
   const rt = runtime(clock, { sessionLifetimeMs: WINDOW, reconnectWindowMs: WINDOW });
   const socket = new FakeSocket();
   const { credential } = establish(rt, socket);
-  join(rt, socket, 'live-expiry', credential);
+  seatInPve(rt, socket);
   clock.advance(WINDOW + 1);
-  // The bound socket learns explicitly: error message, then a session-ended close.
-  assert.equal(socket.of('error').length, 1);
   assert.equal(socket.closeCode, 4001);
   const reconnector = new FakeSocket();
   rt.handleMessage(reconnector, { t: 'session_resume', credential });
   assert.equal((reconnector.last('identity_error') as Extract<ServerMsg, { t: 'identity_error' }>).reason, 'session_expired');
-  join(rt, reconnector, 'live-expiry', credential);
-  assert.equal(reconnector.of('joined').length, 0, 'the released seat cannot be reclaimed without a token');
-});
-
-test('with equal window and disposal timers, reconnect-window expiry wins deterministically', () => {
-  const clock = new FakeClock();
-  const rt = runtime(clock, { reconnectWindowMs: WINDOW });
-  const socket = new FakeSocket();
-  const { credential } = establish(rt, socket);
-  join(rt, socket, 'disposal-room', credential);
-  // Disconnect arms the window timer first, disposal second; both land at
-  // 5 minutes, so expiry is ordered first and the tombstone reason is stable.
-  rt.disconnect(socket);
-  clock.advance(5 * 60 * 1000 + 1);
-  const reconnector = new FakeSocket();
-  rt.handleMessage(reconnector, { t: 'session_resume', credential });
-  assert.equal((reconnector.last('identity_error') as Extract<ServerMsg, { t: 'identity_error' }>).reason, 'session_expired');
-});
-
-test('the reconnect window outliving the disposal timer cannot resurrect a disposed room', () => {
-  const clock = new FakeClock();
-  const rt = runtime(clock, { reconnectWindowMs: 10 * 60 * 1000 });
-  const socket = new FakeSocket();
-  const { credential } = establish(rt, socket);
-  join(rt, socket, 'gone-room', credential);
-  const joined = socket.last('joined') as Extract<ServerMsg, { t: 'joined' }>;
-  rt.disconnect(socket);
-  clock.advance(5 * 60 * 1000 + 1); // disposal fires while the window is still open
-  const reconnector = new FakeSocket();
-  rt.handleMessage(reconnector, { t: 'session_resume', credential });
-  assert.equal((reconnector.last('identity_error') as Extract<ServerMsg, { t: 'identity_error' }>).reason, 'session_terminated');
-  join(rt, reconnector, 'gone-room', credential, joined.token);
-  assert.equal(reconnector.of('joined').length, 0);
 });

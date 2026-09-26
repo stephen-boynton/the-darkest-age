@@ -4,15 +4,15 @@
 
 **Blocked by:** 10 (Merged connection client), 11 (Server room lobby)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] New pure lobby-flow reducer maps server messages and UI events to screen states `naming`, `connecting`, `browsing`, `lobby`, `battle` (reconnecting/battle_over are added in tickets 15 and 17) and projects the view data the DOM renders; it imports only `net` types and content
-- [ ] With no saved name the screen is inert except the name chip; saving connects; the chip is editable while browsing and read-only while seated
-- [ ] Left rail lists every room live with host name, mode, and filled/needed pips; full or in-battle rooms are dimmed and unjoinable; one "New room" button per mode
-- [ ] Seat strip shows occupant, host crown, AI marker, connected state, and ready dot
-- [ ] Sticky footer: Leave (back to browsing), Ready/Unready toggle, host-only Start ▶ enabled only when every human seat is filled and ready
-- [ ] A lobby refusal shows a ~4 s toast with the server's reason in the footer and changes no other state
-- [ ] Konva stage is created once at boot and shown/hidden with `display:none`; the lobby DOM shows whenever the battle doesn't; the first `update` of a new battle resets battle screen, animator, turn deadline, and event log
-- [ ] Reloading a tab resumes the session and lands back in the lobby or battle
-- [ ] Tests: reducer transitions and every projected field with plain fixtures (no DOM/Konva); `client-bootstrap.test.ts` boots into the lobby with no room URL
-- [ ] `pnpm verify` passes
+- [x] New pure lobby-flow reducer maps server messages and UI events to screen states `naming`, `connecting`, `browsing`, `lobby`, `battle` (reconnecting/battle_over are added in tickets 15 and 17) and projects the view data the DOM renders; it imports only `net` types and content
+- [x] With no saved name the screen is inert except the name chip; saving connects; the chip is editable while browsing and read-only while seated
+- [x] Left rail lists every room live with host name, mode, and filled/needed pips; full or in-battle rooms are dimmed and unjoinable; one "New room" button per mode
+- [x] Seat strip shows occupant, host crown, AI marker, connected state, and ready dot
+- [x] Sticky footer: Leave (back to browsing), Ready/Unready toggle, host-only Start ▶ enabled only when every human seat is filled and ready
+- [x] A lobby refusal shows a ~4 s toast with the server's reason in the footer and changes no other state
+- [x] Konva stage is created once at boot and shown/hidden with `display:none`; the lobby DOM shows whenever the battle doesn't; the first `update` of a new battle resets battle screen, animator, turn deadline, and event log
+- [x] Reloading a tab resumes the session and lands back in the lobby or battle
+- [x] Tests: reducer transitions and every projected field with plain fixtures (no DOM/Konva); `client-bootstrap.test.ts` boots into the lobby with no room URL
+- [x] `pnpm verify` passes

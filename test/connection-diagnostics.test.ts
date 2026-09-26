@@ -1,6 +1,6 @@
 /**
  * Connection diagnostics (LAN playtest ticket 05). The client must
- * distinguish four failure classes with actionable, player-readable
+ * distinguish three failure classes with actionable, player-readable
  * messages that never expose sensitive server internals:
  *
  *   1. server-unavailable        — nothing answers at the address at all.
@@ -8,9 +8,6 @@
  *                                  the game server (wrong port/service).
  *   3. ws-endpoint-unavailable   — the game's HTTP page is up, but the
  *                                  WebSocket handshake fails.
- *   4. room-rejected             — transport is fine; the server refused
- *                                  the room join or identity at the
- *                                  application level.
  *
  * All tests use deterministic fixtures: no sleeping, no real network, no
  * real machines.
@@ -46,8 +43,6 @@ test('describeFailure messages are player-readable and name only the address', (
   assert.match(wsDown, /multiplayer connection/i);
   assert.match(wsDown, /server/i);
 
-  const rejected = describeFailure('room-rejected', 'room not found');
-  assert.match(rejected, /room not found/);
 });
 
 test('healthUrlFor maps a ws/wss endpoint onto the HTTP health path', () => {

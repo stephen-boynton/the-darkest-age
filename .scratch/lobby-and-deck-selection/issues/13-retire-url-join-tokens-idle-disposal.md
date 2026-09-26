@@ -4,12 +4,12 @@
 
 **Blocked by:** 12 (Client lobby screen)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Protocol: `join`, `joined`, `waiting`, and the `join.token` field removed
-- [ ] Server: reconnect tokens, the token generator's role in seats, `rejoin`, `validateJoinCredential`, and idle disposal (timer and its session termination) removed
-- [ ] Signals: `room_disposed`, `room_seats_released`, `ownership_conflict`, the `handoffs` field, `CLEANUP_HANDOFFS`, and `queue_detach` removed; `onLifecycleEnd` stays
-- [ ] Client: `readClientConfig`, `?room=` / `?mode=` params, `TokenStorage` and its key prefix, and the per-room join URL removed; `?server=` still works
-- [ ] Tests for all removed behaviour deleted or rewritten
-- [ ] `integrated-runtime.test.ts` rewritten to walk create → join → ready → start → win, keeping its architectural-boundary and replay checks
-- [ ] `pnpm verify` passes
+- [x] Protocol: `join`, `joined`, `waiting`, and the `join.token` field removed
+- [x] Server: reconnect tokens, the token generator's role in seats, `rejoin`, `validateJoinCredential`, and idle disposal (timer and its session termination) removed
+- [x] Signals: `room_disposed`, `room_seats_released`, `ownership_conflict`, the `handoffs` field, `CLEANUP_HANDOFFS`, and `queue_detach` removed; `onLifecycleEnd` stays
+- [x] Client: `readClientConfig`, `?room=` / `?mode=` params, `TokenStorage` and its key prefix, and the per-room join URL removed; `?server=` still works
+- [x] Tests for all removed behaviour deleted or rewritten
+- [x] `integrated-runtime.test.ts` rewritten to walk create → join → ready → start → win, keeping its architectural-boundary and replay checks
+- [x] `pnpm verify` passes

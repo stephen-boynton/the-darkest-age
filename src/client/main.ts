@@ -1,59 +1,67 @@
 /**
- * Client bootstrap (presentation only). BattleClient (ticket 04) owns the
- * WebSocket connection, reconnect identity, and intent loop; the battle
- * screen (ticket 06) renders server-provided authoritative views into the
- * full-window canvas presentation and turns user input into intents. The
- * event-batch animator (ticket 05) drives presentation locking and ordered
- * event playback; committed board state changes only when a batch finishes.
+ * Client bootstrap (presentation only). The connection client owns the one
+ * WebSocket (Player session, lobby, and battle traffic); the lobby flow
+ * reducer turns its messages and the player's clicks into the current
+ * screen; the DOM lobby and the Konva battle screen render it. The Konva
+ * stage is created once and shown or hidden; the lobby DOM shows whenever the
+ * battle doesn't.
+ *
+ * The event-batch animator drives presentation locking and ordered event
+ * playback; committed board state changes only when a batch finishes.
  */
-import { readClientConfig, deriveServerUrl, BattleClient, type BattleClientState, type ClientSocket } from './battle-client.js';
-import { PlayerSessionClient, type PlayerSessionState } from './player-session-client.js';
+import { ConnectionClient, deriveServerUrl, type ConnectionEvent } from './connection-client.js';
+import type { ClientSocket } from './socket-channel.js';
 import { healthUrlFor, probeGameHealth } from './connection-diagnostics.js';
 import { EventBatchAnimator } from './event-batch-animator.js';
 import { createBattleScreen } from './battle-screen.js';
 import { createKonvaBattleStage } from './battle-stage.js';
+import { initialLobbyFlow, lobbyFlow, projectLobbyView, TOAST_MS, type LobbyFlowEvent, type LobbyFlowState } from './lobby-flow.js';
+import { createLobbyDom } from './lobby-view.js';
 import { loadContentCatalog } from '../content/catalog.js';
+import type { ServerMsg } from '../net/protocol.js';
 import type { ValidAction } from '../rules/types.js';
+import type { BattleView } from '../session/battle-session.js';
+
+const DISPLAY_NAME_KEY = 'darkest-age:display-name';
+const LEAVE_CONFIRM = 'Leave? This ends the battle for everyone.';
+
+// Content is shared server+client code: card names, costs, effect summaries,
+// and the canonical decks the gallery shows, for rendering only.
+const catalog = loadContentCatalog();
+const cards = new Map(catalog.cards.map(card => [card.id, card]));
 
 // Konva stage: fills the window, drawing the whole battle screen at a fixed
-// logical resolution scaled to fit.
+// logical resolution scaled to fit. Hidden until a battle shows.
 const stageContainer = document.createElement('div');
 stageContainer.id = 'battle-stage';
+stageContainer.style.display = 'none';
 document.body.append(stageContainer);
 const stage = createKonvaBattleStage(stageContainer, window);
 
-// Status line: connection/lifecycle state surfaced for the player, kept as
-// DOM over the canvas.
-const statusLine = document.createElement('p');
-statusLine.id = 'connection-status';
-
-// Content is shared server+client code: card names, costs, and effect
-// summaries for rendering only.
-const cardCatalog = loadContentCatalog();
-const cards = new Map(cardCatalog.cards.map(card => [card.id, card]));
-
-// Battle screen (ticket 06): the whole presentation — turn header, combatant
-// panels, center play area, synergy strip, hand with targeting, end turn, and
-// event log — drawn on the stage. Every player intent leaves through the
-// BattleClient.
 const screen = createBattleScreen({
   stage,
   cards,
-  onIntent: intent => { client.submitIntent(intent); }
+  onIntent: intent => { connection.submitIntent(intent); },
+  onLeave: () => {
+    if (!window.confirm(LEAVE_CONFIRM)) return;
+    connection.send({ t: 'leave' });
+    animator.reset();
+    dispatch({ type: 'left' });
+  },
+  onReturnToLobby: () => dispatch({ type: 'return_to_lobby' })
 });
-document.body.append(statusLine);
 
-// Event-batch animator (ticket 05): authoritative updates containing events
-// play their events in order with fixed pacing; the view commits only after
-// the final event finishes, and input stays locked while a batch animates.
-// Empty updates (e.g. reconnect snapshots) commit immediately with no fake
-// animation. The animator is pure presentation: it never mutates battle state.
+// Event-batch animator: authoritative updates containing events play their
+// events in order with fixed pacing; the view commits only after the final
+// event finishes, and input stays locked while a batch animates. Empty
+// updates (e.g. resume snapshots) commit immediately with no fake animation.
 // Each event's feedback tweens (battle-stage.ts) finish inside this window.
 const EVENT_MS = 600;
-let activeState: Extract<BattleClientState, { status: 'active' }> | null = null;
-let lastSeenView: unknown = null;
+/** The latest authoritative update, committed when the animator reaches it. */
+let latest: { view: BattleView; validActions: ValidAction[]; turnMsRemaining: number | null } | null = null;
 /** Wall-clock deadline for the active human turn, if the server sent one. */
 let turnDeadline: number | null = null;
+let animating = false;
 
 function noteTurnTime(msRemaining: number | null): void {
   turnDeadline = msRemaining === null ? null : performance.now() + msRemaining;
@@ -69,61 +77,47 @@ const animator = new EventBatchAnimator({
   perEventMs: EVENT_MS,
   onEventPlayed: played => screen.showEvent(played),
   onCommit: commit => {
-    if (activeState && commit.view === activeState.view) {
-      noteTurnTime(activeState.turnMsRemaining);
-      screen.commit(activeState.view, activeState.validActions as ValidAction[], activeState.turnMsRemaining, activeState.seat);
+    if (latest && commit.view === latest.view && flow.room) {
+      noteTurnTime(latest.turnMsRemaining);
+      screen.commit(latest.view, latest.validActions, latest.turnMsRemaining, flow.room.you);
     }
   },
-  onLockChange: locked => screen.setLocked(locked)
+  onLockChange: locked => {
+    animating = locked;
+    applyBattleLock();
+    // A won battle's banner waits for its final batch to finish playing.
+    if (!locked) showPendingBanner();
+  }
 });
 
-// Declared before the module top-level `clientConnect()` call below: the
-// assignment inside clientConnect() runs during module evaluation, so this
-// binding must already be initialized (temporal-dead-zone regression).
-let client!: BattleClient;
-/** Last surfaced endpoint diagnostic (ticket 05): stays visible across the
- *  reconnect loop's transient 'connecting' states until recovery or error. */
-let lastDiagnostic: string | null = null;
+// --- connection ---
 
-// Player session (ticket 01): establish/resume the server-owned identity
-// alongside battle entry. The credential is retained in memory for the
-// current client lifetime; an identity failure returns to identity setup.
-// The battle join presents that credential so the server binds seats to the
-// session (ticket 02).
-// One derivation (ticket 04): both the session client and the battle client
-// resolve the WebSocket endpoint from the served page origin (or the ?server
-// override), never a hardcoded localhost.
 const serverUrl = deriveServerUrl(window.location.search, window.location.origin);
-
-const sessionClient = new PlayerSessionClient({
+const connection = new ConnectionClient({
   serverUrl,
   socketFactory: createWebSocketAdapter,
-  // Ticket 05: classify transport failures by probing the server's HTTP
-  // health endpoint (ticket 02) — server unavailable vs not-the-game vs
-  // WebSocket-only — and surface actionable, internals-free messages.
-  httpProbe: makeHttpProbe(serverUrl),
-  onStateChange: state => renderSession(state)
+  clock: { schedule: (fn, delayMs) => { window.setTimeout(fn, delayMs); } },
+  storage: window.sessionStorage,
+  displayName: () => flow.displayName,
+  // Classifies transport failures by probing the server's HTTP health
+  // endpoint: server unavailable vs not-the-game vs WebSocket-only.
+  httpProbe: () => probeGameHealth(async url => {
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    return { status: res.status, body: await res.text() };
+  }, healthUrlFor(serverUrl)),
+  onEvent: onConnectionEvent
 });
-sessionClient.establish();
 
-function renderSession(state: PlayerSessionState): void {
-  // Identity state shares the status line only when it needs player action;
-  // established sessions continue silently into the battle flow. The
-  // recovery hint names the path (ticket 04): identity failures return to
-  // identity setup, never touching Room or battle error handling.
-  if (state.status === 'identity-error') {
-    statusLine.textContent =
-      state.recovery === 'establish'
-        ? `Identity error (${state.reason}): ${state.message} — establishing a new session`
-        : `Identity error (${state.reason}): ${state.message}`;
+function onConnectionEvent(event: ConnectionEvent): void {
+  switch (event.kind) {
+    case 'connecting': return;
+    case 'dropped': dispatch({ type: 'transport_dropped' }); return;
+    case 'unreachable': dispatch({ type: 'transport_unreachable', message: event.message }); return;
+    case 'message': onServerMessage(event.message); return;
   }
-  // Ticket 05: endpoint failures show the classified, actionable message.
-  if (state.status === 'connection-failed') statusLine.textContent = state.message;
 }
 
-/** Maps the browser WebSocket onto the ClientSocket surface the clients drive.
- *  Every handler property forwards so client handlers fire in the browser,
- *  not just in tests. Shared by the session and battle clients. */
+/** Maps the browser WebSocket onto the ClientSocket surface the connection drives. */
 function createWebSocketAdapter(url: string): ClientSocket {
   const socket = new WebSocket(url);
   return {
@@ -138,77 +132,129 @@ function createWebSocketAdapter(url: string): ClientSocket {
   };
 }
 
-/** Builds the HTTP health probe (ticket 05) for one server endpoint.
- *  The probe result classifies endpoint failures for the connection
- *  diagnostics; it carries no server internals, only reachability. */
-function makeHttpProbe(serverUrl: string): () => Promise<{ reachable: boolean; gameHealth: boolean }> {
-  const healthUrl = healthUrlFor(serverUrl);
-  return () =>
-    probeGameHealth(
-      async url => {
-        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-        return { status: res.status, body: await res.text() };
-      },
-      healthUrl
-    );
+// --- the lobby flow ---
+
+let flow: LobbyFlowState = initialLobbyFlow(readSavedName());
+/** A battle's first update resets the battle screen. */
+let freshBattle = false;
+/** The end banner, waiting for the final batch to finish animating. */
+let pendingBanner: { title: string; detail: string } | null = null;
+
+const lobby = createLobbyDom(document.body, {
+  saveName: name => {
+    const renaming = flow.screen === 'browsing';
+    saveName(name);
+    dispatch({ type: 'name_saved', name });
+    if (renaming) connection.renewSession();
+    else connection.connect();
+  },
+  createRoom: mode => { connection.send({ t: 'create_room', mode }); },
+  joinRoom: roomId => { connection.send({ t: 'join_room', roomId }); },
+  leave: () => {
+    connection.send({ t: 'leave' });
+    dispatch({ type: 'left' });
+  },
+  setReady: ready => { connection.send({ t: 'set_ready', ready }); },
+  start: () => { connection.send({ t: 'start' }); },
+  pickSeat: seat => dispatch({ type: 'pick_seat', seat }),
+  pickDeck: deckId => {
+    const room = flow.room;
+    const seat = projectLobbyView(flow, catalog.decks).gallery?.seat;
+    if (!room || seat === undefined) return;
+    connection.send(seat === room.you ? { t: 'select_deck', deckId } : { t: 'set_ai_deck', seat, deckId });
+  },
+  dismissResult: () => dispatch({ type: 'dismiss_result' }),
+  dismissNotice: () => dispatch({ type: 'dismiss_notice' })
+});
+
+function onServerMessage(message: ServerMsg): void {
+  const before = flow;
+  dispatch({ type: 'server', message });
+  if (message.t === 'room_state' && flow.screen === 'battle' && before.screen !== 'battle' && !(before.screen === 'reconnecting' && before.beforeDrop === 'battle')) {
+    freshBattle = true;
+  }
+  if (message.t === 'update' && (flow.screen === 'battle' || flow.screen === 'reconnecting')) {
+    playUpdate(message);
+  }
+  if (flow.screen === 'battle_over' && before.screen !== 'battle_over') endBattle();
 }
 
-clientConnect();
-
-function clientConnect(): void {
-  const config = readClientConfig(window.location.search, window.location.origin);
-  client = new BattleClient({
-    config,
-    storage: window.localStorage,
-    clock: { schedule: (fn, delayMs) => window.setTimeout(fn, delayMs) },
-    socketFactory: createWebSocketAdapter,
-    httpProbe: makeHttpProbe(config.serverUrl),
-    onStateChange: state => render(state),
-    credential: () => sessionClient.currentCredential()
-  });
-  client.connect();
+/** Feeds one authoritative update to the animator; a new battle's first one resets the screen. */
+function playUpdate(update: Extract<ServerMsg, { t: 'update' }>): void {
+  if (freshBattle) {
+    freshBattle = false;
+    animator.reset();
+    screen.reset();
+    turnDeadline = null;
+    pendingBanner = null;
+  }
+  latest = { view: update.view as BattleView, validActions: update.validActions as ValidAction[], turnMsRemaining: update.turnMsRemaining };
+  animator.applyUpdate({ events: update.events, view: update.view, validActions: update.validActions, ackSeq: update.ackSeq, turnMsRemaining: update.turnMsRemaining });
 }
 
-/** Renders one client-state commit. The view arrives ready-made from the
- *  server: this is pure projection, never battle computation. */
-function render(state: BattleClientState): void {
-  // Ticket 05: once an endpoint diagnostic is showing, keep it visible while
-  // the reconnect loop flips through 'connecting' states — the diagnostic
-  // clears only when the connection actually succeeds (joined/active) or an
-  // application-level error replaces it.
-  if (state.status === 'unreachable') lastDiagnostic = state.message;
-  if (state.status === 'joined' || state.status === 'error') lastDiagnostic = null;
-  statusLine.textContent = lastDiagnostic && state.status === 'connecting' ? lastDiagnostic : describe(state);
-  if (state.status !== 'active') {
-    activeState = null;
-    if (state.status === 'error' || state.status === 'connecting') animator.reset();
+/** The battle ended: hold the final board behind the end banner. */
+function endBattle(): void {
+  turnDeadline = null;
+  const banner = projectLobbyView(flow, catalog.decks).banner;
+  if (!banner) return;
+  if (banner.abandoned) {
+    // An abandon arrives over a live board: stop playback at once.
+    animator.reset();
+    screen.showEndBanner(banner);
     return;
   }
-  activeState = state;
-  if (state.view !== lastSeenView) {
-    // Fresh authoritative update: feed it to the animator. Rejection
-    // re-renders reuse the same view reference and skip playback.
-    lastSeenView = state.view;
-    animator.applyUpdate({
-      events: state.events,
-      view: state.view,
-      validActions: state.validActions,
-      ackSeq: state.ackSeq,
-      turnMsRemaining: state.turnMsRemaining
-    });
-  } else {
-    noteTurnTime(state.turnMsRemaining);
-    screen.commit(state.view, state.validActions as ValidAction[], state.turnMsRemaining, state.seat);
+  pendingBanner = banner;
+  if (!animating) showPendingBanner();
+}
+
+function showPendingBanner(): void {
+  if (!pendingBanner || flow.screen !== 'battle_over') return;
+  screen.showEndBanner(pendingBanner);
+  pendingBanner = null;
+}
+
+/** Battle input also locks while the connection is down. */
+function applyBattleLock(): void {
+  screen.setLocked(animating || flow.screen === 'reconnecting');
+}
+
+let toastTimer: number | null = null;
+
+function dispatch(event: LobbyFlowEvent): void {
+  const previousToast = flow.toast;
+  flow = lobbyFlow(flow, event);
+  if (flow.toast && flow.toast !== previousToast) {
+    const id = flow.toast.id;
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => dispatch({ type: 'toast_expired', id }), TOAST_MS);
+  }
+  render();
+}
+
+function render(): void {
+  const battleScreens = new Set(['battle', 'battle_over']);
+  const showBattle = battleScreens.has(flow.screen) || (flow.screen === 'reconnecting' && battleScreens.has(flow.beforeDrop ?? ''));
+  stageContainer.style.display = showBattle ? '' : 'none';
+  if (!showBattle) turnDeadline = null;
+  applyBattleLock();
+  lobby.render(projectLobbyView(flow, catalog.decks), !showBattle);
+}
+
+function readSavedName(): string | null {
+  try {
+    return window.localStorage.getItem(DISPLAY_NAME_KEY);
+  } catch {
+    return null;
   }
 }
 
-function describe(state: BattleClientState): string {
-  switch (state.status) {
-    case 'connecting': return 'Connecting…';
-    case 'joined': return `Seated as combatant ${state.seat}`;
-    case 'waiting': return `Waiting for players (${state.seats.filled}/${state.seats.needed})`;
-    case 'active': return state.view.winnerTeam !== null ? 'Battle over' : `Turn ${state.view.turnNumber}`;
-    case 'error': return `Error: ${state.message}`;
-    case 'unreachable': return state.message;
+function saveName(name: string): void {
+  try {
+    window.localStorage.setItem(DISPLAY_NAME_KEY, name);
+  } catch {
+    // Storage unavailable: the name lasts for this page only.
   }
 }
+
+render();
+if (flow.screen === 'connecting') connection.connect();

@@ -1,6 +1,6 @@
 // Design-sweep ticket 01: the shared resilient socket channel, tested at its
 // own public interface (SocketChannel, reconnect policies). Same FakeSocket +
-// FakeClock harness pattern as test/battle-client.test.ts, kept deterministic
+// FakeClock harness pattern as test/connection-client.test.ts, kept deterministic
 // by injecting the socket factory and clock.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -31,7 +31,7 @@ interface Harness {
   reconnect(): RecordedSocket;
 }
 
-function makeHarness(overrides: { reconnectPolicy?: ReconnectPolicy; httpProbe?: () => Promise<HttpProbeResult> } = {}): Harness {
+function makeHarness(overrides: { reconnectPolicy?: ReconnectPolicy; httpProbe?: () => Promise<HttpProbeResult>; onClose?: () => void } = {}): Harness {
   const sockets: RecordedSocket[] = [];
   const clock = new FakeClock();
   let opens = 0;
@@ -53,9 +53,10 @@ function makeHarness(overrides: { reconnectPolicy?: ReconnectPolicy; httpProbe?:
       return socket;
     },
     clock,
-    joinUrl: () => 'ws://test:8787/room/room-1',
+    joinUrl: () => 'ws://test:8787',
     serverUrl: 'ws://test:8787',
     ...(overrides.httpProbe ? { httpProbe: overrides.httpProbe } : {}),
+    ...(overrides.onClose ? { onClose: overrides.onClose } : {}),
     reconnectPolicy: overrides.reconnectPolicy ?? cappedBackoffPolicy(500, 8000),
     onConnecting: () => { opens++; },
     onOpen: socket => socket.send(JSON.stringify({ t: 'join' })),
@@ -90,7 +91,7 @@ test('connect opens a socket at the joinUrl and fires onConnecting before creati
   const h = makeHarness();
   h.channel.connect();
   assert.equal(h.sockets.length, 1);
-  assert.equal(h.sockets[0]!.url, 'ws://test:8787/room/room-1');
+  assert.equal(h.sockets[0]!.url, 'ws://test:8787');
   assert.equal(h.opens, 1);
 });
 
@@ -119,9 +120,8 @@ test('send returns false with no live socket, true once a socket exists', () => 
   const h = makeHarness();
   assert.equal(h.channel.send('x'), false);
   h.channel.connect();
-  // The channel field is populated as soon as the socket is created, matching
-  // the prior BattleClient behavior of not waiting on the transport's own
-  // open event before allowing sends.
+  // The channel field is populated as soon as the socket is created, without
+  // waiting on the transport's own open event before allowing sends.
   assert.equal(h.channel.connected, true);
   h.sockets[0]!.onopen?.(null);
   assert.equal(h.channel.send(JSON.stringify({ t: 'intent' })), true);
@@ -250,7 +250,7 @@ test('an explicit connect() while a reconnect is pending opens fresh without the
   assert.equal(h.clock.timers.length, 1);
   assert.equal(h.sockets.length, 1);
 
-  // A caller (e.g. PlayerSessionClient.establish()) reconnects explicitly
+  // A caller reconnects explicitly
   // before the backoff timer fires.
   h.channel.connect();
   assert.equal(h.sockets.length, 2, 'connect() opens a fresh socket immediately');
@@ -259,4 +259,33 @@ test('an explicit connect() while a reconnect is pending opens fresh without the
   // open a third, redundant socket.
   for (const timer of [...h.clock.timers]) timer.fn();
   assert.equal(h.sockets.length, 2, 'the superseded reconnect timer opened no extra socket');
+});
+
+test('reopen() replaces the live socket, and the old socket closing late changes nothing', async () => {
+  const closes: number[] = [];
+  const h = makeHarness({ onClose: () => closes.push(1) });
+  h.channel.connect();
+  const first = h.sockets[0]!;
+  first.onopen?.(null);
+  h.channel.reopen();
+  assert.equal(h.sockets.length, 2, 'a fresh socket opens at once');
+  const second = h.sockets[1]!;
+  second.onopen?.(null);
+  // The replaced socket's close arrives afterwards: no reconnect, no drop.
+  first.onclose?.({ code: 1000 });
+  await Promise.resolve();
+  assert.equal(h.clock.timers.length, 0);
+  assert.equal(closes.length, 0);
+  assert.equal(h.channel.send('x'), true, 'the fresh socket is still live');
+});
+
+test('onClose reports a live socket dropping, before the reconnect is scheduled', async () => {
+  const closes: number[] = [];
+  const h = makeHarness({ onClose: () => closes.push(h.clock.timers.length) });
+  h.channel.connect();
+  const socket = h.sockets[0]!;
+  socket.onopen?.(null);
+  socket.onclose?.({ code: 1006 });
+  assert.deepEqual(closes, [0]);
+  h.channel.stop();
 });
