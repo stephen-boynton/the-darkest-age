@@ -73,14 +73,14 @@ export interface SocketChannelOptions<TMsg> {
   socketFactory: ClientSocketFactory;
   clock: ClientClock;
   /** Computed fresh on every open attempt (initial connect and each reconnect). */
-  joinUrl: () => string;
+  endpointUrl: () => string;
   /** The address used to classify a close-before-heard failure. */
   serverUrl: string;
   httpProbe?: () => Promise<HttpProbeResult>;
   reconnectPolicy: ReconnectPolicy;
   /** Fired at the start of every open attempt, before the socket is created. */
   onConnecting?: () => void;
-  /** The caller's handshake: send the join/establish message on the raw socket. */
+  /** The caller's handshake: send the establish/resume message on the raw socket. */
   onOpen: (socket: ClientSocket) => void;
   /** One successfully parsed frame. */
   onMessage: (message: TMsg) => void;
@@ -158,7 +158,7 @@ export class SocketChannel<TMsg = unknown> {
   private open(): void {
     const id = ++this.openId;
     this.options.onConnecting?.();
-    const socket = this.options.socketFactory(this.options.joinUrl());
+    const socket = this.options.socketFactory(this.options.endpointUrl());
     this.socket = socket;
     let heardFromServer = false;
     socket.onopen = () => this.options.onOpen(socket);

@@ -146,11 +146,18 @@ for (const reason of ['session_expired', 'session_terminated', 'invalid_credenti
   });
 }
 
-test('a malformed-message identity error is not a lost session: the credential stays', () => {
-  const h = harness({ storedCredential: CREDENTIAL });
+test('a stored credential the server calls malformed is dropped for a fresh session', () => {
+  const h = harness({ storedCredential: 'corrupted' });
+  const socket = h.open();
+  socket.receive({ t: 'identity_error', reason: 'invalid_message', message: 'invalid credential shape' });
+  assert.equal(h.storage.getItem(CREDENTIAL_KEY), null);
+  assert.deepEqual(socket.sent.at(-1), { t: 'session_establish', displayName: 'Ann' });
+});
+
+test('a malformed-message error with no stored credential does not loop re-establishing', () => {
+  const h = harness();
   const socket = h.open();
   socket.receive({ t: 'identity_error', reason: 'invalid_message', message: 'bad' });
-  assert.equal(h.storage.getItem(CREDENTIAL_KEY), CREDENTIAL);
   assert.equal(socket.sent.length, 1);
 });
 

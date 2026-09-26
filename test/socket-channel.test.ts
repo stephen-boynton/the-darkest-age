@@ -53,7 +53,7 @@ function makeHarness(overrides: { reconnectPolicy?: ReconnectPolicy; httpProbe?:
       return socket;
     },
     clock,
-    joinUrl: () => 'ws://test:8787',
+    endpointUrl: () => 'ws://test:8787',
     serverUrl: 'ws://test:8787',
     ...(overrides.httpProbe ? { httpProbe: overrides.httpProbe } : {}),
     ...(overrides.onClose ? { onClose: overrides.onClose } : {}),
@@ -87,7 +87,7 @@ function receive(socket: RecordedSocket, data: string): void {
 
 // --- basic open/message wiring ---
 
-test('connect opens a socket at the joinUrl and fires onConnecting before creating it', () => {
+test('connect opens a socket at the endpointUrl and fires onConnecting before creating it', () => {
   const h = makeHarness();
   h.channel.connect();
   assert.equal(h.sockets.length, 1);

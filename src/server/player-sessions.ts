@@ -11,6 +11,7 @@
 // storage. `newCredential` is the explicit replacement point for stronger
 // authentication later.
 import type { Clock, RoomSocket } from './room-runtime.js';
+import type { Mode } from '../rules/types.js';
 
 /** Lifecycle states of one player session on the server. */
 export type PlayerSessionState = 'active' | 'disconnected';
@@ -77,7 +78,7 @@ export interface OwnershipSignal {
   /** For room-scoped signals: the server-generated room id (not secret). */
   roomId?: string;
   /** For room_created: the room's locked mode. */
-  mode?: string;
+  mode?: Mode;
   /** For seat_claimed / seat_released / host_passed: the combatant index. */
   seat?: number;
   /** For battle_ended: how the battle ended. */

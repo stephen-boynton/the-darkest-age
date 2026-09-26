@@ -128,11 +128,9 @@ function onServer(state: LobbyFlowState, message: ServerMsg): LobbyFlowState {
       return typeof turn === 'number' ? { ...state, battleTurn: turn } : state;
     }
     case 'error':
-      return { ...state, toast: { id: (state.toast?.id ?? 0) + 1, message: message.message } };
+      return withToast(state, message.message);
     case 'identity_error':
-      if (message.reason === 'invalid_message') {
-        return { ...state, toast: { id: (state.toast?.id ?? 0) + 1, message: message.message } };
-      }
+      if (message.reason === 'invalid_message') return withToast(state, message.message);
       // The connection establishes a fresh session; the list that follows lands us browsing.
       return { ...state, screen: 'connecting', room: null, gallerySeat: null, beforeDrop: null, heldResult: null, showResultStrip: false, notice: SESSION_ENDED_NOTICE };
     case 'rejected':
@@ -140,8 +138,15 @@ function onServer(state: LobbyFlowState, message: ServerMsg): LobbyFlowState {
   }
 }
 
+/** A refusal's toast, replacing any showing one; nothing else changes. */
+function withToast(state: LobbyFlowState, message: string): LobbyFlowState {
+  return { ...state, toast: { id: (state.toast?.id ?? 0) + 1, message } };
+}
+
 function onRoomState(state: LobbyFlowState, room: RoomStateMsg): LobbyFlowState {
   if (state.screen === 'battle_over') return { ...state, room };
+  // A drop while holding the end banner resumes to it, whatever changed meanwhile.
+  if (state.screen === 'reconnecting' && state.beforeDrop === 'battle_over') return { ...state, room, screen: 'battle_over', beforeDrop: null };
   const wasBattle = state.screen === 'battle' || (state.screen === 'reconnecting' && state.beforeDrop === 'battle');
   if (room.status === 'in_battle') {
     const fresh = !wasBattle;
@@ -215,7 +220,7 @@ export interface LobbyView {
   /** The connecting or reconnecting overlay. */
   overlay: { message: string; diagnostic: string | null } | null;
   /** The end banner over the held battle board. */
-  banner: { title: string; detail: string; abandoned: boolean } | null;
+  banner: EndBannerView | null;
 }
 
 type DeckCatalog = ReadonlyMap<string, CanonicalDeck>;
@@ -335,6 +340,13 @@ function startButton(state: LobbyFlowState, room: RoomStateMsg | null): LobbyVie
   if (!room || state.screen !== 'lobby' || !isHost(room)) return { visible: false, enabled: false };
   const humans = room.seats.filter(seat => seat.controller === 'human');
   return { visible: true, enabled: humans.every(seat => seat.occupant && seat.ready) };
+}
+
+/** The end banner's content, shared with the battle screen that draws it. */
+export interface EndBannerView {
+  title: string;
+  detail: string;
+  abandoned: boolean;
 }
 
 /** Victory or Defeat from the winning team versus yours. */

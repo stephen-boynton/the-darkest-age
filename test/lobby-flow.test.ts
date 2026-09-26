@@ -267,3 +267,17 @@ test('connecting shows the endpoint diagnostic when the server cannot be reached
   assert.equal(state.screen, 'connecting');
   assert.deepEqual(view(state).overlay, { message: 'Connecting…', diagnostic: 'Could not reach the game server at h:1.' });
 });
+
+test('a refusal while browsing still shows its toast', () => {
+  const state = run(browsing(), server({ t: 'error', message: 'that room is full' }));
+  assert.equal(state.screen, 'browsing');
+  assert.equal(view(state).toast, 'that room is full');
+});
+
+test('a drop while holding the end banner resumes to the held banner, and Return still shows the result', () => {
+  const over = run(browsing(), server(pveRoom({ status: 'in_battle' })), server(pveRoom({ lastResult: { kind: 'won', winnerTeam: 0 } })));
+  const resumed = run(over, { type: 'transport_dropped' }, server({ t: 'session_resumed', playerId: 'p1' }), server(pveRoom({ lastResult: { kind: 'won', winnerTeam: 0 } })));
+  assert.equal(resumed.screen, 'battle_over');
+  assert.equal(view(resumed).banner!.title, 'Victory');
+  assert.equal(view(run(resumed, { type: 'return_to_lobby' })).resultStrip!.outcome, 'Victory');
+});

@@ -10,12 +10,13 @@
  * text (display names) is only ever set as text, never parsed as HTML.
  * Not unit-tested beyond the client bootstrap smoke test.
  */
+import type { RoomStateMsg } from '../net/protocol.js';
 import type { LobbyView } from './lobby-flow.js';
 import { MODE_LABELS } from './lobby-flow.js';
 
 export interface LobbyActions {
   saveName(name: string): void;
-  createRoom(mode: 'pve' | 'coop' | 'pvp'): void;
+  createRoom(mode: RoomStateMsg['mode']): void;
   joinRoom(roomId: string): void;
   leave(): void;
   setReady(ready: boolean): void;
@@ -202,6 +203,12 @@ export function createLobbyDom(parent: HTMLElement, actions: LobbyActions): Lobb
       text.append(el('div', 'sigil', '⚔'), document.createTextNode(view.screen === 'naming' ? 'Enter a display name to begin.' : 'Pick a room on the left, or start a new one.'));
       empty.append(text);
       main.append(empty);
+      // A refused create or join still explains itself while browsing.
+      if (view.toast) {
+        const bar = el('div', 'bar');
+        bar.append(el('span'), el('span', 'toast', view.toast));
+        main.append(bar);
+      }
       return;
     }
     if (view.resultStrip) {

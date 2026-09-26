@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { parseClientMsg, type ClientMsg, type LastResult, type LobbyMsg, type RoomListEntry, type RoomStateMsg, type ServerMsg } from '../net/protocol.js';
+import { parseClientMsg, type ClientMsg, type LastResult, type LobbyMsg, type RoomListEntry, type RoomStateMsg, type RoomStatus, type ServerMsg } from '../net/protocol.js';
 import { createBattleSession } from '../session/index.js';
 import { BattleSession, redactEventsForViewer } from '../session/battle-session.js';
 import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions.js';
@@ -78,7 +78,7 @@ interface Seat {
 interface Room {
   id: string;
   mode: Mode;
-  status: 'lobby' | 'in_battle';
+  status: RoomStatus;
   /** The Host's combatant index: always an owned human seat. */
   hostSeat: number;
   seats: Seat[];
@@ -282,6 +282,7 @@ export class RoomRuntime {
   }
 
   private createRoom(socket: RoomSocket, session: PlayerSession, mode: Mode): void {
+    this.requireNotInBattle(session);
     this.leaveCurrentRoom(session);
     const specs = this.catalog.modeSpecs[mode];
     const room: Room = {
@@ -306,6 +307,7 @@ export class RoomRuntime {
       this.sendRoomState(room);
       return;
     }
+    this.requireNotInBattle(session);
     if (room.status === 'in_battle') throw new Refusal('that room is in battle');
     // The lowest empty human seat; a seat held for a disconnected owner is occupied.
     const index = room.seats.findIndex(seat => seat.controller === 'human' && !seat.owner);
@@ -362,6 +364,11 @@ export class RoomRuntime {
     }
     this.armTurnTimer(room);
     this.broadcastRoomList();
+  }
+
+  /** Only `leave` may take a player out of a battle: switching rooms is refused. */
+  private requireNotInBattle(session: PlayerSession): void {
+    if (this.findSeat(session.playerId)?.room.status === 'in_battle') throw new Refusal('the room is in battle');
   }
 
   /** The sender's seat in a room that is still in its lobby, or a Refusal. */
@@ -427,7 +434,7 @@ export class RoomRuntime {
     } else {
       if (room.hostSeat === index) {
         room.hostSeat = nextHost;
-        this.onSignal({ event: 'host_passed', outcome: 'ok', roomId: room.id, ...(room.seats[nextHost]!.owner ? { playerId: room.seats[nextHost]!.owner!.playerId } : {}), seat: nextHost });
+        this.onSignal({ event: 'host_passed', outcome: 'ok', roomId: room.id, playerId: room.seats[nextHost]!.owner!.playerId, seat: nextHost });
       }
       this.sendRoomState(room);
     }

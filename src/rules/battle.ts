@@ -28,7 +28,7 @@ export function createBattle(mode: Mode, seed: number, catalog: BattleFactory, d
   let rngState = seed >>> 0;
   const combatants: Combatant[] = specs.map((spec, index) => {
     const deckId = deckIds?.[index] ?? spec.deck;
-    // A guard only: the room runtime validates chosen deck ids when they are selected.
+    // A guard only: callers validate chosen deck ids before battle creation.
     const deck = catalog.decks.get(deckId);
     if (!deck) throw new Error(`Mode ${mode} combatant ${spec.id} references unknown deck: ${deckId}`);
     const shuffled = shuffle(deck.cards, rngState);

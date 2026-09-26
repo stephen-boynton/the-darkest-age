@@ -232,7 +232,11 @@ test('every lobby message except leave is refused in battle and changes nothing'
   createRoom(runtime, host, 'pve');
   readyAndStart(runtime, host);
   const snapshots = host.of('room_state').length;
+  const other = player(runtime, 'Bo').socket;
+  const otherRoom = createRoom(runtime, other, 'coop');
   for (const message of [
+    { t: 'create_room', mode: 'pvp' },
+    { t: 'join_room', roomId: otherRoom },
     { t: 'select_deck', deckId: 'player_starter' },
     { t: 'set_ai_deck', seat: 1, deckId: 'player_starter' },
     { t: 'set_ready', ready: false },
@@ -242,6 +246,7 @@ test('every lobby message except leave is refused in battle and changes nothing'
     assert.equal(lastError(host), 'the room is in battle');
   }
   assert.equal(host.of('room_state').length, snapshots);
+  assert.equal(host.room.status, 'in_battle');
 });
 
 // --- deck selection ---

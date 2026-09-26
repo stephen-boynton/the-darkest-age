@@ -15,7 +15,7 @@ import { healthUrlFor, probeGameHealth } from './connection-diagnostics.js';
 import { EventBatchAnimator } from './event-batch-animator.js';
 import { createBattleScreen } from './battle-screen.js';
 import { createKonvaBattleStage } from './battle-stage.js';
-import { initialLobbyFlow, lobbyFlow, projectLobbyView, TOAST_MS, type LobbyFlowEvent, type LobbyFlowState } from './lobby-flow.js';
+import { initialLobbyFlow, lobbyFlow, projectLobbyView, TOAST_MS, type EndBannerView, type LobbyFlowEvent, type LobbyFlowState } from './lobby-flow.js';
 import { createLobbyDom } from './lobby-view.js';
 import { loadContentCatalog } from '../content/catalog.js';
 import type { ServerMsg } from '../net/protocol.js';
@@ -138,7 +138,7 @@ let flow: LobbyFlowState = initialLobbyFlow(readSavedName());
 /** A battle's first update resets the battle screen. */
 let freshBattle = false;
 /** The end banner, waiting for the final batch to finish animating. */
-let pendingBanner: { title: string; detail: string } | null = null;
+let pendingBanner: EndBannerView | null = null;
 
 const lobby = createLobbyDom(document.body, {
   saveName: name => {

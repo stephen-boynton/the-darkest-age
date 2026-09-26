@@ -79,7 +79,7 @@ export class ConnectionClient {
     this.channel = new SocketChannel<ServerMsg>({
       socketFactory: options.socketFactory,
       clock: options.clock,
-      joinUrl: () => options.serverUrl,
+      endpointUrl: () => options.serverUrl,
       serverUrl: options.serverUrl,
       ...(options.httpProbe ? { httpProbe: options.httpProbe } : {}),
       reconnectPolicy: cappedBackoffPolicy(DEFAULT_RECONNECT_BASE_MS, DEFAULT_RECONNECT_MAX_MS),
@@ -149,7 +149,10 @@ export class ConnectionClient {
         this.channel.confirmHealthy();
         break;
       case 'identity_error':
-        if (LOST_SESSION_REASONS.has(message.reason)) {
+        // A stored credential the server calls malformed is as lost as an
+        // expired one; without one stored there is nothing to drop, and
+        // re-sending the same establish would only loop.
+        if (LOST_SESSION_REASONS.has(message.reason) || (message.reason === 'invalid_message' && this.credential() !== null)) {
           // The stored session is gone: start a fresh one on this connection.
           this.options.storage.removeItem(CREDENTIAL_KEY);
           this.channel.send(JSON.stringify(this.establishMessage()));
