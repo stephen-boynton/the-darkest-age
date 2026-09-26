@@ -1,8 +1,9 @@
 # LAN playtest guide (milestone: two devices on one LAN)
 
 One documented command starts the LAN-playtest stack from a clean checkout.
-Direct room entry is preserved — no matchmaking or lobby is introduced, and
-PvE/co-op/PvP mode selection stays governed by the authoritative runtime.
+Players find each other in the in-game lobby: a live room list, rooms per
+mode, deck selection, ready, and a Host-started battle. There is no
+matchmaking queue and no room URL.
 
 ## Prerequisites (clean checkout)
 
@@ -36,26 +37,28 @@ address when one is discoverable).
 
 ## Sharing one usable URL from host to player
 
-For the **host machine** itself, localhost works but still needs the server
-override (the Vite page origin is not the game server):
-`http://localhost:5173/?server=ws://localhost:8787&room=<room>&mode=<mode>`.
+The server banner prints two lobby URLs. For the **host machine** itself use
+the **host** one (localhost still needs the server override, because the Vite
+page origin is not the game server):
+`http://localhost:5173/?server=ws://localhost:8787`.
 
-For the **second device** on the LAN, share one URL that carries both the
-client origin and the explicit server override (split client/server
-deployment — the Vite page origin is not the game server, so the
-`?server=` override documented in `src/client/battle-client.ts` is required
-in this split client/server setup):
+For the **second device** on the LAN, share the **lan** one. It carries the
+client origin and the explicit `?server=` override (documented with
+`deriveServerUrl` in `src/client/connection-client.ts`):
 
 ```
-http://<lan-ip>:5173/?server=ws://<lan-ip>:8787&room=<room>&mode=<mode>
+http://<lan-ip>:5173/?server=ws://<lan-ip>:8787
 ```
 
 - `<lan-ip>` is the same LAN address shown in the server's startup banner.
-- `<room>` must match the protocol room pattern; `<mode>` is `pve`, `coop`,
-  or `pvp`. This is direct room entry: the player opens the URL and joins —
-  no matchmaking step.
-- The client shows connection diagnostics (ticket 05) before room entry, so a
-  player who typed a wrong address sees the failure reason on screen.
+- Each player enters a display name, then one creates a room for the mode
+  (`Solo vs AI`, `Co-op vs AI`, or `Player vs Player`) and the other joins it
+  from the room list. Everyone picks a deck and readies; the Host starts.
+- The client shows connection diagnostics in its Connecting…/Reconnecting…
+  overlay, so a player who typed a wrong address sees the failure reason on
+  screen.
+- Reloading a tab resumes that player's session and seat. Each tab is a
+  separate player.
 
 ## Assumptions and explicit non-guarantees
 
@@ -80,8 +83,8 @@ http://<lan-ip>:5173/?server=ws://<lan-ip>:8787&room=<room>&mode=<mode>
   networks.
 - **No NAT traversal** — devices must be on the same LAN; no relay or hole
   punching.
-- Additionally, an idle room disposal terminates sessions still owning its
-  seats — process-local session loss, never durable recovery.
+- A player whose connection stays down past the 5-minute reconnect grace
+  period loses their seat; mid-battle, that abandons the battle for everyone.
 
 ## Manual two-device acceptance checklist
 
@@ -93,8 +96,8 @@ below; it feeds the follow-on connection-and-ownership-hardening spec.
 | 1 | Start `pnpm dev:lan` from a clean checkout | Both banners print; no startup failure output |
 | 2 | Note the effective bind address and port from the server banner | e.g. `0.0.0.0:8787`, advertised `ws://<lan-ip>:8787` |
 | 3 | On the **second device**, open the health check in a browser: `http://<lan-ip>:8787/health` | HTTP 200 JSON body with `"ready": true` |
-| 4 | On the **second device**, open the shared playtest URL | Battle screen starts; connection diagnostics do not report a failure |
-| 5 | Join the same room from the host device | Both seats fill; mode behaviour (PvE/co-op/PvP) is authoritative and unchanged |
+| 4 | On the **second device**, open the shared lobby URL and enter a name | The lobby shows the room list; connection diagnostics do not report a failure |
+| 5 | Create a co-op or PvP room on one device and join it from the other; both ready, the Host starts | Both seats fill; the battle starts on both devices with each player's chosen deck |
 | 6 | Note any firewall or browser restrictions encountered | Recorded below |
 
 **Evidence to record**

@@ -147,53 +147,74 @@ Construction:
    Wire protocol
    JSON text frames over one WebSocket per client; maximum inbound payload 4 KB. The discriminant field is t.
    type ClientMsg =
-   | { t: 'join'; roomId: string; mode: 'pve' | 'coop' | 'pvp'; token?: string }
+   | { t: 'session_establish'; displayName?: string }
+   | { t: 'session_resume'; credential: string }
+   | { t: 'create_room'; mode: 'pve' | 'coop' | 'pvp' }
+   | { t: 'join_room'; roomId: string }
+   | { t: 'leave' }
+   | { t: 'select_deck'; deckId: string }
+   | { t: 'set_ai_deck'; seat: number; deckId: string }
+   | { t: 'set_ready'; ready: boolean }
+   | { t: 'start' }
    | { t: 'intent'; seq: number; intent: Intent };
 
 type ServerMsg =
-| { t: 'joined'; roomId: string; you: number; token: string }
-| { t: 'waiting'; seatsFilled: number; seatsNeeded: number }
+| { t: 'session_established'; playerId: string; credential: string }
+| { t: 'session_resumed'; playerId: string }
+| { t: 'identity_error'; reason: 'invalid_message' | 'invalid_credential' | 'session_expired' | 'session_terminated' | 'no_session'; message: string }
+| { t: 'room_list'; rooms: { roomId; mode; status: 'lobby' | 'in_battle'; hostName; seatsFilled; seatsTotal }[] }
+| { t: 'room_state'; roomId; mode; status: 'lobby' | 'in_battle'; hostSeat: number; you: number;
+seats: { index; name; team; controller; occupant: { displayName; connected } | null; deckId; ready }[];
+lastResult: { kind: 'won'; winnerTeam: number } | { kind: 'abandoned' } | null }
 | { t: 'update'; events: BattleEvent[]; view: BattleView;
 validActions: ValidAction[]; ackSeq: number | null;
 turnMsRemaining: number | null }
 | { t: 'rejected'; seq: number; reason: RejectReason }
 | { t: 'error'; message: string };
-• roomId matches ^[\w-]{1,32}$. Every inbound message is checked by parseClientMsg(); failures return error and change nothing.
+• Lobby messages carry no credential: the socket's bound, active Player session is the authority. Without one the server answers identity_error no_session.
+• room_state is a full snapshot (never a delta), sent to every seated socket on every change. room_list is pushed to browsing sockets (session-bound, unseated) on becoming browsing and whenever any room is created, closes, or changes seats or status; there is no list request.
+• Lobby refusals are error with a reason and change nothing.
+• roomId matches ^[\w-]{1,32}$ and deckId ^[\w-]{1,64}$. Every inbound message is checked by parseClientMsg(); failures return error and change nothing.
 • seq is client-chosen and monotonic per connection. ackSeq echoes it only to the submitting seat.
 • A rejected intent sends rejected to the submitter only; no broadcast.
 • update always carries the full view for that seat, so a lost or reordered event batch never desyncs state.
 • validActions is computed by the server; it is empty when it is not that seat's turn.
 • turnMsRemaining is relative to send time, avoiding client clock skew.
 Server
-One Node.js process using the ws package on port 8787 (PORT env). Rooms live in memory, keyed by roomId; the first join creates the room with its mode.
+One Node.js process using the ws package on port 8787 (PORT env). Rooms live in memory, keyed by a server-generated opaque roomId. A player creates a room for a mode (locked for the room's life) and becomes its Host; others join from the room list.
 sequenceDiagram
 participant A as Client A
 participant R as Room
 participant S as BattleSession
 participant B as Client B
-A->>R: join(roomId, mode)
-R-->>A: joined(you, token), waiting
-B->>R: join(roomId, mode)
-R->>S: new BattleSession(specs, seed)
-R-->>A: update(opening events, view A)
-R-->>B: update(opening events, view B)
+A->>R: session_establish, create_room(mode)
+R-->>A: room_state (A is Host)
+B->>R: session_establish, join_room(roomId)
+R-->>A: room_state
+R-->>B: room_state
+A->>R: set_ready, start (B readies too)
+R->>S: new BattleSession(specs, seed, seat decks)
+R-->>A: room_state (in_battle), update(opening events, view A)
+R-->>B: room_state (in_battle), update(opening events, view B)
 A->>R: intent(seq, PLAY_CARD)
 R->>S: submitIntent(0, intent)
 R-->>A: update(events, ackSeq)
 R-->>B: update(redacted events)
 Rooms and seats:
-• Seats are assigned to human combatant indices in spec order. A full room rejects new joins with error.
-• Each seat gets a random UUID token in joined. Rejoining with that token rebinds the seat, closes the old socket with code 4000, and sends a snapshot update with no events.
-• A socket close frees the socket, not the seat. The room is disposed 5 minutes after its last socket closes.
+• A room is lobby or in_battle. Seats are human and AI combatant indices from the mode spec. A joiner takes the lowest empty human seat; a seat held for a disconnected owner counts as occupied. A full or in-battle room refuses joins with error. Creating or joining releases your current seat first.
+• Each seat starts on its mode-spec deck. A human picks any canonical deck for their own seat (clearing their ready); the Host may set any AI seat's deck. A released seat's deck resets to the default.
+• Start is Host-only and needs every human seat filled and ready. Every lobby message except leave is refused in battle.
+• A socket close holds the seat for the Player session's reconnect grace period (5 minutes). A session_resume re-seats the new socket, closes any previous socket with code 4000, and sends room_state (plus a snapshot update with no events in battle). Expiry, or an explicit leave, releases the seat; a Host's release passes the role to the lowest-numbered seated human.
+• A won battle returns the room to its lobby right after the final update: seats and decks kept, every ready cleared, lastResult won. Any human seat release in battle abandons it (lastResult abandoned). A room closes as soon as its last owned seat is released.
 • The battle seed is drawn from crypto.randomInt at start. Seed and intentLog are retained for replay.
 Turn timer:
 • 60 seconds per human turn. The timer is keyed on turnNumber:activeIndex, so playing cards does not reset it.
 • On expiry the server submits END_TURN for the active seat and broadcasts the result.
 • AI turns have no timer; they resolve synchronously inside submitIntent.
 Client
-A single full-window <canvas> sized to devicePixelRatio, redrawn every requestAnimationFrame. Built with Vite; room and mode come from query parameters (?room=abc&mode=coop).
+The client opens on a DOM lobby: a display-name chip (entered once, remembered in localStorage), a live room list with a New room button per mode, and the room lobby (seat strip, deck gallery, Ready and the Host's Start). The battle is a single full-window Konva <canvas> sized to devicePixelRatio, shown in place of the lobby while a battle runs. Built with Vite.
 
-Multiplayer endpoint (LAN playtest): the WebSocket URL is derived from the served page origin by default — hostname, port, and `ws`/`wss` scheme match the page protocol — so a second device on the LAN can open the host's advertised URL directly. For split client/server development, an explicit override is available as a query parameter: `?server=ws://<server-host>:8787&room=abc&mode=coop`. The override must point at the server's advertised WebSocket endpoint (`resolveEndpointConfig`, see the `TDA_WS_URL` contract in `src/server/endpoint-config.ts`); no source edit is ever required. The derived default assumes same-origin serving (the client served by the server process it connects to); split client/server development (e.g. the Vite dev server on a different port) uses the `?server=` override. The current server accepts the WebSocket handshake on any path, so the derivation is path-agnostic. Both the player-session client and the battle client share this one derivation (`deriveServerUrl` in `src/client/battle-client.ts`).
+Multiplayer endpoint (LAN playtest): the WebSocket URL is derived from the served page origin by default — hostname, port, and `ws`/`wss` scheme match the page protocol — so a second device on the LAN can open the host's advertised URL directly. For split client/server development, an explicit override is available as a query parameter: `?server=ws://<server-host>:8787`. The override must point at the server's advertised WebSocket endpoint (`resolveEndpointConfig`, see the `TDA_WS_URL` contract in `src/server/endpoint-config.ts`); no source edit is ever required. The derived default assumes same-origin serving (the client served by the server process it connects to); split client/server development (e.g. the Vite dev server on a different port) uses the `?server=` override. The current server accepts the WebSocket handshake on any path, so the derivation is path-agnostic. The one connection client uses this derivation (`deriveServerUrl` in `src/client/connection-client.ts`).
 Layout, top to bottom:
 
 1. Turn header: turn number, active combatant, seconds remaining.
@@ -211,7 +232,8 @@ Layout, top to bottom:
 8. Tap a row button. If the Action effect targets an enemy and more than one enemy lives, enter targeting mode; otherwise send immediately.
 9. In targeting mode, tap a living enemy panel to send PLAY_CARD with targetIndex. Tap elsewhere to cancel.
 10. Tap End turn to send END_TURN.
-    Connection: seat token stored in sessionStorage per room; reconnect with exponential backoff, capped at 10 s.
+    Connection: one WebSocket carries the Player session, lobby, and battle. The session credential is stored in sessionStorage, so a reload in the same tab resumes and re-seats the player, and each tab is a separate player. Reconnect uses exponential backoff, capped at 8 s, behind a Reconnecting… overlay with endpoint diagnostics. An identity failure establishes a fresh session and returns to browsing with a notice.
+    Battle end: the final board stays up behind a Konva banner (Victory, Defeat, or Battle abandoned — a player left) with Return to lobby; input stays locked. A Leave button in the turn header confirms, then leaves the battle, ending it for everyone.
     Determinism and testing
     Same seed plus same human intent log must produce byte-identical BattleState and event log. Rules and Session tests run headless under node:test via tsx, with no socket.
     Required tests:

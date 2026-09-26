@@ -32,32 +32,37 @@ pnpm dev
 - **Game server** — `src/server/index.ts`, bound to `0.0.0.0:8787` by default.
 - **Client** — Vite dev server on port **5173**.
 
-### Auto-generated room URLs
+### Auto-generated lobby URLs
 
-Right after the startup banner, the server prints **two copy-paste URLs for the
-same room** — one for this machine and one for a second device on the LAN —
-so you can start testing immediately without hand-assembling the query string:
-
-```
-room entry URLs (same room — copy one per device):
-  host: http://localhost:5173/?server=ws://<host>:8787/ws&room=playtest&mode=pve
-  lan:  http://<lan-ip>:5173/?server=ws://<host>:8787/ws&room=playtest&mode=pve
-```
-
-Open the **host** URL here and the **lan** URL on the second device to land in
-that room together. The room and mode default to `playtest` / `pve` and are
-overridable via `TDA_PLAYTEST_ROOM` and `TDA_PLAYTEST_MODE` (the client page
-origin differs from the server origin, so each URL carries the explicit
-`?server=` override the client needs). You can also build your own URL:
+Right after the startup banner, the server prints **two copy-paste lobby
+URLs** — one for this machine and one for a second device on the LAN:
 
 ```
-http://localhost:5173/?server=ws://localhost:8787&room=<room>&mode=<mode>
+lobby URLs (open one per device, then create or join a room):
+  host: http://localhost:5173/?server=ws://<host>:8787/ws
+  lan:  http://<lan-ip>:5173/?server=ws://<host>:8787/ws
 ```
 
->`<room>` matches the protocol room pattern; `<mode>` is `pve`, `coop`, or
->`pvp`. Because the Vite page origin (`:5173`) differs from the game server
->(`:8787`), the explicit `?server=` override is required — the client never
->assumes the page's origin is the game server.
+The client page origin (`:5173`) differs from the game server (`:8787`), so
+each URL carries the explicit `?server=` override the client needs — the
+client never assumes the page's origin is the game server.
+
+### Playing through the lobby
+
+1. Enter a display name in the chip at the top right. The browser remembers it.
+2. The left rail lists every room on the server, live. Click an open room to
+   join it, or press **New room** for Solo vs AI, Co-op vs AI, or Player vs
+   Player. Whoever creates a room is its **Host** (♛).
+3. Pick a deck for your seat from the gallery. The Host can click an AI seat
+   to choose its deck.
+4. Press **Ready**. When every human seat is filled and ready, the Host
+   presses **Start ▶**.
+5. When the battle ends, press **Return to lobby** on the banner: same seats
+   and decks, ready cleared, so a rematch is one ready and one start away.
+   **Leave** in the battle header ends the battle for everyone.
+
+Reloading a tab puts you back in your seat. Each browser tab is a separate
+player, so you can test a multi-seat room from one machine.
 
 ## Two devices on one LAN
 
@@ -67,12 +72,9 @@ Start the stack with LAN-capable bindings and a `--host` client:
 pnpm dev:lan
 ```
 
-From the **host's server banner**, read the advertised LAN address and port
-(e.g. `ws://192.168.1.10:8787`). Share one URL with the second device:
-
-```
-http://<lan-ip>:5173/?server=ws://<lan-ip>:8787&room=<room>&mode=<mode>
-```
+From the **host's server banner**, copy the **lan** lobby URL to the second
+device. Both players then meet in the lobby: one creates a room, the other
+joins it from the room list.
 
 Verification and the full acceptance checklist (firewall notes, health check,
 non-guarantees) are in [`docs/lan-playtest.md`](docs/lan-playtest.md).
@@ -89,9 +91,7 @@ The server resolves its bind and advertised URLs from environment variables
 | `TDA_LOOPBACK_ONLY=1` | Bind `127.0.0.1` only |
 | `TDA_CLIENT_ORIGIN` | Split-deployment browser origin override |
 | `TDA_WS_URL` | Explicit browser WebSocket endpoint override |
-| `TDA_CLIENT_PORT` | Client (Vite) port used in the auto-generated room URLs (default **5173**) |
-| `TDA_PLAYTEST_ROOM` | Room id for the auto-generated room URLs (default `playtest`) |
-| `TDA_PLAYTEST_MODE` | Mode for the auto-generated room URLs (default `pve`) |
+| `TDA_CLIENT_PORT` | Client (Vite) port used in the auto-generated lobby URLs (default **5173**) |
 
 The startup banner prints the effective bind, the advertised browser URL, the
 WebSocket endpoint (`/ws`), and a development-limitations notice. The server

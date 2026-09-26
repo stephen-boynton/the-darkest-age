@@ -125,15 +125,15 @@ Location: `src/net/`
 
 Net contains shared wire-level types and runtime parsing. It is usable by both the server and browser client but must not contain room state or battle rules.
 
-The initial protocol defines:
+The protocol defines:
 
-- `ClientMsg`
-- `ServerMsg`
-- Join messages
-- Intent messages
-- Joined, waiting, update, rejection, and error messages
-- Room ID validation
-- Runtime inbound message validation
+- `ClientMsg` and `ServerMsg`
+- Identity messages: `session_establish`, `session_resume`; `session_established`, `session_resumed`, `identity_error`
+- Lobby messages (none carries a credential): `create_room {mode}`, `join_room {roomId}`, `leave`, `select_deck {deckId}`, `set_ai_deck {seat, deckId}`, `set_ready {ready}`, `start`
+- Lobby snapshots: `room_state` (a full Room snapshot sent to every seated socket on every change: status, Host, your seat, each seat's occupant, deck, and ready, and the last battle's result) and `room_list` (pushed to browsing sockets)
+- Battle messages: `intent`; `update`, `rejected`
+- `error` for refusals and malformed input
+- Room ID and deck ID grammar, and allow-listed runtime inbound message validation
 
 Current file:
 
@@ -145,9 +145,13 @@ Inbound WebSocket payloads are limited to 4 KB by the server bootstrap.
 
 Location: `src/server/`
 
-The server is the authoritative runtime. It owns sockets, rooms, seats, timers, reconnect tokens, and message delivery. It must call the Session module rather than calling Rules directly.
+The server is the authoritative runtime. It owns sockets, rooms, seats, the Room lobby lifecycle, timers, and message delivery. It must call the Session module rather than calling Rules directly.
 
-Player identity is server-owned: `src/server/player-sessions.ts` issues an opaque `playerId` plus a separate opaque session credential (`session_establish`/`session_resume`, `identity_error` failures). Room entry validates the session credential before any mutation, and each seat's ownership is bound to the session's `playerId`; the room reconnect token plus the owning credential together authorize a rebind, so the session and the room cannot disagree about seat ownership. Sessions and seat ownership are process-local: a server restart loses them (ended sessions surface as explicit `identity_error` reasons and the client recovers by establishing a new session) — there is no durability or cross-process recovery. Ownership transitions emit safe structured signals (`OwnershipSignal` via the `onSignal` seam): outcome metadata only, never credentials, presentation data, or another player's ownership details.
+Player identity is server-owned: `src/server/player-sessions.ts` issues an opaque `playerId` plus a separate opaque session credential (`session_establish`/`session_resume`, `identity_error` failures). The Player session is the only ownership credential: every lobby message passes one session gate (the socket's bound, active session, else `identity_error: no_session`), and each seat's ownership is bound to the session's `playerId`. Sessions and seat ownership are process-local: a server restart loses them (ended sessions surface as explicit `identity_error` reasons and the client recovers by establishing a new session) — there is no durability or cross-process recovery.
+
+The room runtime (`src/server/room-runtime.ts`) runs the Room lobby: a Room is `lobby` or `in_battle`, with a server-generated opaque id and a mode locked at creation. Session-bound sockets without a seat are browsing and get `room_list` pushes. A joiner takes the lowest empty human seat (a seat held for a disconnected owner counts as occupied); creating or joining releases any current seat first. The creator is the Host; the role passes to the lowest-numbered seated human when the Host's seat is released. Humans pick their own deck (which clears their ready); the Host may override AI seats' decks; a released seat's deck resets to the mode default. The Host starts once every human seat is filled and ready, and the battle deals each combatant from its seat's deck. A disconnect holds the seat for the session's reconnect grace period; a resume re-seats the new socket with a `room_state` (plus an `update` snapshot in battle). When a battle is won the room returns to its lobby at once, keeping seats and decks and clearing ready; any human seat release mid-battle abandons it. A room closes as soon as its last owned seat is released. There are no reconnect tokens and no idle disposal.
+
+Ownership and Room lifecycle transitions emit safe structured signals (`OwnershipSignal` via the `onSignal` seam, printed as one-line JSON by the entrypoint): session establishment, resume, replacement, disconnect, expiry, termination, and rejected credentials, plus `room_created`, `seat_claimed`, `seat_released` (with its reason), `host_passed`, `battle_started`, `battle_ended` (won or abandoned), and `room_closed`. They carry outcome metadata and the opaque `playerId` only, never credentials or display names; ready toggles and deck choices are not signalled. `onLifecycleEnd` is the one cleanup handoff: an ended session releases its seat through it.
 
 The current bootstrap provides:
 
@@ -166,18 +170,8 @@ Current files:
 - `src/server/health.ts` — pure health/readiness response construction and request routing (LAN playtest ticket 02)
 - `src/server/startup-diagnostics.ts` — pure startup diagnostics seam (LAN playtest ticket 03)
 - `src/server/bootstrap.ts` — dev-server bootstrap with injected listener/server factories (LAN playtest ticket 03)
-
-The following server infrastructure remains to be implemented:
-
-- Room collection keyed by room ID
-- Seat assignment
-- Reconnect tokens
-- Socket replacement on reconnect
-- Five-minute disconnected-room disposal
-- Per-seat view generation
-- Event redaction
-- Turn timers keyed by `turnNumber:activeIndex`
-- Update acknowledgements and monotonic sequence handling
+- `src/server/player-sessions.ts` — the Player session registry: establish, resume, disconnect grace period, expiry, termination, and the lobby session gate
+- `src/server/room-runtime.ts` — the room runtime: the Room lobby lifecycle, seat ownership, per-seat views and event redaction, turn timers keyed by battle and `turnNumber:activeIndex`, and acknowledgements with monotonic sequence handling
 
 ### Client / Presentation
 
@@ -185,15 +179,18 @@ Location: `src/client/`
 
 The browser client is presentation-only. It renders server-provided views and events and sends intents over the wire.
 
-The current client bootstrap creates the full-window Konva battle stage and drives the battle screen onto it: the turn header, combatant panels, center play area, synergy strip, hand, and chrome (end turn, event log, battle-over note) are all canvas, as are the aim line and drag-to-play. The page's only other element is the connection-status line, a plain DOM overlay.
+The client opens on the DOM lobby: a top bar with the display-name chip, a left rail with the Room list and a "New room" button per mode, and a main area with the seat strip, the deck gallery, and a footer (Leave, Ready/Unready, the Host's Start). When a battle starts the full-window Konva battle stage takes over: the turn header (with a Leave button), combatant panels, center play area, synergy strip, hand, and chrome (end turn, event log, battle-over note) are all canvas, as are the aim line, drag-to-play, and the end banner (Victory, Defeat, or an abandon, with Return to lobby). The stage is created once at boot and shown or hidden; the lobby DOM shows whenever the battle doesn't. ADR 0005's Konva decision covers the battle screen only. A DOM overlay covers either screen while connecting or reconnecting, with the endpoint diagnostics.
 
 Current files:
 
-- `src/client/main.ts`
-- `src/client/battle-client.ts` — WebSocket client (ticket 04): connection, reconnect backoff, seat-token handling, and the intent loop over injected collaborators
-- `src/client/connection-diagnostics.ts` — connection diagnostics (ticket 05): pure classification of transport failures into server-unavailable / http-page-unavailable / ws-endpoint-unavailable / room-rejected via the injected HTTP health probe, with player-readable internals-free messages
+- `src/client/main.ts` — bootstrap: wires the connection client, the lobby flow, the DOM lobby, the animator, and the battle screen; shows the lobby or the stage, holds a won battle's banner until its final batch finishes animating, and resets the battle screen on a new battle's first update
+- `src/client/connection-client.ts` — the one connection: establishes (with the display name) or resumes the Player session on every open, carries lobby and battle traffic, numbers intents, reconnects with capped backoff, and keeps the credential in `sessionStorage` so a reload resumes and each tab is its own player; an identity failure drops the credential and establishes afresh, and a name change starts a fresh session on a new connection; `?server=` overrides the derived endpoint
+- `src/client/lobby-flow.ts` — the lobby flow: a pure reducer from server messages and UI events to the screen (`naming`, `connecting`, `reconnecting`, `browsing`, `lobby`, `battle`, `battle_over`), plus the projected view data the DOM lobby renders (rail entries, seat chips, the deck gallery, Ready/Start enablement, the result strip, toasts, the overlay, the end banner); imports only `net` types and content
+- `src/client/lobby-view.ts` — the DOM lobby: renders the lobby flow's view and reports clicks; player-supplied names are set as text only
+- `src/client/socket-channel.ts` — the resilient socket under the connection client: open, parse, reconnect policy, close-before-heard classification, and `reopen` for a fresh connection
+- `src/client/connection-diagnostics.ts` — connection diagnostics (ticket 05): pure classification of transport failures into server-unavailable / http-page-unavailable / ws-endpoint-unavailable via the injected HTTP health probe, with player-readable internals-free messages
 - `src/client/event-batch-animator.ts` — event-batch animator (ticket 05): pure presentation sequencing of authoritative update batches — ordered event playback with fixed injectable timing, delayed view commits, and input locking; playback exposure feeds logs/feedback without mutating battle state
-- `src/client/battle-screen.ts` — battle screen presentation (ticket 06): drives the view-model, draws the turn header, combatant panels, damage/effect floats, the center play area (redrawn as each `CardPlayed` event plays, not only on commit), the synergy strip, and the hand (per-row play/stage controls, disabled when unplayable, locked, or targeting) through the injected `BattleStage` port, whose panel clicks choose or cancel targets and whose hand input drives card selection, hover, and drag-to-play (a drop on a panel or the synergy strip submits the play it resolves to; anything else returns the card), plus the aim line from the selected or dragged card to its snapped target, following the drop target the stage reports under the pointer, plus the chrome: the end-turn control (enabled only when the turn can be ended and nothing blocks input, and disabled again once clicked until the next commit), the event log (the 50 most recent entries), and one notice (the battle-over note); owns no DOM; every intent leaves through one callback and all input (clicks, end turn, hovering) is ignored while the animator holds the presentation lock, with the hand drawn locked
+- `src/client/battle-screen.ts` — battle screen presentation (ticket 06): the Leave button and end banner pass through to the caller (the banner locks all input until reset), `reset()` clears the previous battle; drives the view-model, draws the turn header, combatant panels, damage/effect floats, the center play area (redrawn as each `CardPlayed` event plays, not only on commit), the synergy strip, and the hand (per-row play/stage controls, disabled when unplayable, locked, or targeting) through the injected `BattleStage` port, whose panel clicks choose or cancel targets and whose hand input drives card selection, hover, and drag-to-play (a drop on a panel or the synergy strip submits the play it resolves to; anything else returns the card), plus the aim line from the selected or dragged card to its snapped target, following the drop target the stage reports under the pointer, plus the chrome: the end-turn control (enabled only when the turn can be ended and nothing blocks input, and disabled again once clicked until the next commit), the event log (the 50 most recent entries), and one notice (the battle-over note); owns no DOM; every intent leaves through one callback and all input (clicks, end turn, hovering) is ignored while the animator holds the presentation lock, with the hand drawn locked
 - `src/client/battle-stage.ts` — Konva `BattleStage` (battle-screen-konva-rendering epic): one `Konva.Stage` scaled to fit the window and refitted on resize, a backdrop layer, one layer per region, a chrome layer, and a drag layer on top; draws the turn header, enemy-row and own-cluster panels (HP and energy as values and bars whose fill tweens from the last drawn value by combatant id, block, statuses, deck/discard), floats that rise and fade while their panel flashes (and shakes on damage) within the per-event window, the center play area (one slot per combatant index with its name, last played card's art via `konva-card-art.ts` and name; dashed placeholder until it plays), the synergy strip (staged slots tinted by colour with owner, card, colour, and expiry turn; empty slots as dashed placeholders), the hand along the bottom edge (art, name, summary, both row controls with costs; selected card raised, hovered card highlighted; the whole hand dimmed while locked, and kept clear of the chrome corners), and the chrome (end-turn control bottom-right, drawn disabled when not enabled; event log bottom-left showing the most recent entries that fit; the notice across the center play area); draws the aim arrow and lifts a dragged drag-eligible card (scale and shadow; an invalid drop tweens it back to its slot); reports the combatant panel a click hit, end-turn clicks, hand row clicks, pointer enter/leave, drags and drops, and the drop target under the pointer; deliberately not unit-tested (ADR 0005)
 - `src/client/stage-layout.ts` — battle stage geometry: the fixed logical resolution, the uniform letterboxed fit to a window, region rects top to bottom, combatant panel slot rects, synergy slot rects (narrowing evenly when too many), and hand card rects (overlapping evenly when the hand is too wide)
 - `src/client/battle-view-model.ts` — battle screen view-model (battle-screen-view-model epic): pure plain-data projection of `BattleView` into turn state (header text, end-turn availability) and per-combatant panel data split into the enemy row and own-status + ally cluster regions, the synergy strip (per slot: empty, or owner, card, colour, and expiry turn, resolved against the injected card catalog), the last played card per combatant folded from played `CardPlayed` events and the center play slots built from it (one per combatant index, dead or alive: empty, or the card's definition and name), plus the hand (per card: definition, effect summary, per-row cost, playability, and disabled reason from the server's valid actions, and hover/selected flags from the pure `HandInteraction` transitions the renderer drives), and targeting mode as pure `TargetingState` transitions (selecting a card row submits directly with at most one valid target or enters targeting with several; choosing a valid target submits and exits, anything else cancels), drag-to-play (drag eligibility, `DropTarget` panel or synergy strip, `validDropTargets` and the play `resolveCardDrop` submits, drag start cancelling targeting), the aim line's `snapAimTarget` (hovered valid target, else the first), and per played event the visual-effect requests it triggers (its event log entry, then a damage float of the unblocked amount or 'blocked', or a `+amount` effect float, addressed to the target's panel index and region); the Konva renderer only maps it onto nodes
@@ -219,7 +216,11 @@ The seam never calls the rules resolver, reads no filesystem, and invents no car
 
 ### Room seam
 
-The future `Room` module will translate protocol messages into Session operations and Session results into per-seat protocol updates. It should not implement card rules.
+`RoomRuntime.handleMessage()` and `disconnect()` translate protocol messages into lobby and Session operations, and Session results into per-seat protocol updates. It does not implement card rules.
+
+### Lobby flow seam
+
+`lobbyFlow()` and `projectLobbyView()` are the client's one place for screen decisions: server messages and UI events in, screen state and lobby view data out, with no DOM or Konva.
 
 ## Determinism and Replay
 
@@ -250,6 +251,10 @@ Current tests are in `test/` (Node test runner) and cover, among others:
 - `test/battle-view-model.test.ts` — battle screen view-model on plain data, importing nothing from the battle screen: turn state and end-turn availability, combatant panels/regions, synergy strip, last-played-card tracking and center play slots, and hand cards (costs, playability, disabled reasons, hover/selection transitions), targeting transitions (enter, direct submit, valid/invalid target), drag eligibility, valid drops and drop resolution (panel, untargeted own panel, synergy strip, invalid), aim-line snapping, and emitted visual-effect requests (log entries; full, partially blocked, and fully blocked damage floats; effect floats); shared view fixtures live in `test/battle-view-fixtures.ts`
 - `test/battle-screen.test.ts` — battle screen wiring against a fake `BattleStage`, no DOM: turn header, panels, center play area, synergy strip, and hand drawn on the stage, center play slots redrawn as `CardPlayed` events play, header ticking, hand row play (single-target submit, multi-target targeting, unplayable ignored) and hover, the aim line (click targeting and drag, snapping, fallback, clearing) and battle-over notice, stage click-to-target and click-to-cancel, drag-to-play on panels and the synergy strip, end-turn enablement and intent, event log with its 50-entry cap, stage floats cleared on commit, animation locking (ticket 06)
 - `test/dev-scripts.test.ts` — pins the documented `pnpm dev:lan` script shape: server + LAN-exposed dev client (LAN playtest ticket 07)
+- `test/room-runtime.test.ts`, `test/session-room-binding.test.ts`, `test/ownership-signals.test.ts` — the Room lobby through the room runtime with fake sockets, a fake clock, and a signal collector: browsing and the room list, seats, Host passing, ready and start, deck selection and authority, refusals, resume re-seating, battle end and rematch, abandon, and signal sets and ordering (shared fakes in `test/lobby-fixtures.ts`)
+- `test/lobby-flow.test.ts` — the lobby flow reducer on plain message fixtures: every screen transition and projected view field
+- `test/connection-client.test.ts` — the connection client over fake sockets: establish vs resume from `sessionStorage`, identity-failure and name-change credential replacement, reconnect backoff, and message routing
+- `test/integrated-runtime.test.ts` — create → join → pick decks → ready → start → win → rematch, plus an abandon, with replay and architectural-boundary checks
 - `test/integration-round-trip.test.ts` — repository-level integration proof (ADR 0004): editor save → validated catalog → mode-spec deck resolution → rules engine play, plus the client art reference against real `src/art/` files and the editor-only dependency bundle boundary
 
 - Seeded RNG repeatability
@@ -270,7 +275,6 @@ Required future test groups include:
 - Replay equivalence
 - Per-seat event redaction
 - Protocol parsing and payload limits
-- Room seat assignment and reconnect behavior
 - Turn timer behavior
 
 ## Tooling
