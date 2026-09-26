@@ -56,10 +56,12 @@ export interface BattleCatalog {
 /**
  * Session construction from a mode and a server-generated seed: the one seam
  * transport code uses to start a battle, so rooms never call Rules directly.
+ * `deckIds` holds one chosen deck id per combatant index; mode-spec decks
+ * apply when omitted.
  */
-export function createBattleSession(mode: Mode, seed: number, catalog: BattleCatalog, cards?: ReadonlyMap<string, CardDefinition>): BattleSession {
+export function createBattleSession(mode: Mode, seed: number, catalog: BattleCatalog, cards?: ReadonlyMap<string, CardDefinition>, deckIds?: readonly string[]): BattleSession {
   const cardMap = cards ?? new Map(catalog.cards.map(card => [card.id, card]));
-  return new BattleSession(createBattle(mode, seed, catalog), cardMap);
+  return new BattleSession(createBattle(mode, seed, catalog, deckIds), cardMap);
 }
 
 /** Pure session seam: owns validation, intent history, and rules advancement. */

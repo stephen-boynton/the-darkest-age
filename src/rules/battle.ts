@@ -17,14 +17,20 @@ export interface BattleFactory {
  */
 const STARTING_HAND_SIZE = 4;
 
-/** Constructs a deterministic initial battle state for a mode from a seed. Decks shuffle in specification order, chaining the battle rng. */
-export function createBattle(mode: Mode, seed: number, catalog: BattleFactory): BattleState {
+/**
+ * Constructs a deterministic initial battle state for a mode from a seed. Decks shuffle in specification order,
+ * chaining the battle rng. Combatant `i` is dealt from `deckIds[i]`, defaulting to its mode spec's deck; the mode
+ * spec stays the source of stats, teams, and controllers.
+ */
+export function createBattle(mode: Mode, seed: number, catalog: BattleFactory, deckIds?: readonly string[]): BattleState {
   const specs = catalog.modeSpecs[mode];
   if (!specs || specs.length === 0) throw new Error(`Unknown mode: ${mode}`);
   let rngState = seed >>> 0;
-  const combatants: Combatant[] = specs.map(spec => {
-    const deck = catalog.decks.get(spec.deck);
-    if (!deck) throw new Error(`Mode ${mode} combatant ${spec.id} references unknown deck: ${spec.deck}`);
+  const combatants: Combatant[] = specs.map((spec, index) => {
+    const deckId = deckIds?.[index] ?? spec.deck;
+    // A guard only: the room runtime validates chosen deck ids when they are selected.
+    const deck = catalog.decks.get(deckId);
+    if (!deck) throw new Error(`Mode ${mode} combatant ${spec.id} references unknown deck: ${deckId}`);
     const shuffled = shuffle(deck.cards, rngState);
     rngState = shuffled.state;
     return {

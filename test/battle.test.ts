@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createBattle } from '../src/rules/battle.js';
 import { loadContentCatalog } from '../src/content/catalog.js';
 import { shuffle } from '../src/rules/rng.js';
+import { createBattleSession, replay } from '../src/session/index.js';
 import type { Mode } from '../src/rules/types.js';
 
 const catalog = loadContentCatalog();
@@ -83,4 +84,37 @@ test('the same mode and seed produce byte-identical initial states and identical
   }
   // Different seeds produce different shuffles.
   assert.notEqual(JSON.stringify(createBattle('pve', 1, catalog)), JSON.stringify(createBattle('pve', 2, catalog)));
+});
+
+test('createBattleSession deals each combatant from its chosen deck, keeping mode-spec stats and teams', () => {
+  // pve: the human takes the enemy deck and the AI the co-op deck.
+  const session = createBattleSession('pve', 11, catalog, undefined, ['enemy_starter', 'coop_skirmish']);
+  const [player, enemy] = session.state.combatants;
+  const cardsOf = (c: { deck: string[]; hand: string[] }): string[] => [...c.deck, ...c.hand].sort();
+  assert.deepEqual(cardsOf(player!), [...catalog.decks.get('enemy_starter')!.cards].sort());
+  assert.deepEqual(cardsOf(enemy!), [...catalog.decks.get('coop_skirmish')!.cards].sort());
+  assert.deepEqual([player!.maxHp, player!.team, player!.controller], [40, 0, 'human']);
+  assert.deepEqual([enemy!.maxHp, enemy!.team, enemy!.controller], [40, 1, 'ai']);
+});
+
+test('the same seed and the same chosen decks produce byte-identical battles', () => {
+  const decks = ['shared_skirmish', 'coop_skirmish', 'player_starter'];
+  const a = createBattleSession('coop', 5, catalog, undefined, decks).state;
+  const b = createBattleSession('coop', 5, catalog, undefined, decks).state;
+  assert.equal(JSON.stringify(a), JSON.stringify(b));
+  const defaults = createBattleSession('coop', 5, catalog).state;
+  assert.notEqual(JSON.stringify(a), JSON.stringify(defaults));
+});
+
+test('an unknown chosen deck id still throws as a guard', () => {
+  assert.throws(() => createBattle('pve', 1, catalog, ['player_starter', 'nope']), /unknown deck: nope/);
+});
+
+test('a battle dealt from chosen decks replays byte-identically from its initial state and intent log', () => {
+  const decks = ['coop_skirmish', 'shared_skirmish'];
+  const session = createBattleSession('pvp', 21, catalog, undefined, decks);
+  for (let turn = 0; turn < 4; turn++) session.submitIntent(session.state.activeIndex, { kind: 'END_TURN' });
+  const cards = new Map(catalog.cards.map(card => [card.id, card]));
+  const replayed = replay(createBattle('pvp', 21, catalog, decks), cards, session.intentLog);
+  assert.equal(JSON.stringify(replayed.state), JSON.stringify(session.state));
 });

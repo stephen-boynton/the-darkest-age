@@ -4,11 +4,11 @@
 
 **Blocked by:** 08 (Canonical deck metadata)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `createBattleSession(mode, seed, catalog, cards, deckIds)` takes one deck id per combatant index; `createBattle` deals combatant `i` from `deckIds[i]`'s `.cards`
-- [ ] Mode specs remain the source of stats, teams, and controllers
-- [ ] `createBattle` still throws on an unknown deck id (guard only)
-- [ ] The room runtime passes mode-spec default deck ids; its test-only session factory option takes deck ids too
-- [ ] Tests: each combatant is dealt from its chosen deck; same seed + same decks is byte-identical; replay still holds
-- [ ] `pnpm verify` passes
+- [x] `createBattleSession(mode, seed, catalog, cards, deckIds)` takes one deck id per combatant index; `createBattle` deals combatant `i` from `deckIds[i]`'s `.cards`
+- [x] Mode specs remain the source of stats, teams, and controllers
+- [x] `createBattle` still throws on an unknown deck id (guard only)
+- [x] The room runtime passes mode-spec default deck ids; its test-only session factory option takes deck ids too
+- [x] Tests: each combatant is dealt from its chosen deck; same seed + same decks is byte-identical; replay still holds
+- [x] `pnpm verify` passes

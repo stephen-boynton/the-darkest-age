@@ -31,8 +31,8 @@ export interface RoomRuntimeOptions {
   seed?: () => number;
   /** Reconnect token generator; injectable for deterministic tests. */
   token?: () => string;
-  /** Test-only session factory; production sessions come from the content catalog. */
-  sessionFor?: (mode: Mode, seed: number, catalog: BattleCatalog) => BattleSession;
+  /** Test-only session factory; production sessions come from the content catalog. `deckIds` holds one deck id per combatant index. */
+  sessionFor?: (mode: Mode, seed: number, catalog: BattleCatalog, deckIds: readonly string[]) => BattleSession;
   /** Session lifetime in milliseconds; sessions never expire when null. */
   sessionLifetimeMs?: number | null;
   /** Reconnect grace period for a disconnected session; registry default when unset. */
@@ -89,7 +89,7 @@ export class RoomRuntime {
   private readonly seed: () => number;
   private readonly token: () => string;
   private readonly catalog: RoomRuntimeOptions['catalog'];
-  private readonly sessionFor: (mode: Mode, seed: number, catalog: BattleCatalog) => BattleSession;
+  private readonly sessionFor: NonNullable<RoomRuntimeOptions['sessionFor']>;
   private readonly sessions: PlayerSessionRegistry;
   private readonly onSignal: (signal: OwnershipSignal) => void;
   private readonly cards: ReadonlyMap<string, CardDefinition>;
@@ -99,7 +99,7 @@ export class RoomRuntime {
     this.clock = options.clock ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), now: () => performance.now() };
     this.seed = options.seed ?? (() => randomInt(0, 2 ** 31));
     this.token = options.token ?? (() => randomUUID());
-    this.sessionFor = options.sessionFor ?? ((mode, seedValue, cat) => createBattleSession(mode, seedValue, cat, this.cards));
+    this.sessionFor = options.sessionFor ?? ((mode, seedValue, cat, deckIds) => createBattleSession(mode, seedValue, cat, this.cards, deckIds));
     this.onSignal = options.onSignal ?? (() => undefined);
     this.sessions = options.sessions ?? new PlayerSessionRegistry({
       clock: this.clock,
@@ -456,7 +456,9 @@ export class RoomRuntime {
       }
       return;
     }
-    room.session = this.sessionFor(room.mode, this.seed(), this.catalog);
+    // Every combatant uses its mode-spec deck until the lobby lets seats choose.
+    const deckIds = this.catalog.modeSpecs[room.mode].map(spec => spec.deck);
+    room.session = this.sessionFor(room.mode, this.seed(), this.catalog, deckIds);
     for (const [index, socket] of room.sockets.entries()) {
       if (socket) {
         this.deliverSeat(socket, room, room.humanSeats[index]!, room.session.openingEvents);
