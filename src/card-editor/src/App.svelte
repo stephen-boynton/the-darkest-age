@@ -10,13 +10,18 @@
 	import { diffLines } from './lib/diff';
 	import type { ArtTuple } from './lib/api';
 	import { EditorSession } from './lib/editor-session.svelte';
-	import type { CanonicalDeckEntry, DeckDefinition, FieldError } from './lib/types';
+	import type { CanonicalClassEntry, CanonicalDeckEntry, ClassDefinition, DeckDefinition, FieldError } from './lib/types';
+	import { emptyClassDraft, classDraftToDefinition, classDefinitionToDraft, canonicalClassToDefinition, validateClassDraft, type ClassDraft } from './lib/class-draft';
+	import ClassForm from './lib/components/ClassForm.svelte';
+	import ClassPreview from './lib/components/ClassPreview.svelte';
 	import CardForm from './lib/components/CardForm.svelte';
 	import CardPreview from './lib/components/CardPreview.svelte';
 
 	let cardFile = $state<{ cards: CanonicalCard[]; hash: string }>({ cards: [], hash: '' });
 	// Canonical deck catalog: { deckId: { name, description, cards } } plus the file content hash.
 	let decks = $state<{ decks: Record<string, CanonicalDeckEntry>; hash: string }>({ decks: {}, hash: '' });
+	// Canonical class catalog: { classId: { name, description, classType, … } } plus the file content hash.
+	let classes = $state<{ classes: Record<string, CanonicalClassEntry>; hash: string }>({ classes: {}, hash: '' });
 	let families: ArtTuple[] = $state([]);
 
 	const firstFamily = $derived(families.length > 0 ? families[0].family : '');
@@ -42,6 +47,21 @@
 		validate: (draft: DeckDraft): FieldError[] => validateDeckDraft(draft, Object.entries(decks.decks).filter(([id]) => id !== deckSession.originalId).map(([, deck]) => deck.name)),
 	});
 
+	const classSession = new EditorSession<ClassDraft, ClassDefinition>({
+		endpoint: '/api/save-class',
+		conflictPrompt: (doc) => `classes.json was modified externally (class "${doc.id}"). Overwrite anyway?`,
+		saveBody: (doc, hash): unknown => ({ class: doc, mode: classSession.isNew ? 'create' : 'upsert', _hash: hash }),
+		blank: () => emptyClassDraft(),
+		toDoc: classDraftToDefinition,
+		fromDoc: classDefinitionToDraft,
+		// Names must stay unique across classes, and the default deck must exist, as the content catalog requires.
+		validate: (draft: ClassDraft): FieldError[] => validateClassDraft(draft, {
+			otherNames: Object.entries(classes.classes).filter(([id]) => id !== classSession.originalId).map(([, klass]) => klass.name),
+			deckIds: Object.keys(decks.decks),
+		}),
+	});
+	const deckOptions = $derived(Object.entries(decks.decks).map(([id, deck]) => ({ id, name: deck.name })));
+
 	let showDiff = $state(false);
 	let deckBuilderVersion = $state(0); // bump to remount DeckBuilder with fresh state
 	const diff = $derived(cardSession.dirty ? diffLines(cardSession.savedSnapshot === '' ? '' : JSON.stringify(JSON.parse(cardSession.savedSnapshot), null, '\t') + '\n', JSON.stringify(draftToCanonicalCard(cardSession.draft).card, null, '\t') + '\n') : []);
@@ -51,13 +71,15 @@
 	});
 
 	async function reload() {
-		const [cardsRes, decksRes, artRes] = await Promise.all([
+		const [cardsRes, decksRes, classesRes, artRes] = await Promise.all([
 			fetch('/api/cards'),
 			fetch('/api/decks'),
+			fetch('/api/classes'),
 			fetch('/api/art-families'),
 		]);
 		if (cardsRes.ok) cardFile = await cardsRes.json();
 		if (decksRes.ok) decks = await decksRes.json();
+		if (classesRes.ok) classes = await classesRes.json();
 		if (artRes.ok) families = await artRes.json();
 	}
 
@@ -125,7 +147,8 @@
 	function onKeyDown(event: KeyboardEvent) {
 		if ((event.metaKey || event.ctrlKey) && event.key === 's') {
 			event.preventDefault();
-			if (deckSession.active) void saveDeckDoc();
+			if (classSession.active) void saveClassDoc();
+			else if (deckSession.active) void saveDeckDoc();
 			else if (cardSession.active) void save();
 		}
 	}
@@ -171,6 +194,30 @@
 		await reload();
 	}
 
+	// ------------------------------------------------------------------
+	// Class editor flow
+	// ------------------------------------------------------------------
+	async function saveClassDoc(): Promise<boolean> {
+		classSession.status = '';
+		if (classSession.errors.length > 0) {
+			classSession.status = 'Fix validation errors before saving.';
+			return false;
+		}
+		const doc = classDraftToDefinition(classSession.draft);
+		if (classSession.isNew && doc.id in classes.classes) {
+			classSession.status = `A class with id "${doc.id}" already exists. Choose a different ID.`;
+			return false;
+		}
+		if (!(await classSession.save(doc))) return false;
+		classSession.originalId = doc.id;
+		classSession.isNew = false;
+		// Saved: the id is locked from here on.
+		classSession.draft.idEdited = true;
+		classSession.status = `Saved class "${doc.id}" into classes.json`;
+		await reload();
+		return true;
+	}
+
 	async function saveDeckDoc(): Promise<boolean> {
 		deckSession.status = '';
 		if (deckSession.errors.length > 0) {
@@ -191,14 +238,14 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKeyDown} onbeforeunload={(e) => { if (cardSession.dirty || deckSession.dirty) e.preventDefault(); }} />
+<svelte:window onkeydown={onKeyDown} onbeforeunload={(e) => { if (cardSession.dirty || deckSession.dirty || classSession.dirty) e.preventDefault(); }} />
 
 <main class="mx-auto max-w-7xl p-6">
 	<header class="mb-6 flex items-center justify-between">
 		<h1 class="text-2xl font-bold">Card Editor</h1>
-		{#if cardSession.status && !cardSession.active && !deckSession.active}<p class="text-sm text-amber-400">{cardSession.status}</p>{/if}
+		{#if cardSession.status && !cardSession.active && !deckSession.active && !classSession.active}<p class="text-sm text-amber-400">{cardSession.status}</p>{/if}
 		<div class="flex items-center gap-2">
-			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="deck-builder-nav" onclick={() => { cardSession.active = false; deckSession.active = true; }}>
+			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="deck-builder-nav" onclick={() => { cardSession.active = false; classSession.active = false; deckSession.active = true; }}>
 				Deck Builder
 			</button>
 			<button class="rounded bg-indigo-600 px-4 py-2 text-sm font-semibold hover:bg-indigo-500" onclick={() => cardSession.create()}>
@@ -207,7 +254,7 @@
 		</div>
 	</header>
 
-	{#if !cardSession.active && !deckSession.active}
+	{#if !cardSession.active && !deckSession.active && !classSession.active}
 		<section class="mb-8">
 			<h2 class="mb-3 text-lg font-semibold">Cards ({cardFile.cards.length})</h2>
 			<div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
@@ -231,6 +278,21 @@
 			</div>
 		</section>
 
+		<section class="mb-8">
+			<h2 class="mb-3 flex items-center gap-3 text-lg font-semibold">
+				Classes ({Object.keys(classes.classes).length})
+				<button class="rounded bg-indigo-600 px-3 py-1 text-sm font-semibold hover:bg-indigo-500" data-testid="new-class" onclick={() => classSession.create()}>+ New Class</button>
+			</h2>
+			<ul class="list-inside list-disc text-sm text-gray-400">
+				{#each Object.entries(classes.classes) as [classId, klass] (classId)}
+					<li class="flex items-center gap-2">
+						<span>{klass.name} <span class="text-gray-600">({classId} · {klass.classType} · {klass.maxHp}/{klass.energy}/{klass.handDraw} · {decks.decks[klass.defaultDeck]?.name ?? klass.defaultDeck})</span></span>
+						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-class-{classId}" onclick={() => classSession.edit(canonicalClassToDefinition(classId, klass), classes.hash)}>Edit</button>
+					</li>
+				{/each}
+			</ul>
+		</section>
+
 		<section>
 			<h2 class="mb-3 flex items-center gap-3 text-lg font-semibold">
 				Decks ({Object.keys(decks.decks).length})
@@ -246,6 +308,25 @@
 				{/each}
 			</ul>
 		</section>
+	{:else if classSession.active}
+		<section class="mb-4 flex items-center gap-3">
+			<button class="text-sm text-gray-400 underline" onclick={() => classSession.discard()}>← Back to list</button>
+			<h2 class="text-lg font-semibold">
+				{classSession.isNew ? 'New Class' : `Editing: ${classSession.originalId}`}
+				{#if classSession.dirty}<span class="ml-2 inline-block h-2 w-2 rounded-full bg-amber-400" title="Unsaved changes"></span>{/if}
+			</h2>
+			<button class="ml-auto rounded bg-green-600 px-4 py-1.5 text-sm font-semibold hover:bg-green-500 disabled:opacity-40" data-testid="save-class" disabled={classSession.errors.length > 0} onclick={() => void saveClassDoc()}>Save Class</button>
+		</section>
+		{#if classSession.status}<p class="mb-3 text-sm {classSession.status.startsWith('Saved') ? 'text-green-400' : 'text-amber-400'}">{classSession.status}</p>{/if}
+		<div class="grid gap-6 lg:grid-cols-2">
+			<ClassForm bind:draft={classSession.draft} errors={classSession.errors} decks={deckOptions} idLocked={!classSession.isNew} />
+			<div class="space-y-4">
+				<ClassPreview draft={classSession.draft} />
+				{#if classSession.errors.length > 0}
+					<ErrorBanner errors={classSession.errors} title="{classSession.errors.length} validation error{classSession.errors.length === 1 ? '' : 's'}" testid="class-error-banner" />
+				{/if}
+			</div>
+		</div>
 	{:else if deckSession.active}
 		<section class="mb-4 flex items-center gap-3">
 			<button class="text-sm text-gray-400 underline" onclick={() => deckSession.discard()}>← Back to list</button>

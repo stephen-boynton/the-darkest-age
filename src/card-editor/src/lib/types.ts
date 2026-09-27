@@ -1,5 +1,6 @@
-// Card/Deck type definitions for the card-editor web tool.
+// Card/Deck/Class type definitions for the card-editor web tool.
 // Generated from survey of data/cards/*.json, data/decks/*.json, and src/content/ load/validate logic.
+import type { CanonicalClass } from '../../../content/classes.js';
 
 // ---------------------------------------------------------------------------
 // Effect types
@@ -200,6 +201,16 @@ export interface CanonicalDeckEntry {
 export interface DeckDefinition extends CanonicalDeckEntry {
 	id: string;
 }
+
+// ---------------------------------------------------------------------------
+// Class definition
+// ---------------------------------------------------------------------------
+
+/** One canonical class as classes.json stores it, keyed by its id (the game's own shape). */
+export type CanonicalClassEntry = CanonicalClass;
+
+/** A canonical class with its id: the document the editor loads and saves. */
+export type ClassDefinition = CanonicalClassEntry & { id: string };
 
 // ---------------------------------------------------------------------------
 // Art mapping

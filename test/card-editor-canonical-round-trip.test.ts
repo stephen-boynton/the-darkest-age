@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import { loadCanonicalCards, saveCanonicalCard } from '../src/card-editor/src/lib/canonical-store.js';
 import { loadCanonicalDecks, saveCanonicalDeck } from '../src/card-editor/src/lib/canonical-deck-store.js';
 import { blankCard, draftToCanonicalCard, validateDraft } from '../src/card-editor/src/lib/card-draft.js';
+import { loadCanonicalClasses, saveCanonicalClass } from '../src/card-editor/src/lib/canonical-class-store.js';
+import { classDraftToDefinition, emptyClassDraft } from '../src/card-editor/src/lib/class-draft.js';
 import { validateContent, type RawContent } from '../src/content/catalog.js';
 import type { Mode } from '../src/rules/types.js';
 
@@ -165,6 +167,36 @@ test('editor-saved deck round-trips and resolves via a runtime mode specificatio
 			saveCanonicalDeck(decksFile, { ...deck, cards: ['ghost'] }, cardsFile, { mode: 'upsert' }).status,
 			'error',
 		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// Classes ticket 18: a class authored in the editor and saved into the
+// canonical classes.json loads through the game's content validation, and a
+// mode seat playing it resolves.
+test('an editor-saved class round-trips through validateContent', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'class-round-trip-'));
+	try {
+		const classesFile = join(dir, 'classes.json');
+		const decksFile = join(dir, 'decks.json');
+		writeFileSync(decksFile, JSON.stringify(BASE.decks, null, '\t') + '\n');
+		const doc = classDraftToDefinition({
+			...emptyClassDraft(), id: 'spider_queen', name: 'Spider Queen', description: 'Queen of spiders.', classType: 'enemy',
+			maxHp: '40', energy: '3', handDraw: '4', initiativeBonus: '-1', energyName: 'Venom', defaultDeck: 'starter', smallImage: 'queen_small.png',
+		});
+		assert.equal(saveCanonicalClass(classesFile, doc, decksFile, { mode: 'create' }).status, 'saved');
+
+		const { classes } = loadCanonicalClasses(classesFile);
+		const seat = { id: 'queen', name: 'Queen', team: 1, controller: 'ai', classId: 'spider_queen' };
+		const validated = validateContent({
+			cards: BASE.cards, decks: loadCanonicalDecks(decksFile).decks, classes,
+			modes: { pve: [seat], coop: [seat], pvp: [seat] } as unknown as RawContent['modes'], addedEnemyClass: 'spider_queen',
+		});
+		assert.deepEqual(validated.classes.get('spider_queen'), {
+			name: 'Spider Queen', description: 'Queen of spiders.', classType: 'enemy', maxHp: 40, energy: 3, energyName: 'Venom',
+			handDraw: 4, initiativeBonus: -1, defaultDeck: 'starter', smallImage: 'queen_small.png'
+		});
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

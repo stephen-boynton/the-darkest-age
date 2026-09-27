@@ -23,6 +23,10 @@ import {
   loadCanonicalDecks,
   saveCanonicalDeck,
 } from './src/lib/canonical-deck-store.ts'
+import {
+  loadCanonicalClasses,
+  saveCanonicalClass,
+} from './src/lib/canonical-class-store.ts'
 
 // Resolve paths relative to the repo root (two levels up from src/card-editor/)
 // Canonical layout (ADR 0001): cards live in src/content/data/cards.json and
@@ -30,6 +34,7 @@ import {
 const REPO_ROOT = join(process.cwd(), '../..')
 const CARDS_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'cards.json')
 const DECKS_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'decks.json')
+const CLASSES_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'classes.json')
 const ART_DIR = join(REPO_ROOT, 'src', 'art')
 
 function emitJSON(res: ServerResponse, status: number, data: unknown) {
@@ -133,6 +138,25 @@ const APIMiddleware = (): Plugin => ({
       }, await readBody(req))
     })
 
+    // POST /api/save-class — validate and upsert a class into the canonical
+    // src/content/data/classes.json with the game's own per-class rules,
+    // checked against the canonical decks (unknown fields, bad stats, unsafe
+    // image names, an unknown default deck, and duplicate names rejected).
+    // Body: { class, mode?: 'create'|'upsert', _hash? }.
+    server.middlewares.use('/api/save-class', async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
+      if (req.method !== 'POST') return next()
+      await handleSave(res, (raw: unknown) => {
+        const { class: doc, mode, _hash } = (raw ?? {}) as { class?: unknown; mode?: unknown; _hash?: unknown }
+        if (typeof mode !== 'undefined' && mode !== 'create' && mode !== 'upsert') {
+          return { status: 'error', id: '', error: "mode must be 'create' or 'upsert'" }
+        }
+        return saveCanonicalClass(CLASSES_FILE, doc, DECKS_FILE, {
+          mode: mode as 'create' | 'upsert' | undefined,
+          expectedHash: extractExpectedHash({ _hash }),
+        })
+      }, await readBody(req))
+    })
+
     // POST /api/delete-card — remove a card entry from the canonical cards.json
     server.middlewares.use('/api/delete-card', async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
       if (req.method !== 'POST') return next()
@@ -180,6 +204,16 @@ const APIMiddleware = (): Plugin => ({
       if (req.method !== 'GET') return next()
       try {
         emitJSON(res, 200, loadCanonicalDecks(DECKS_FILE))
+      } catch (e) {
+        emitJSON(res, 500, { status: 'error', error: (e as Error).message })
+      }
+    })
+
+    // GET /api/classes — the canonical class catalog file (classes + content hash)
+    server.middlewares.use('/api/classes', (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
+      if (req.method !== 'GET') return next()
+      try {
+        emitJSON(res, 200, loadCanonicalClasses(CLASSES_FILE))
       } catch (e) {
         emitJSON(res, 500, { status: 'error', error: (e as Error).message })
       }

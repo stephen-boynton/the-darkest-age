@@ -15,6 +15,11 @@ const CARDS_RESPONSE = {
 	hash: 'abc123',
 };
 
+const CLASSES_RESPONSE = {
+	classes: { warden: { name: 'Warden', description: 'Stands firm.', classType: 'player', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 0, defaultDeck: 'starter' } },
+	hash: 'classhash',
+};
+
 const respond = (status: number, body: unknown) =>
 	new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -27,6 +32,8 @@ beforeEach(() => {
 		if (init?.method === 'POST' && String(url).includes('delete-card')) return respond(200, { status: 'deleted', hash: 'def456' });
 		if (init?.method === 'POST' && String(url).includes('delete-deck')) return respond(200, { status: 'deleted', hash: 'deck456' });
 		if (String(url).includes('/api/decks')) return respond(200, { decks: { starter: { name: 'Starter', description: 'Holy.', cards: ['holy_wrath'] } }, hash: 'deckhash' });
+		if (init?.method === 'POST' && String(url).includes('save-class')) return respond(200, { status: 'saved', id: 'x', hash: 'class456' });
+		if (String(url).includes('/api/classes')) return respond(200, CLASSES_RESPONSE);
 		if (String(url).includes('/api/art-families')) return respond(200, []);
 		if (String(url).includes('/api/cards')) return respond(200, CARDS_RESPONSE);
 		return respond(400, { error: 'unexpected fetch in test: ' + url });
@@ -100,5 +107,57 @@ describe('View diff link (ticket 05)', () => {
 		fireEvent.click(screen.getByTestId('view-diff'));
 		await waitFor(() => expect(screen.getByTestId('diff-panel')).toBeTruthy());
 		expect(screen.getByTestId('diff-panel').textContent).toContain('Holy Wrath!');
+	});
+});
+
+describe('class authoring (Classes ticket 18)', () => {
+	it('lists classes above decks with their type, stats and default deck name', async () => {
+		render(App);
+		const heading = await screen.findByText(/Classes \(1\)/);
+		const decksHeading = screen.getByText(/Decks \(1\)/);
+		expect(heading.compareDocumentPosition(decksHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText('(warden · player · 40/3/4 · Starter)')).toBeTruthy();
+	});
+
+	it('a new class auto-slugs its id, previews live, and saves with Ctrl+S through /api/save-class', async () => {
+		render(App);
+		await fireEvent.click(await screen.findByTestId('new-class'));
+		expect(screen.getByTestId('class-error-banner').textContent).toContain('Default deck is required');
+		const name = screen.getByLabelText('Name');
+		await fireEvent.input(name, { target: { value: 'Spider Queen' } });
+		await fireEvent.blur(name);
+		expect((screen.getByLabelText(/^ID/) as HTMLInputElement).value).toBe('spider_queen');
+		await fireEvent.input(screen.getByLabelText('Description'), { target: { value: 'Queen of spiders.' } });
+		await fireEvent.click(screen.getByLabelText('enemy'));
+		await fireEvent.input(screen.getByLabelText('Max HP'), { target: { value: '40' } });
+		await fireEvent.input(screen.getByLabelText('Energy'), { target: { value: '3' } });
+		await fireEvent.input(screen.getByLabelText('Hand draw'), { target: { value: '4' } });
+		await fireEvent.input(screen.getByLabelText('Energy name'), { target: { value: 'Venom' } });
+		await fireEvent.change(screen.getByLabelText('Default deck'), { target: { value: 'starter' } });
+		expect(screen.getByTestId('class-preview-stats').textContent).toContain('Venom 3');
+		expect(screen.getByTestId('class-preview-stats').textContent).toContain('Initiative +0');
+		expect(screen.queryByTestId('class-error-banner')).toBeNull();
+
+		await fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+		await waitFor(() => expect(fetchCalls.some((c) => String(c.url).includes('save-class'))).toBe(true));
+		const body = JSON.parse(String(fetchCalls.find((c) => String(c.url).includes('save-class'))!.init!.body));
+		expect(body).toEqual({
+			class: { id: 'spider_queen', name: 'Spider Queen', description: 'Queen of spiders.', classType: 'enemy', maxHp: 40, energy: 3, energyName: 'Venom', handDraw: 4, initiativeBonus: 0, defaultDeck: 'starter' },
+			mode: 'create',
+		});
+		await screen.findByText('Saved class "spider_queen" into classes.json');
+		expect((screen.getByLabelText(/^ID/) as HTMLInputElement).disabled).toBe(true);
+	});
+
+	it('an unserved image name previews as the placeholder with a note; an existing class locks its id', async () => {
+		render(App);
+		await fireEvent.click(await screen.findByTestId('edit-class-warden'));
+		expect((screen.getByLabelText(/^ID/) as HTMLInputElement).disabled).toBe(true);
+		await fireEvent.input(screen.getByLabelText('Small image'), { target: { value: 'warden_small.png' } });
+		const preview = screen.getByTestId('class-smallImage-preview');
+		expect(preview.textContent).toContain('Wa');
+		expect(preview.textContent).toContain('not served: shows placeholder');
+		await fireEvent.input(screen.getByLabelText('Large image'), { target: { value: 'Attack_Card_1_emblem_text_panel.png' } });
+		expect(screen.getByTestId('class-largeImage-preview').querySelector('img')?.getAttribute('src')).toBe('/art/base_cards/cut/Attack_Card_1_emblem_text_panel.png');
 	});
 });
