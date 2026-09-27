@@ -447,6 +447,25 @@ export function recordLastPlayedCard(state: LastPlayedCards, played: PlayedEvent
 }
 
 /**
+ * Folds one played event into the drawn combatant panels, so a hit moves its
+ * target's panel as it lands rather than at the next commit: a `DamageDealt`
+ * lowers the panel at `targetIndex` — `hp` by `amount` (the HP lost) and
+ * `block` by `blocked` (the block consumed), each clamped at 0. Any other
+ * event, or a target with no panel, returns `panels` as is.
+ */
+export function applyPlayedEventToPanels(panels: CombatantPanel[], played: PlayedEvent): CombatantPanel[] {
+	const event = played.event as { type?: unknown; targetIndex?: unknown; amount?: unknown; blocked?: unknown } | null;
+	if (!event || typeof event !== 'object' || event.type !== 'DamageDealt' || typeof event.targetIndex !== 'number') return panels;
+	const { targetIndex } = event;
+	if (!panels.some(panel => panel.index === targetIndex)) return panels;
+	const amount = typeof event.amount === 'number' ? event.amount : 0;
+	const blocked = typeof event.blocked === 'number' ? event.blocked : 0;
+	return panels.map(panel => panel.index === targetIndex
+		? { ...panel, hp: Math.max(0, panel.hp - amount), block: Math.max(0, panel.block - blocked) }
+		: panel);
+}
+
+/**
  * The center play area: one persistent slot per combatant index, dead or
  * alive, showing its last played card from `lastPlayedCards`.
  */

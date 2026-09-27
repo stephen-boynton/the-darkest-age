@@ -4,7 +4,7 @@
 // never the battle screen — so this coverage survives any rendering change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, describeEffects, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
+import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, describeEffects, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView } from '../src/session/battle-session.js';
 import type { CardDefinition, ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -151,6 +151,46 @@ test('recording a played card does not mutate the prior tracked state', () => {
 	const before = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(0, 'strike')));
 	recordLastPlayedCard(before, played(cardPlayed(0, 'bash')));
 	assert.deepEqual(before, { 0: 'strike' });
+});
+
+// --- panels as events play ---
+
+function damage(targetIndex: number, amount: number, blocked: number) {
+	return { type: 'DamageDealt', sourceIndex: 1 - targetIndex, targetIndex, amount, blocked };
+}
+
+const blockedGoblinView = makeView(0, { combatants: [makeView(0).combatants[0]!, combatant({ id: 'goblin', name: 'Goblin', team: 1, controller: 'ai', hp: 20, block: 4 })] });
+
+test('played damage lowers its target panel\'s HP by the amount and block by the block consumed', () => {
+	const panels = applyPlayedEventToPanels(computeCombatantPanels(blockedGoblinView, 0), played(damage(1, 5, 3)));
+	assert.deepEqual(panels.map(panel => [panel.index, panel.hp, panel.block]), [[0, 30, 0], [1, 15, 1]]);
+});
+
+test('played damage clamps HP and block at 0', () => {
+	const panels = applyPlayedEventToPanels(computeCombatantPanels(blockedGoblinView, 0), played(damage(1, 25, 9)));
+	assert.deepEqual(panels.find(panel => panel.index === 1), { ...computeCombatantPanels(blockedGoblinView, 0)[1]!, hp: 0, block: 0 });
+});
+
+test('played damage does not mutate the prior panels', () => {
+	const before = computeCombatantPanels(blockedGoblinView, 0);
+	applyPlayedEventToPanels(before, played(damage(1, 5, 3)));
+	assert.deepEqual(before, computeCombatantPanels(blockedGoblinView, 0));
+});
+
+test('events other than damage, or damage to a combatant with no panel, return the same panels', () => {
+	const goblinDead = makeView(0, { combatants: [makeView(0).combatants[0]!, combatant({ id: 'goblin', name: 'Goblin', team: 1, alive: false })] });
+	const panels = computeCombatantPanels(goblinDead, 0);
+	for (const event of [
+		cardPlayed(0, 'strike'),
+		{ type: 'BlockGained', targetId: 'hero', amount: 4 },
+		damage(1, 5, 0),
+		damage(7, 5, 0),
+		{ type: 'DamageDealt', targetIndex: '0', amount: 5, blocked: 0 },
+		null,
+		'DamageDealt'
+	]) {
+		assert.equal(applyPlayedEventToPanels(panels, played(event)), panels);
+	}
 });
 
 test('the screen view-model carries the last played card per combatant', () => {

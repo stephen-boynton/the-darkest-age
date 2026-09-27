@@ -12,13 +12,13 @@
  * Every player intent leaves through one injected callback, and the stage is
  * injected so component tests run headless under node:test with a fake.
  * Input is ignored while the event-batch animator holds the presentation
- * lock; event playback drives the event log, floating damage numbers, and
- * the center play area's last played cards.
+ * lock; event playback drives the event log, floating damage numbers, the
+ * HP and block of hit panels, and the center play area's last played cards.
  */
 import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
-import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, sameDropTarget, selectCardToPlay, setHoveredCard, setSelectedCard, snapAimTarget, startCardDrag, validDropTargets, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
+import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, sameDropTarget, selectCardToPlay, setHoveredCard, setSelectedCard, snapAimTarget, startCardDrag, validDropTargets, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
 
 /**
  * The canvas side of the screen: draws view-model data and reports clicks.
@@ -133,7 +133,7 @@ export interface BattleScreenOptions {
 export interface BattleScreen {
 	/** Commits one authoritative update after the animator finished its batch. */
 	commit(view: BattleView, validActions: readonly ValidAction[], turnMsRemaining: number | null, seat: number): void;
-	/** Renders one playing event: log line, floating damage/effect numbers, and the center play area. */
+	/** Renders one playing event: log line, floating damage/effect numbers, hit panels, and the center play area. */
 	showEvent(played: PlayedEvent): void;
 	/** Ticks the header's remaining turn time between commits (presentation only). */
 	updateTurnTime(msRemaining: number | null): void;
@@ -346,6 +346,16 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 			current.model.lastPlayedCards = lastPlayedCards;
 			current.model.centerPlay = computeCenterPlaySlots(current.view, lastPlayedCards, cards);
 			stage.renderCenterPlay(current.model.centerPlay);
+		}
+		// A hit moves its target's panel as it lands; the next commit redraws
+		// the authoritative panels. Redrawing rebuilds the panels, so it comes
+		// before the floats that attach to them.
+		if (current) {
+			const panels = applyPlayedEventToPanels(current.model.panels, played);
+			if (panels !== current.model.panels) {
+				current.model.panels = panels;
+				stage.renderPanels(panels);
+			}
 		}
 		for (const effect of computeVisualEffects(played, current?.model.panels ?? [])) {
 			if (effect.kind === 'log') {

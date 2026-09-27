@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { createBattleScreen, type AimLine, type BattleScreen, type BattleStage, type ChromeState, type EndBanner, type HandBlock, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
 import type { CenterPlaySlot, CombatantPanel, DropTarget, FloatEffect, HandCardState, SynergySlotState, TurnState } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
+import type { PlayedEvent } from '../src/client/event-batch-animator.js';
 import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
 import { cards, catalog, combatant, makeView, ownHand, viewWithHand } from './battle-view-fixtures.js';
 
@@ -472,6 +473,68 @@ test('the screen renders emitted log entries and stage floats, and clears floats
 	assert.deepEqual(stage.floats.map(float => [float.target.index, float.tone, float.text]), [[0, 'damage', '-7']]);
 	screen.commit(makeView(0), [], null, 0);
 	assert.deepEqual(stage.floats, []);
+});
+
+function hit(targetIndex: number, amount: number, blocked: number, index = 0): PlayedEvent {
+	return { event: { type: 'DamageDealt', sourceIndex: 1 - targetIndex, targetIndex, amount, blocked }, index, batchIndex: 0 };
+}
+
+/** The hero at 30 HP with 4 block, against a goblin. */
+function guardedHeroView(): BattleView {
+	return makeView(0, { combatants: [combatant({ id: 'hero', name: 'Hero', team: 0, block: 4 }), makeView(0).combatants[1]!] });
+}
+
+function heroPanel(stage: FakeStage): [number, number] {
+	const hero = stage.panels.find(panel => panel.index === 0)!;
+	return [hero.hp, hero.block];
+}
+
+test('a played hit redraws its target panel with the HP and block it lost, before the next commit', () => {
+	const { screen, stage } = makeScreen(guardedHeroView());
+	screen.showEvent(hit(0, 5, 3));
+	assert.deepEqual(heroPanel(stage), [25, 1]);
+	assert.equal(stage.panels.find(panel => panel.index === 1)?.hp, 30);
+});
+
+test('a played hit still floats its damage on the redrawn panel', () => {
+	const { screen, stage } = makeScreen(guardedHeroView());
+	screen.showEvent(hit(0, 5, 3));
+	assert.deepEqual(stage.floats.map(float => [float.target.index, float.text]), [[0, '-5']]);
+});
+
+test('a fully blocked hit lowers only the block', () => {
+	const { screen, stage } = makeScreen(guardedHeroView());
+	screen.showEvent(hit(0, 0, 4));
+	assert.deepEqual(heroPanel(stage), [30, 0]);
+	assert.deepEqual(stage.floats.map(float => float.text), ['blocked']);
+});
+
+test('several hits lower the panel cumulatively, one hit at a time', () => {
+	const { screen, stage } = makeScreen(guardedHeroView());
+	screen.showEvent(hit(0, 2, 4, 0));
+	assert.deepEqual(heroPanel(stage), [28, 0]);
+	screen.showEvent(hit(0, 6, 0, 1));
+	assert.deepEqual(heroPanel(stage), [22, 0]);
+});
+
+test('a played card leaves the panels undrawn', () => {
+	const { screen, stage } = makeScreen(makeView(0));
+	const drawn = stage.panels;
+	screen.showEvent({ event: { type: 'CardPlayed', combatantIndex: 1, cardId: catalog.cards[0]!.id, row: 'action', destination: 'discard' }, index: 0, batchIndex: 0 });
+	assert.equal(stage.panels, drawn);
+});
+
+test('a killing hit leaves the drawn HP at 0, never below', () => {
+	const { screen, stage } = makeScreen(makeView(0));
+	screen.showEvent(hit(0, 45, 0));
+	assert.deepEqual(heroPanel(stage), [0, 0]);
+});
+
+test('the next commit draws the authoritative panels over the hits played', () => {
+	const { screen, stage } = makeScreen(guardedHeroView());
+	screen.showEvent(hit(0, 5, 3));
+	screen.commit(makeView(0, { combatants: [combatant({ id: 'hero', name: 'Hero', team: 0, hp: 27, block: 2 }), makeView(0).combatants[1]!] }), [], null, 0);
+	assert.deepEqual(heroPanel(stage), [27, 2]);
 });
 
 test('the event log on the stage keeps only the 50 most recent entries', () => {
