@@ -50,22 +50,24 @@ export interface ConnectionClientOptions {
   displayName: () => string | null;
   /** Classifies a connection that closes before the server answers. */
   httpProbe?: () => Promise<HttpProbeResult>;
+  /** Abandons an open attempt the endpoint never answers (see `SocketChannelOptions`). */
+  openTimeoutMs?: number;
   onEvent: (event: ConnectionEvent) => void;
 }
 
 /**
  * Resolves the multiplayer WebSocket endpoint: the documented `?server=`
  * query override wins verbatim (split client/server development); otherwise
- * the endpoint is derived from the served page origin, with `ws` or `wss`
- * matching the page protocol. The derivation is path-agnostic because the
- * server accepts the handshake on any path.
+ * the endpoint is the served page origin at `/ws`, with `ws` or `wss`
+ * matching the page protocol. The server accepts the handshake on any path;
+ * `/ws` is what the Vite dev server proxies to the game server.
  */
 export function deriveServerUrl(search: string, pageOrigin: string): string {
   const override = new URLSearchParams(search).get('server');
   if (override) return override;
   const page = new URL(pageOrigin);
   const scheme = page.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${scheme}//${page.host}`;
+  return `${scheme}//${page.host}/ws`;
 }
 
 export class ConnectionClient {
@@ -82,6 +84,7 @@ export class ConnectionClient {
       endpointUrl: () => options.serverUrl,
       serverUrl: options.serverUrl,
       ...(options.httpProbe ? { httpProbe: options.httpProbe } : {}),
+      ...(options.openTimeoutMs !== undefined ? { openTimeoutMs: options.openTimeoutMs } : {}),
       reconnectPolicy: cappedBackoffPolicy(DEFAULT_RECONNECT_BASE_MS, DEFAULT_RECONNECT_MAX_MS),
       onConnecting: () => options.onEvent({ kind: 'connecting' }),
       // Every open re-sends whichever handshake fits: resume a stored session, else establish.

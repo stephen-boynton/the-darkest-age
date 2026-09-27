@@ -38,17 +38,18 @@ address when one is discoverable).
 ## Sharing one usable URL from host to player
 
 The server banner prints two lobby URLs. For the **host machine** itself use
-the **host** one (localhost still needs the server override, because the Vite
-page origin is not the game server):
-`http://localhost:5173/?server=ws://localhost:8787`.
+the **host** one: `http://localhost:5173/`.
 
-For the **second device** on the LAN, share the **lan** one. It carries the
-client origin and the explicit `?server=` override (documented with
-`deriveServerUrl` in `src/client/connection-client.ts`):
+For the **second device** on the LAN, share the **lan** one:
 
 ```
-http://<lan-ip>:5173/?server=ws://<lan-ip>:8787
+http://<lan-ip>:5173/
 ```
+
+Neither needs a `?server=` override: the client connects to `/ws` on the page
+origin, and the Vite dev server (`vite.config.ts`) proxies that to the game
+server. A `?server=` override (documented with `deriveServerUrl` in
+`src/client/connection-client.ts`) still wins when given, for split setups.
 
 - `<lan-ip>` is the same LAN address shown in the server's startup banner.
 - Each player enters a display name, then one creates a room for the mode
@@ -68,8 +69,10 @@ http://<lan-ip>:5173/?server=ws://<lan-ip>:8787
 - The browser on the second device is a current desktop or mobile browser
   with WebSocket support.
 - Host firewalls (macOS Application Firewall, Windows Defender Firewall,
-  `ufw`, …) allow inbound connections on the server port (default **8787**,
-  TCP) and the Vite client port (default **5173**, TCP). The first run may
+  `ufw`, …) allow inbound connections on the Vite client port (default
+  **5173**, TCP). The second device reaches the game server through the Vite
+  proxy, so the server port (default **8787**) only needs to be open for a
+  `?server=` override that points at it directly. The first run may
   prompt — accept for private networks.
 
 **This milestone does not guarantee**
@@ -95,7 +98,7 @@ below; it feeds the follow-on connection-and-ownership-hardening spec.
 | --- | --- | --- |
 | 1 | Start `pnpm dev:lan` from a clean checkout | Both banners print; no startup failure output |
 | 2 | Note the effective bind address and port from the server banner | e.g. `0.0.0.0:8787`, advertised `ws://<lan-ip>:8787` |
-| 3 | On the **second device**, open the health check in a browser: `http://<lan-ip>:8787/health` | HTTP 200 JSON body with `"ready": true` |
+| 3 | On the **second device**, open the health check in a browser: `http://<lan-ip>:5173/health` (proxied to the server) | HTTP 200 JSON body with `"ready": true` |
 | 4 | On the **second device**, open the shared lobby URL and enter a name | The lobby shows the room list; connection diagnostics do not report a failure |
 | 5 | Create a co-op or PvP room on one device and join it from the other; both ready, the Host starts | Both seats fill; the battle starts on both devices with each player's chosen deck |
 | 6 | Note any firewall or browser restrictions encountered | Recorded below |

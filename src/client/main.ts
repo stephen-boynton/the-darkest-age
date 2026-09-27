@@ -105,6 +105,7 @@ const connection = new ConnectionClient({
     const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     return { status: res.status, body: await res.text() };
   }, healthUrlFor(serverUrl)),
+  openTimeoutMs: 5000,
   onEvent: onConnectionEvent
 });
 

@@ -84,7 +84,9 @@ const APIMiddleware = (): Plugin => ({
         res.end('Not found')
         return
       }
-      const file = serveArtFile(ART_DIR, `/art/${req.url ?? ''}`)
+      // connect strips the '/art' mount, so req.url is the '/base_cards/cut/...'
+      // form that artUrlToFilename accepts directly.
+      const file = serveArtFile(ART_DIR, req.url ?? '')
       if (file.status !== 200) {
         res.statusCode = 404
         res.end('Not found')

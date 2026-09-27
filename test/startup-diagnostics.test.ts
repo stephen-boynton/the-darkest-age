@@ -106,8 +106,8 @@ describe('startup diagnostics seam', () => {
   describe('lobby entry URLs', () => {
     it('builds a host URL and a LAN URL into the lobby, with no room or mode', () => {
       const { hostUrl, lanUrl } = buildEntryUrls(LAN_IP);
-      assert.equal(hostUrl, 'http://localhost:5173/?server=ws://192.168.1.10:9000/ws');
-      assert.equal(lanUrl, 'http://192.168.1.10:5173/?server=ws://192.168.1.10:9000/ws');
+      assert.equal(hostUrl, 'http://localhost:5173/');
+      assert.equal(lanUrl, 'http://192.168.1.10:5173/');
     });
 
     it('honours a configured client port', () => {
@@ -116,9 +116,9 @@ describe('startup diagnostics seam', () => {
       assert.ok(/192\.168\.1\.10:8000/.test(lanUrl), lanUrl);
     });
 
-    it('uses the effective endpoint port and ws path', () => {
+    it('takes the LAN host from the effective endpoint and carries no ?server= override', () => {
       const { lanUrl } = buildEntryUrls(LOOPBACK);
-      assert.ok(lanUrl.includes('ws://127.0.0.1:8787/ws'), lanUrl);
+      assert.equal(lanUrl, 'http://127.0.0.1:5173/');
     });
 
     it('emits a copy-paste line block labelling host and lan', () => {

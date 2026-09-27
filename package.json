@@ -8,10 +8,9 @@
     "verify": "npm run build && npm run lint && npm run test && npm run build:client && npm --prefix src/card-editor run check && npm --prefix src/card-editor run test && npm --prefix src/card-editor run build",
     "test": "tsx --test test/**/*.test.ts",
     "lint": "eslint .",
-    "dev": "concurrently 'pnpm dev:client' 'pnpm dev:server'",
+    "dev": "concurrently 'pnpm dev:client --host' 'pnpm dev:server'",
     "dev:server": "tsx src/server/index.ts",
-    "dev:client": "vite",
-    "dev:lan": "concurrently 'pnpm dev:server' 'pnpm dev:client -- --host'"
+    "dev:client": "vite"
   },
   "dependencies": {
     "konva": "^10.6.0",

@@ -30,7 +30,10 @@ pnpm dev
 ```
 
 - **Game server** — `src/server/index.ts`, bound to `0.0.0.0:8787` by default.
-- **Client** — Vite dev server on port **5173**.
+- **Client** — Vite dev server on port **5173**, started with `--host` so
+  other devices on the LAN can reach it too. It proxies `/ws` (the game
+  WebSocket) and `/health` to the game server, so a browser only ever talks
+  to port 5173.
 
 ### Auto-generated lobby URLs
 
@@ -39,13 +42,14 @@ URLs** — one for this machine and one for a second device on the LAN:
 
 ```
 lobby URLs (open one per device, then create or join a room):
-  host: http://localhost:5173/?server=ws://<host>:8787/ws
-  lan:  http://<lan-ip>:5173/?server=ws://<host>:8787/ws
+  host: http://localhost:5173/
+  lan:  http://<lan-ip>:5173/
 ```
 
-The client page origin (`:5173`) differs from the game server (`:8787`), so
-each URL carries the explicit `?server=` override the client needs — the
-client never assumes the page's origin is the game server.
+The client connects to `/ws` on the page origin, which the Vite dev server
+(`vite.config.ts`) proxies to the game server on `TDA_PORT`/`PORT`
+(default 8787), so the URLs need no `?server=` override. An explicit
+`?server=ws://<host>:<port>/ws` still wins when given.
 
 ### Playing through the lobby
 
@@ -66,15 +70,24 @@ player, so you can test a multi-seat room from one machine.
 
 ## Two devices on one LAN
 
-Start the stack with LAN-capable bindings and a `--host` client:
+`pnpm dev` is already LAN-reachable; `pnpm dev:lan` starts the same stack and
+is the command the playtest guide documents:
 
 ```sh
 pnpm dev:lan
 ```
 
-From the **host's server banner**, copy the **lan** lobby URL to the second
-device. Both players then meet in the lobby: one creates a room, the other
-joins it from the room list.
+1. From the **host's server banner**, copy the **lan** lobby URL
+   (`http://<lan-ip>:5173/`) to the second device. No `?server=` parameter is
+   needed.
+2. Optional sanity check from the second device:
+   `http://<lan-ip>:5173/health` should return `"ready": true`.
+3. Both players enter a name and meet in the lobby: one creates a room, the
+   other joins it from the room list, both pick decks and ready, and the Host
+   starts.
+
+Only the client port (**5173/TCP**) has to be reachable from the second
+device; the game server port (8787) stays behind the Vite proxy.
 
 Verification and the full acceptance checklist (firewall notes, health check,
 non-guarantees) are in [`docs/lan-playtest.md`](docs/lan-playtest.md).
@@ -99,6 +112,8 @@ also serves a health/readiness endpoint:
 
 - `GET /health` or `GET /healthz` → HTTP **200** with
   `{ "ready": true, ... }` when ready (HTTP 503 with a `reason` otherwise).
+  During development `/health` is also reachable through the client at
+  `http://<host>:5173/health`.
 
 ## Running the checks
 
@@ -137,11 +152,18 @@ injected and tested without opening sockets.
 
 - **Client shows connection diagnostics before battle** — if a player typed a
   wrong address, the failure reason appears on screen (there is no page-level
-  false start).
+  false start). A WebSocket handshake that gets no answer within 5 seconds is
+  abandoned and retried with backoff rather than hanging on "Connecting…".
+- **Stale `?server=` links** — older lobby URLs carried
+  `?server=ws://<host>:8787/ws`. They still work if port 8787 is open, but the
+  plain `http://<host>:5173/` URL is preferred.
+- **Dropped connection mid-battle** — the client reconnects and resumes the
+  seat automatically. A player gone longer than the 5-minute grace period
+  loses their seat, which abandons the battle for everyone.
 - **Another device can't reach the server** — check that firewalls (macOS
-  Application Firewall, Windows Defender, `ufw`, …) allow **8787/TCP** and
-  **5173/TCP**, and that both devices are on the same trusted LAN.
-- **Restart loses every session** — sessions are process-local and
+  Application Firewall, Windows Defender, `ufw`, …) allow **5173/TCP** (the
+  game server is reached through the Vite proxy), and that both devices are on the same trusted LAN.
+- **Restart loses every session** — sessions and rooms are process-local and
   unauthenticated. After a server restart, players must re-enter via a fresh
   page load. No TLS, no NAT traversal, no internet relay — development/LAN
   only.

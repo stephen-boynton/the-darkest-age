@@ -90,6 +90,12 @@ export interface SocketChannelOptions<TMsg> {
   onUnreachable: (failure: { kind: ConnectionFailureKind; message: string }) => void;
   /** The live socket closed unexpectedly; a reconnect follows per the policy. */
   onClose?: () => void;
+  /**
+   * How long a socket may stay unopened before the channel abandons it and
+   * handles it as a close. A handshake the endpoint never answers (e.g. a dev
+   * server that holds unknown upgrades) otherwise hangs with no close event.
+   */
+  openTimeoutMs?: number;
 }
 
 export class SocketChannel<TMsg = unknown> {
@@ -161,7 +167,12 @@ export class SocketChannel<TMsg = unknown> {
     const socket = this.options.socketFactory(this.options.endpointUrl());
     this.socket = socket;
     let heardFromServer = false;
-    socket.onopen = () => this.options.onOpen(socket);
+    let opened = false;
+    let closeHandled = false;
+    socket.onopen = () => {
+      opened = true;
+      this.options.onOpen(socket);
+    };
     socket.onmessage = event => {
       heardFromServer = true;
       let message: TMsg;
@@ -173,9 +184,11 @@ export class SocketChannel<TMsg = unknown> {
       }
       this.options.onMessage(message);
     };
-    socket.onclose = () => {
-      // A socket replaced by a newer open() closing late changes nothing.
-      if (id !== this.openId) return;
+    const onClosed = (): void => {
+      // A socket replaced by a newer open() closing late changes nothing,
+      // nor does the late close of a socket the open timeout abandoned.
+      if (id !== this.openId || closeHandled) return;
+      closeHandled = true;
       this.socket = null;
       if (this.stopped) return;
       this.options.onClose?.();
@@ -187,6 +200,15 @@ export class SocketChannel<TMsg = unknown> {
       }
       this.scheduleReconnect(id);
     };
+    socket.onclose = onClosed;
+    const timeout = this.options.openTimeoutMs;
+    if (timeout !== undefined) {
+      this.options.clock.schedule(() => {
+        if (opened || closeHandled || id !== this.openId) return;
+        socket.close();
+        onClosed();
+      }, timeout);
+    }
   }
 
   /** `id` is the `openId` of the socket whose close triggered this reconnect. */

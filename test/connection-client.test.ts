@@ -191,8 +191,8 @@ test('an unreachable server surfaces the classified endpoint diagnostic once', a
 });
 
 test('deriveServerUrl defaults to the page origin with a protocol-matched scheme, and honours ?server=', () => {
-  assert.equal(deriveServerUrl('', 'http://192.168.1.10:5173'), 'ws://192.168.1.10:5173');
-  assert.equal(deriveServerUrl('', 'https://games.example.com'), 'wss://games.example.com');
+  assert.equal(deriveServerUrl('', 'http://192.168.1.10:5173'), 'ws://192.168.1.10:5173/ws');
+  assert.equal(deriveServerUrl('', 'https://games.example.com'), 'wss://games.example.com/ws');
   assert.equal(deriveServerUrl('?server=ws%3A%2F%2Fhost%3A8787', 'http://other:1'), 'ws://host:8787');
 });
 

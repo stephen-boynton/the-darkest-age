@@ -194,9 +194,8 @@ export function startDevServer(deps: DevServerDeps): void {
   http.listen(endpoint.port, endpoint.bindHost, () => {
     for (const line of buildStartupBanner(endpoint)) deps.out(line);
     // Auto-generated lobby entry URLs (easy local testing): the host URL for
-    // this machine and the LAN URL for a second device. The Vite page origin
-    // (default 5173) is not the server origin, so each URL carries the
-    // explicit ?server= override.
+    // this machine and the LAN URL for a second device. Both open the Vite
+    // page (default 5173), which proxies /ws to this server.
     const { hostUrl, lanUrl } = buildEntryUrls(endpoint, { clientPort: readClientPort(deps.env, deps.err) });
     for (const line of buildEntryBanner({ hostUrl, lanUrl })) deps.out(line);
   });

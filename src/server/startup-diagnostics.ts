@@ -67,8 +67,10 @@ export interface EntryUrls {
 
 /**
  * Build the two copy-paste entry URLs into the lobby: one for the host
- * machine (localhost) and one for a second device on the LAN. Both point at
- * the same WebSocket server; players then create or join a room in the lobby.
+ * machine (localhost) and one for a second device on the LAN. Both open the
+ * Vite client, whose dev server proxies the page origin's `/ws` to this game
+ * server, so the URLs carry no `?server=` override and a second device only
+ * needs to reach the client port. Players then create or join a room.
  *
  * Pure: derives the LAN host from the effective WebSocket endpoint and never
  * inspects machine network state.
@@ -76,8 +78,7 @@ export interface EntryUrls {
 export function buildEntryUrls(endpoint: EndpointConfig, options: { clientPort?: number } = {}): EntryUrls {
   const clientPort = options.clientPort ?? DEFAULT_CLIENT_PORT;
   const lanHost = new URL(endpoint.wsUrl).hostname;
-  const wsEndpoint = `ws://${lanHost}:${endpoint.port}${endpoint.wsPath}`;
-  const makeEntry = (host: string) => `http://${host}:${clientPort}/?server=${wsEndpoint}`;
+  const makeEntry = (host: string) => `http://${host}:${clientPort}/`;
   return {
     hostUrl: makeEntry('localhost'),
     lanUrl: makeEntry(lanHost)

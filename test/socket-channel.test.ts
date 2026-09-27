@@ -10,6 +10,7 @@ import type { ConnectionFailureKind, HttpProbeResult } from '../src/client/conne
 interface RecordedSocket extends ClientSocket {
   url: string;
   sent: string[];
+  closed: boolean;
 }
 
 class FakeClock {
@@ -31,7 +32,7 @@ interface Harness {
   reconnect(): RecordedSocket;
 }
 
-function makeHarness(overrides: { reconnectPolicy?: ReconnectPolicy; httpProbe?: () => Promise<HttpProbeResult>; onClose?: () => void } = {}): Harness {
+function makeHarness(overrides: { reconnectPolicy?: ReconnectPolicy; httpProbe?: () => Promise<HttpProbeResult>; onClose?: () => void; openTimeoutMs?: number } = {}): Harness {
   const sockets: RecordedSocket[] = [];
   const clock = new FakeClock();
   let opens = 0;
@@ -47,7 +48,8 @@ function makeHarness(overrides: { reconnectPolicy?: ReconnectPolicy; httpProbe?:
         onmessage: null,
         onclose: null,
         send(data) { this.sent.push(data); },
-        close() { /* server-side concern in tests */ }
+        closed: false,
+        close() { this.closed = true; }
       };
       sockets.push(socket);
       return socket;
@@ -57,6 +59,7 @@ function makeHarness(overrides: { reconnectPolicy?: ReconnectPolicy; httpProbe?:
     serverUrl: 'ws://test:8787',
     ...(overrides.httpProbe ? { httpProbe: overrides.httpProbe } : {}),
     ...(overrides.onClose ? { onClose: overrides.onClose } : {}),
+    ...(overrides.openTimeoutMs !== undefined ? { openTimeoutMs: overrides.openTimeoutMs } : {}),
     reconnectPolicy: overrides.reconnectPolicy ?? cappedBackoffPolicy(500, 8000),
     onConnecting: () => { opens++; },
     onOpen: socket => socket.send(JSON.stringify({ t: 'join' })),
@@ -288,4 +291,44 @@ test('onClose reports a live socket dropping, before the reconnect is scheduled'
   socket.onclose?.({ code: 1006 });
   assert.deepEqual(closes, [0]);
   h.channel.stop();
+});
+
+// --- open timeout ---
+
+test('a socket that never opens is closed at the open timeout and handled as a failed attempt', async () => {
+  const drops: number[] = [];
+  const h = makeHarness({ openTimeoutMs: 5000, onClose: () => drops.push(1) });
+  h.channel.connect();
+  const socket = h.sockets[0]!;
+  assert.deepEqual(h.clock.timers.map(timer => timer.delay), [5000]);
+
+  h.clock.timers[0]!.fn();
+  assert.equal(socket.closed, true);
+  assert.equal(h.channel.connected, false);
+  assert.equal(drops.length, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.unreachable.length, 1, 'the hang is reported like any close-before-heard failure');
+  assert.deepEqual(h.clock.timers.map(timer => timer.delay), [500], 'a reconnect is scheduled');
+
+  // The browser's own late close for the abandoned socket changes nothing.
+  socket.onclose?.({ code: 1006 });
+  assert.equal(drops.length, 1);
+  assert.equal(h.clock.timers.length, 1);
+});
+
+test('the open timeout does nothing once the socket has opened', () => {
+  const h = makeHarness({ openTimeoutMs: 5000 });
+  h.channel.connect();
+  const socket = h.sockets[0]!;
+  socket.onopen?.(null);
+  h.clock.timers[0]!.fn();
+  assert.equal(socket.closed, false);
+  assert.equal(h.channel.connected, true);
+  assert.equal(h.clock.timers.length, 0);
+});
+
+test('without openTimeoutMs no open timer is armed', () => {
+  const h = makeHarness();
+  h.channel.connect();
+  assert.equal(h.clock.timers.length, 0);
 });
