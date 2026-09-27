@@ -118,7 +118,7 @@
 	},
 	{
 		"id": "weak_attack",
-		"name": "Weak Attack",
+		"name": "Bite",
 		"colour": "red",
 		"actionCost": 0,
 		"synergyCost": 1,
@@ -133,7 +133,7 @@
 	},
 	{
 		"id": "weak_poison",
-		"name": "Weak Poison",
+		"name": "Contaminate",
 		"colour": "green",
 		"actionCost": 1,
 		"synergyCost": 1,

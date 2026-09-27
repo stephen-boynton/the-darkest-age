@@ -16,13 +16,13 @@ This starts the dev server and auto-opens the browser. It serves the canonical c
 
 This tool is verified as part of the repository's single supported command, `pnpm verify` from the repository root (ADR 0004 in `docs/adr/`), which runs the editor's check, test, and build steps together with the game's.
 
-| Script | Purpose |
-| --- | --- |
-| `npm run dev` | Start the dev server with HMR (auto-opens the browser) |
-| `npm run check` | Run `svelte-check` + `tsc` typechecking |
-| `npm run build` | Production build to `dist/` |
-| `npm run test` | Run vitest once (CI-style) |
-| `npm run test:watch` | Run vitest in watch mode |
+| Script               | Purpose                                                |
+| -------------------- | ------------------------------------------------------ |
+| `npm run dev`        | Start the dev server with HMR (auto-opens the browser) |
+| `npm run check`      | Run `svelte-check` + `tsc` typechecking                |
+| `npm run build`      | Production build to `dist/`                            |
+| `npm run test`       | Run vitest once (CI-style)                             |
+| `npm run test:watch` | Run vitest in watch mode                               |
 
 ## Testing seam
 
@@ -38,5 +38,3 @@ Vitest is configured in `vitest.config.ts`, picking up `src/**/*.test.ts`. `src/
   - `card-draft.ts` — draft ⇄ canonical card conversion and validation
   - `deck-draft.ts` — deck builder draft model (canonical decks store only the id → card id list; display name/type/description are editor draft state)
 - `vite.config.ts` — includes dev middleware serving card/deck data and art from the repo root
-
-This tool is independent of the Godot engine code: do not modify the CardGameSkeleton addon from here.

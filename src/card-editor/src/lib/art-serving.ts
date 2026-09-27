@@ -7,5 +7,9 @@ export {
 	serveArtFile,
 	referencedArtFilenames,
 	validateArtPackaging,
+	listPortraits,
+	referencedPortraitFilenames,
+	validatePortraitPackaging,
+	PORTRAITS_SUBDIR,
 } from '../../../server/art-serving.js';
 export type { ServeResult, PackagingPlan } from '../../../server/art-serving.js';

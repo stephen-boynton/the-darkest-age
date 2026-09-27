@@ -268,6 +268,16 @@ describe('boundary conditions', () => {
 		expect(validateCardDefinition(data)).toEqual([]);
 	});
 
+	it('defend_other zero block is invalid; positive is valid', () => {
+		const data = validAttack();
+		data.effect_type = 'defend_other';
+		data.effect_params = { block: 0 };
+		expect(validateCardDefinition(data).some((e) => e.includes('block'))).toBe(true);
+
+		data.effect_params = { block: 2 };
+		expect(validateCardDefinition(data)).toEqual([]);
+	});
+
 	it('shield_team zero block is invalid; positive is valid', () => {
 		const data = validAttack();
 		data.effect_type = 'shield_team';

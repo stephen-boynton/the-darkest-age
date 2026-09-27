@@ -60,8 +60,8 @@ test('combatant panels carry name, hp, block, energy, statuses, and deck/discard
 
 test('a panel resolves its class by classId: name, energy name, small image URL, and placeholder', () => {
 	const flavoured = new Map<string, CanonicalClass>([
-		['brute', { name: 'Brute', description: 'd', classType: 'enemy', maxHp: 60, energy: 2, energyName: 'Rage', handDraw: 3, initiativeBonus: 0, defaultDeck: 'x', smallImage: 'Attack_Card_1_emblem_text_panel.png' }],
-		['shade', { name: 'Shade', description: 'd', classType: 'enemy', maxHp: 60, energy: 2, handDraw: 3, initiativeBonus: 0, defaultDeck: 'x', smallImage: 'shade_small.png' }]
+		['brute', { name: 'Brute', description: 'd', classType: 'enemy', maxHp: 60, energy: 2, energyName: 'Rage', handDraw: 3, initiativeBonus: 0, defaultDeck: 'x', smallImage: 'ork1.jpg' }],
+		['shade', { name: 'Shade', description: 'd', classType: 'enemy', maxHp: 60, energy: 2, handDraw: 3, initiativeBonus: 0, defaultDeck: 'x', smallImage: 'zepsuty elf.jpg' }]
 	]);
 	const view = makeView(0, { combatants: [
 		combatant({ id: 'hero', name: 'Hero', classId: 'brute' }),
@@ -70,8 +70,8 @@ test('a panel resolves its class by classId: name, energy name, small image URL,
 	] });
 	const pick = ({ className, energyName, smallImageUrl, placeholder }: ReturnType<typeof computeCombatantPanels>[number]) => ({ className, energyName, smallImageUrl, placeholder });
 	assert.deepEqual(computeCombatantPanels(view, 0, flavoured).map(pick), [
-		{ className: 'Brute', energyName: 'Rage', smallImageUrl: '/art/base_cards/cut/Attack_Card_1_emblem_text_panel.png', placeholder: classPlaceholder({ id: 'brute', name: 'Brute' }) },
-		{ className: 'Shade', energyName: 'Energy', smallImageUrl: null, placeholder: classPlaceholder({ id: 'shade', name: 'Shade' }) },
+		{ className: 'Brute', energyName: 'Rage', smallImageUrl: '/art/portraits/ork1.jpg', placeholder: classPlaceholder({ id: 'brute', name: 'Brute' }) },
+		{ className: 'Shade', energyName: 'Energy', smallImageUrl: '/art/portraits/zepsuty%20elf.jpg', placeholder: classPlaceholder({ id: 'shade', name: 'Shade' }) },
 		{ className: 'gone', energyName: 'Energy', smallImageUrl: null, placeholder: classPlaceholder({ id: 'gone', name: 'gone' }) }
 	]);
 });

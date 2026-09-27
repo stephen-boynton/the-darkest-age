@@ -36,6 +36,7 @@ beforeEach(() => {
 		if (init?.method === 'POST' && String(url).includes('delete-class')) return respond(400, { status: 'error', error: 'Class "warden" is used by mode pve (seat player); change src/content/modes.ts first' });
 		if (String(url).includes('/api/classes')) return respond(200, CLASSES_RESPONSE);
 		if (String(url).includes('/api/art-families')) return respond(200, []);
+		if (String(url).includes('/api/portraits')) return respond(200, ['ork1.jpg', 'zepsuty elf.jpg']);
 		if (String(url).includes('/api/cards')) return respond(200, CARDS_RESPONSE);
 		return respond(400, { error: 'unexpected fetch in test: ' + url });
 	}));
@@ -150,16 +151,23 @@ describe('class authoring (Classes ticket 18)', () => {
 		expect((screen.getByLabelText(/^ID/) as HTMLInputElement).disabled).toBe(true);
 	});
 
-	it('an unserved image name previews as the placeholder with a note; an existing class locks its id', async () => {
+	it('class images are picked from the portraits and preview them; an existing class locks its id', async () => {
 		render(App);
 		await fireEvent.click(await screen.findByTestId('edit-class-warden'));
 		expect((screen.getByLabelText(/^ID/) as HTMLInputElement).disabled).toBe(true);
-		await fireEvent.input(screen.getByLabelText('Small image'), { target: { value: 'warden_small.png' } });
-		const preview = screen.getByTestId('class-smallImage-preview');
-		expect(preview.textContent).toContain('Wa');
-		expect(preview.textContent).toContain('not served: shows placeholder');
-		await fireEvent.input(screen.getByLabelText('Large image'), { target: { value: 'Attack_Card_1_emblem_text_panel.png' } });
-		expect(screen.getByTestId('class-largeImage-preview').querySelector('img')?.getAttribute('src')).toBe('/art/base_cards/cut/Attack_Card_1_emblem_text_panel.png');
+		const preview = () => screen.getByTestId('class-smallImage-preview');
+		expect(preview().textContent).toContain('Wa');
+
+		await fireEvent.click(screen.getByLabelText('Small image'));
+		await fireEvent.input(screen.getByLabelText('Filter portraits'), { target: { value: 'elf' } });
+		expect(screen.queryByRole('button', { name: 'ork1.jpg' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'zepsuty elf.jpg' }));
+		expect(screen.queryByTestId('class-smallImage-picker')).toBeNull();
+		expect(preview().querySelector('img')?.getAttribute('src')).toBe('/art/portraits/zepsuty%20elf.jpg');
+
+		await fireEvent.click(screen.getByLabelText('Small image'));
+		await fireEvent.click(screen.getByRole('button', { name: 'None' }));
+		expect(preview().querySelector('img')).toBeNull();
 	});
 });
 

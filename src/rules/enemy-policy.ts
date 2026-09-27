@@ -1,4 +1,4 @@
-import { findPairableSlot, livingEnemies } from './resolve.js';
+import { findPairableSlot } from './resolve.js';
 import { computeValidActions } from './valid-actions.js';
 import { defaultComboScope } from './types.js';
 import type { BattleState, CardDefinition, Intent, RulesConfig } from './types.js';
@@ -26,14 +26,13 @@ export function chooseEnemyIntent(state: BattleState, cards: ReadonlyMap<string,
   }
   for (const available of actions) {
     if (available.availableRows.includes('action')) {
-      return { kind: 'PLAY_CARD', cardIndex: available.cardIndex, row: 'action', ...enemyTarget(state, actor, available.targetIndices.length > 0) };    }
+      return { kind: 'PLAY_CARD', cardIndex: available.cardIndex, row: 'action', ...firstTarget(available.targetIndices) };
+    }
   }
   return { kind: 'END_TURN' };
 }
 
-/** Explicit target index of the actor's first living enemy when the play targets enemies. */
-function enemyTarget(state: BattleState, actor: BattleState['combatants'][number], targetsEnemies: boolean): { targetIndex?: number } {
-  if (!targetsEnemies) return {};
-  const first = livingEnemies(state, actor)[0];
-  return { targetIndex: state.combatants.indexOf(first!) };
+/** Explicit target: the play's first valid target (its first living enemy, or first other living ally), if it takes one. */
+function firstTarget(targetIndices: readonly number[]): { targetIndex?: number } {
+  return targetIndices.length === 0 ? {} : { targetIndex: targetIndices[0]! };
 }

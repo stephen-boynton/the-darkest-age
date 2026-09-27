@@ -21,6 +21,7 @@ export const PARAM_FIELDS: Record<EffectType, string[]> = {
 	attack: ['damage'],
 	attack_all: ['damage'],
 	defend: ['block'],
+	defend_other: ['block'],
 	shield_team: ['block'],
 	apply_status: ['status_type', 'magnitude', 'duration', 'target'],
 	debuff_all: ['status_type', 'magnitude', 'duration', 'target'],
@@ -28,7 +29,7 @@ export const PARAM_FIELDS: Record<EffectType, string[]> = {
 };
 
 /** Effect types the canonical card contract can express. */
-export const CANONICAL_EFFECT_TYPES: EffectType[] = ['attack', 'attack_all', 'defend', 'apply_status', 'heal_team', 'shield_team'];
+export const CANONICAL_EFFECT_TYPES: EffectType[] = ['attack', 'attack_all', 'defend', 'defend_other', 'apply_status', 'heal_team', 'shield_team'];
 
 /** Condition types the canonical card contract can express (the rules engine checks these). */
 export const CANONICAL_CONDITION_TYPES: Condition['type'][] = ['self_hp_below', 'did_not_defend_last_turn'];
@@ -145,6 +146,8 @@ function effectToCanonical(
 			return { kind: 'damageAll', amount: (params as { damage: number }).damage };
 		case 'defend':
 			return { kind: 'defend', amount: (params as { block: number }).block };
+		case 'defend_other':
+			return { kind: 'defendOther', amount: (params as { block: number }).block };
 		case 'heal_team':
 			return { kind: 'heal', amount: (params as { health: number }).health };
 		case 'shield_team':
@@ -202,6 +205,8 @@ function canonicalEffectToEditor(effect: CanonicalEffect): { effectType: EffectT
 			return { effectType: 'attack_all', params: { damage: effect.amount } };
 		case 'defend':
 			return { effectType: 'defend', params: { block: effect.amount } };
+		case 'defendOther':
+			return { effectType: 'defend_other', params: { block: effect.amount } };
 		case 'heal':
 			return { effectType: 'heal_team', params: { health: effect.amount } };
 		case 'shieldTeam':

@@ -178,16 +178,70 @@ export function artUrlToFilename(requestUrl: string): string | null {
 	return parseArtFilename(filename) !== null && filename.endsWith('.png') ? filename : null;
 }
 
+// ---------------------------------------------------------------------------
+// Portrait contract: class images
+// ---------------------------------------------------------------------------
+
+/** Public URL prefix for class portraits, served from `src/art/portraits/`. */
+export const PORTRAIT_URL_PREFIX = '/art/portraits/';
+
+/** Extensions a portrait may have, lower-cased. */
+const PORTRAIT_EXTENSIONS = ['.jpg', '.jpeg', '.png'] as const;
+
 /**
- * The public URL of a class image, or `null` when there is none to request: the
- * filename is absent, or the asset-serving boundary would not serve it (only
- * canonical card art is served until a portrait contract exists). A `null` means
- * the renderer draws the class placeholder straight away.
+ * True when `filename` can name a portrait: a single path-safe filename (no
+ * separators, `..`, `:` or control characters) with an image extension.
+ * Names may hold spaces and non-ASCII letters, since the portraits do.
+ * Whether the file exists is not checked here.
+ */
+export function isPortraitFilename(filename: unknown): filename is string {
+	if (typeof filename !== 'string') return false;
+	const lower = filename.toLowerCase();
+	const ext = PORTRAIT_EXTENSIONS.find((e) => lower.endsWith(e));
+	return ext !== undefined
+		&& filename.length > ext.length
+		&& filename.trim() === filename
+		&& !/[\\/:]/.test(filename)
+		&& !/\p{Cc}/u.test(filename)
+		&& !filename.includes('..');
+}
+
+/** The MIME type a portrait filename is served as. */
+export function portraitContentType(filename: string): string {
+	return filename.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+}
+
+/**
+ * Resolves a public portrait URL (the full `/art/portraits/...` form or the
+ * mount-stripped `/portraits/...` dev form) onto the portrait filename it
+ * names, NFC-normalized, or null for anything that is not a single safe
+ * portrait filename: traversal, encoded separators, queries, subdirectories.
+ */
+export function portraitUrlToFilename(requestUrl: string): string | null {
+	const encoded = requestUrl.startsWith(PORTRAIT_URL_PREFIX)
+		? requestUrl.slice(PORTRAIT_URL_PREFIX.length)
+		: requestUrl.startsWith('/portraits/')
+			? requestUrl.slice('/portraits/'.length)
+			: null;
+	if (encoded === null || /[?#/\\]/.test(encoded)) return null;
+	let filename: string;
+	try {
+		filename = decodeURIComponent(encoded).normalize('NFC');
+	} catch {
+		return null;
+	}
+	return isPortraitFilename(filename) ? filename : null;
+}
+
+/**
+ * The public URL of a class image, or `null` when there is none to request:
+ * the filename is absent or is not a portrait filename. A `null` means the
+ * renderer draws the class placeholder straight away; a portrait that is
+ * named but missing falls back to it on the load error.
  */
 export function classImageUrl(filename: string | undefined): string | null {
-	if (!filename) return null;
-	const url = `${ART_URL_PREFIX}${filename}`;
-	return artUrlToFilename(url) === filename ? url : null;
+	if (!isPortraitFilename(filename)) return null;
+	return `${PORTRAIT_URL_PREFIX}${encodeURIComponent(filename.normalize('NFC'))}`;
 }
 
 // ---------------------------------------------------------------------------

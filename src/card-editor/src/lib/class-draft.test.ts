@@ -56,7 +56,7 @@ describe('validateClassDraft', () => {
 
 	it('checks image filenames for filename safety only', () => {
 		expect(fields({ ...complete(), smallImage: 'warden_small.png', largeImage: 'Attack_Card_1_emblem_text_panel.png' })).toEqual([]);
-		for (const bad of ['a/b.png', 'a\\b.png', '..x.png', 'c:x.png', 'x.jpg']) {
+		for (const bad of ['a/b.png', 'a\\b.png', '..x.png', 'c:x.png', 'x.gif']) {
 			expect(fields({ ...complete(), smallImage: bad, largeImage: bad })).toEqual(['smallImage', 'largeImage']);
 		}
 	});

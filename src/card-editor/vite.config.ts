@@ -11,6 +11,10 @@ import {
   serveArtFile,
   referencedArtFilenames,
   validateArtPackaging,
+  listPortraits,
+  referencedPortraitFilenames,
+  validatePortraitPackaging,
+  PORTRAITS_SUBDIR,
 } from './src/lib/art-serving.ts'
 import { readFileSync } from 'node:fs'
 import {
@@ -91,7 +95,7 @@ const APIMiddleware = (): Plugin => ({
         return
       }
       // connect strips the '/art' mount, so req.url is the '/base_cards/cut/...'
-      // form that artUrlToFilename accepts directly.
+      // or '/portraits/...' form that serveArtFile accepts directly.
       const file = serveArtFile(ART_DIR, req.url ?? '')
       if (file.status !== 200) {
         res.statusCode = 404
@@ -238,6 +242,16 @@ const APIMiddleware = (): Plugin => ({
       }
     })
 
+    // GET /api/portraits — every class portrait filename in src/art/portraits
+    server.middlewares.use('/api/portraits', (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
+      if (req.method !== 'GET') return next()
+      try {
+        emitJSON(res, 200, listPortraits(ART_DIR))
+      } catch (e) {
+        emitJSON(res, 500, { status: 'error', error: (e as Error).message })
+      }
+    })
+
     // GET /api/art-families — scan src/art for emblem images, return (family, tier) tuples
     server.middlewares.use('/api/art-families', (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
       if (req.method !== 'GET') return next()
@@ -271,6 +285,20 @@ const artServingPlugin = (): Plugin => ({
         type: 'asset',
         fileName: `art/base_cards/cut/${filename}`,
         source: readFileSync(join(ART_DIR, filename)),
+      })
+    }
+    // Class portraits likewise: every one a class names must exist.
+    const classes = JSON.parse(readFileSync(CLASSES_FILE, 'utf8')) as Record<string, { smallImage?: unknown; largeImage?: unknown }>
+    const portraits = validatePortraitPackaging(referencedPortraitFilenames(classes), ART_DIR)
+    if (!portraits.ok) {
+      this.error(`Missing class portraits referenced by content: ${portraits.missing.join(', ')}`)
+      return
+    }
+    for (const { filename, onDisk } of portraits.packaged) {
+      this.emitFile({
+        type: 'asset',
+        fileName: `art/${PORTRAITS_SUBDIR}/${filename}`,
+        source: readFileSync(join(ART_DIR, PORTRAITS_SUBDIR, onDisk)),
       })
     }
   },

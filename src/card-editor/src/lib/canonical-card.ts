@@ -15,6 +15,7 @@ export const SUPPORTED_EFFECT_KINDS = [
 	'strength',
 	'frail',
 	'shieldTeam',
+	'defendOther',
 	'damageAll',
 ] as const;
 
@@ -27,6 +28,7 @@ export type CanonicalEffect =
 	| { kind: 'strength'; amount: number; duration: number }
 	| { kind: 'frail'; amount: number; duration: number }
 	| { kind: 'shieldTeam'; amount: number }
+	| { kind: 'defendOther'; amount: number }
 	| { kind: 'damageAll'; amount: number };
 
 /** Staging condition types supported by the canonical rules/content contract. */

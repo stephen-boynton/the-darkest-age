@@ -4,7 +4,7 @@
 // serving/packaging layer lives in src/server/art-serving.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -14,11 +14,15 @@ import {
 	cardBackUrl,
 	variantFilename,
 	artUrlToFilename,
+	classImageUrl,
 } from '../src/content/art.js';
 import {
 	serveArtFile,
 	referencedArtFilenames,
 	validateArtPackaging,
+	listPortraits,
+	referencedPortraitFilenames,
+	validatePortraitPackaging,
 } from '../src/server/art-serving.js';
 
 const ART = 'base_cards/cut';
@@ -214,6 +218,78 @@ test('card back fallback resolves from the canonical art root in dev and prod co
 		assert.ok(served.status === 200);
 		if (served.status !== 200) return;
 		assert.equal(served.content.toString(), 'CARD-BACK');
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// ---------------------------------------------------------------------------
+// Class portraits (src/art/portraits/)
+// ---------------------------------------------------------------------------
+
+const makePortraitArtDir = (): string => {
+	const root = makeArtDir();
+	mkdirSync(join(root, 'portraits'));
+	writeFileSync(join(root, 'portraits', 'ork1.jpg'), 'ORK');
+	writeFileSync(join(root, 'portraits', 'warden.png'), 'WARDEN');
+	// Stored decomposed, as macOS does; requested and listed composed.
+	writeFileSync(join(root, 'portraits', 'rabuś.jpg'.normalize('NFD')), 'RABUS');
+	writeFileSync(join(root, 'portraits', 'notes.txt'), 'txt');
+	writeFileSync(join(root, 'secret.jpg'), 'SECRET');
+	return root;
+};
+
+test('serves portraits by their class image URL, as JPEG or PNG', () => {
+	const dir = makePortraitArtDir();
+	try {
+		for (const [name, type, body] of [['ork1.jpg', 'image/jpeg', 'ORK'], ['warden.png', 'image/png', 'WARDEN'], ['rabuś.jpg', 'image/jpeg', 'RABUS']]) {
+			const served = serveArtFile(dir, classImageUrl(name)!);
+			assert.ok(served.status === 200, name);
+			if (served.status !== 200) return;
+			assert.equal(served.contentType, type);
+			assert.equal(served.content.toString(), body);
+		}
+		// The dev middleware sees the mount-stripped form.
+		assert.equal(serveArtFile(dir, '/portraits/ork1.jpg').status, 200);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('missing portraits, non-images, and traversal out of the portraits directory are not found', () => {
+	const dir = makePortraitArtDir();
+	try {
+		for (const candidate of ['/art/portraits/missing.jpg', '/art/portraits/notes.txt', '/art/portraits/..%2Fsecret.jpg', '/art/portraits/../secret.jpg']) {
+			assert.equal(serveArtFile(dir, candidate).status, 404, candidate);
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('portrait listing is every image in the portraits directory, composed and sorted', () => {
+	const dir = makePortraitArtDir();
+	try {
+		assert.deepEqual(listPortraits(dir), ['ork1.jpg', 'rabuś.jpg', 'warden.png']);
+		assert.deepEqual(listPortraits(join(dir, 'nowhere')), []);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('portrait packaging covers every class image and fails on a missing one', () => {
+	const dir = makePortraitArtDir();
+	try {
+		const referenced = referencedPortraitFilenames({
+			a: { smallImage: 'ork1.jpg', largeImage: 'rabuś.jpg' },
+			b: { smallImage: 'ork1.jpg' },
+			c: {},
+		});
+		assert.deepEqual(referenced, ['ork1.jpg', 'rabuś.jpg']);
+		const ok = validatePortraitPackaging(referenced, dir);
+		assert.ok(ok.ok);
+		if (ok.ok) assert.deepEqual(ok.packaged.map((p) => p.filename), referenced);
+		assert.deepEqual(validatePortraitPackaging(['ork1.jpg', 'gone.jpg'], dir), { ok: false, missing: ['gone.jpg'] });
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

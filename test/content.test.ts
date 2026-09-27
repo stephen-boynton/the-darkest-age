@@ -380,9 +380,9 @@ test('an energy name, when present, must be non-empty', () => {
   assert.throws(() => validateContent(content), /Class hero .*energyName/);
 });
 
-test('class image filenames must be filename-safe pngs', () => {
+test('class image filenames must be filename-safe portrait images', () => {
   for (const field of ['smallImage', 'largeImage']) {
-    for (const value of ['', 'art/hero.png', 'a\\b.png', '..hero.png', 'c:hero.png', 'hero.jpg', 3]) {
+    for (const value of ['', 'art/hero.png', 'a\\b.png', '..hero.png', 'c:hero.png', 'hero.gif', '.jpg', ' hero.jpg', 3]) {
       const content = validContent();
       heroOf(content)[field] = value;
       assert.throws(() => validateContent(content), new RegExp(`Class hero .*${field}`), `${field} = ${String(value)}`);

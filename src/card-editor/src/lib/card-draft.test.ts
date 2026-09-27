@@ -136,6 +136,22 @@ describe('canonicalCardToDraft round-trips', () => {
 		const { card: out } = draftToCanonicalCard(draft)
 		expect(out).toEqual(card)
 	})
+
+	it('preserves a defend-other action', () => {
+		const card: CanonicalCard = {
+			id: 'interpose',
+			name: 'Interpose',
+			colour: 'blue',
+			actionCost: 1,
+			synergyCost: 1,
+			action: [{ kind: 'defendOther', amount: 6 }],
+		}
+		const draft = canonicalCardToDraft(card)
+		expect(draft.action.effectType).toBe('defend_other')
+		expect(draft.action.params).toEqual({ block: 6 })
+		const { card: out } = draftToCanonicalCard(draft)
+		expect(out).toEqual(card)
+	})
 })
 
 describe('Synergy conditions, fallback and combo round-trip', () => {

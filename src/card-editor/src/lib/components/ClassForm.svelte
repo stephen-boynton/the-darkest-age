@@ -8,17 +8,21 @@
 	import type { FieldError } from '../types';
 	import { slugify } from '../slug';
 	import ClassImage from './ClassImage.svelte';
+	import PortraitPicker from './PortraitPicker.svelte';
 
 	let {
 		draft = $bindable(),
 		errors = [],
 		decks = [],
+		portraits = [],
 		idLocked = false,
 	}: {
 		draft: ClassDraft;
 		errors?: FieldError[];
 		/** Every canonical deck, for the default-deck select. */
 		decks?: { id: string; name: string }[];
+		/** Every portrait filename in src/art/portraits/, for the image pickers. */
+		portraits?: string[];
 		idLocked?: boolean;
 	} = $props();
 
@@ -99,7 +103,7 @@
 		<div class="flex items-start gap-3">
 			<div class="flex-1">
 				<label class={label} for="class-{field}">{text}</label>
-				<input id="class-{field}" class="{input} font-mono" placeholder="filename.png" bind:value={draft[field]} />
+				<PortraitPicker id="class-{field}" bind:value={draft[field]} {portraits} />
 				{@render fieldErrors(field)}
 			</div>
 			<div class={size === 'small' ? 'w-24' : 'w-40'}>

@@ -23,6 +23,7 @@
 	// Canonical class catalog: { classId: { name, description, classType, … } } plus the file content hash.
 	let classes = $state<{ classes: Record<string, CanonicalClassEntry>; hash: string }>({ classes: {}, hash: '' });
 	let families: ArtTuple[] = $state([]);
+	let portraits: string[] = $state([]);
 
 	const firstFamily = $derived(families.length > 0 ? families[0].family : '');
 
@@ -78,16 +79,18 @@
 	});
 
 	async function reload() {
-		const [cardsRes, decksRes, classesRes, artRes] = await Promise.all([
+		const [cardsRes, decksRes, classesRes, artRes, portraitsRes] = await Promise.all([
 			fetch('/api/cards'),
 			fetch('/api/decks'),
 			fetch('/api/classes'),
 			fetch('/api/art-families'),
+			fetch('/api/portraits'),
 		]);
 		if (cardsRes.ok) cardFile = await cardsRes.json();
 		if (decksRes.ok) decks = await decksRes.json();
 		if (classesRes.ok) classes = await classesRes.json();
 		if (artRes.ok) families = await artRes.json();
+		if (portraitsRes.ok) portraits = await portraitsRes.json();
 	}
 
 	function discard() {
@@ -344,7 +347,7 @@
 		</section>
 		{#if classSession.status}<p class="mb-3 text-sm {classSession.status.startsWith('Saved') ? 'text-green-400' : 'text-amber-400'}">{classSession.status}</p>{/if}
 		<div class="grid gap-6 lg:grid-cols-2">
-			<ClassForm bind:draft={classSession.draft} errors={classSession.errors} decks={deckOptions} idLocked={!classSession.isNew} />
+			<ClassForm bind:draft={classSession.draft} errors={classSession.errors} decks={deckOptions} {portraits} idLocked={!classSession.isNew} />
 			<div class="space-y-4">
 				<ClassPreview draft={classSession.draft} />
 				{#if classSession.errors.length > 0}

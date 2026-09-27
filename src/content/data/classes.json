@@ -3,17 +3,19 @@
 		"name": "Warden",
 		"description": "A protector against the dark.",
 		"classType": "player",
-		"maxHp": 40,
+		"maxHp": 50,
 		"energy": 3,
+		"energyName": "Will",
 		"handDraw": 4,
 		"initiativeBonus": 0,
-		"defaultDeck": "warden"
+		"defaultDeck": "warden",
+		"smallImage": "Czarownik Ashary.jpg"
 	},
 	"pyrotechnik": {
 		"name": "Pyrotechnik",
 		"description": "Firestarter!",
 		"classType": "player",
-		"maxHp": 40,
+		"maxHp": 30,
 		"energy": 3,
 		"handDraw": 4,
 		"initiativeBonus": 0,
@@ -35,8 +37,22 @@
 		"classType": "enemy",
 		"maxHp": 20,
 		"energy": 3,
+		"energyName": "Venom",
 		"handDraw": 4,
 		"initiativeBonus": 0,
 		"defaultDeck": "baby_spider"
+	},
+	"thief": {
+		"name": "Thief",
+		"description": "A catburglar who turn hero when the occasion arises.",
+		"classType": "player",
+		"maxHp": 30,
+		"energy": 5,
+		"energyName": "Sleight of Hand",
+		"handDraw": 5,
+		"initiativeBonus": 4,
+		"defaultDeck": "warden",
+		"smallImage": "Bies.jpg",
+		"largeImage": "Bies.jpg"
 	}
 }

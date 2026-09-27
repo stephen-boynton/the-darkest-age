@@ -9,6 +9,8 @@ import {
 	artIdentifier,
 	cardBackUrl,
 	classImageUrl,
+	PORTRAIT_URL_PREFIX,
+	portraitUrlToFilename,
 	discoverArtCatalog,
 	parseArtFilename,
 	parseArtIdentifier,
@@ -136,11 +138,25 @@ test('URL builders reject path-unsafe families instead of building URLs', () => 
 	assert.equal(variantUrl('', 1, 'emblem'), null);
 });
 
-test('classImageUrl serves only canonical art filenames, and returns null otherwise so the placeholder shows without a request', () => {
+test('classImageUrl points portrait filenames at the portraits URL, and returns null otherwise so the placeholder shows without a request', () => {
 	assert.equal(classImageUrl(undefined), null);
-	assert.equal(classImageUrl('warden_small.png'), null, 'a non-card-art name is not served');
-	assert.equal(classImageUrl('../Attack_Card_1_emblem_text_panel.png'), null);
-	assert.equal(classImageUrl('a:b.png'), null);
 	assert.equal(classImageUrl(''), null);
-	assert.equal(classImageUrl('Attack_Card_1_emblem_text_panel.png'), `${ART_URL_PREFIX}Attack_Card_1_emblem_text_panel.png`);
+	assert.equal(classImageUrl('../ork1.jpg'), null);
+	assert.equal(classImageUrl('a:b.png'), null);
+	assert.equal(classImageUrl('notes.txt'), null);
+	assert.equal(classImageUrl('ork1.jpg'), `${PORTRAIT_URL_PREFIX}ork1.jpg`);
+	assert.equal(classImageUrl('warden.PNG'), `${PORTRAIT_URL_PREFIX}warden.PNG`);
+	assert.equal(classImageUrl('zepsuty elf.jpg'), `${PORTRAIT_URL_PREFIX}zepsuty%20elf.jpg`);
+});
+
+test('portrait URLs round-trip to NFC filenames, and unsafe ones resolve to null', () => {
+	for (const name of ['ork1.jpg', 'zepsuty elf.jpg', 'Obłąkany Wojownik.jpg', 'rabuś.jpg']) {
+		assert.equal(portraitUrlToFilename(classImageUrl(name)!), name);
+	}
+	// The mount-stripped dev form, and a decomposed (NFD) request, resolve too.
+	assert.equal(portraitUrlToFilename('/portraits/ork1.jpg'), 'ork1.jpg');
+	assert.equal(portraitUrlToFilename(`/portraits/${encodeURIComponent('rabuś.jpg'.normalize('NFD'))}`), 'rabuś.jpg');
+	for (const bad of ['/art/portraits/..%2Fsecret.jpg', '/art/portraits/a/b.jpg', '/art/portraits/%2e%2e.jpg', '/art/portraits/x.jpg?y', '/art/portraits/x.txt', '/art/portraits/%E0%A4%A.jpg', '/art/portraits/', '/art/other/x.jpg']) {
+		assert.equal(portraitUrlToFilename(bad), null, bad);
+	}
 });

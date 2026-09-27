@@ -1,6 +1,7 @@
 // Class content helpers shared by the server, the client, and the card editor.
 // Pure: no JSON imports and no DOM, so every surface can bundle it.
 import type { CombatantSpec, Controller } from '../rules/types.js';
+import { isPortraitFilename } from './art.js';
 
 /** Muted tints a class placeholder is drawn in; a class's id picks one. */
 export const CLASS_PLACEHOLDER_TINTS: readonly string[] = [
@@ -89,7 +90,7 @@ export function validateClass(classId: string, raw: unknown, decks: { has(deckId
   if (!Number.isInteger(entry.initiativeBonus)) fail(`has an invalid initiativeBonus (an integer): ${String(entry.initiativeBonus)}`);
   if (entry.energyName !== undefined && (typeof entry.energyName !== 'string' || entry.energyName.trim() === '')) fail('has an empty energyName');
   for (const field of ['smallImage', 'largeImage'] as const) {
-    if (entry[field] !== undefined && !isSafeImageFilename(entry[field])) fail(`has an unsafe ${field} (a .png filename with no separators, '..' or ':'): ${String(entry[field])}`);
+    if (entry[field] !== undefined && !isSafeImageFilename(entry[field])) fail(`has an unsafe ${field} (a .jpg, .jpeg or .png filename in src/art/portraits/, with no separators, '..' or ':'): ${String(entry[field])}`);
   }
   if (typeof entry.defaultDeck !== 'string' || !decks.has(entry.defaultDeck)) fail(`references unknown default deck: ${String(entry.defaultDeck)}`);
   return {
@@ -107,9 +108,9 @@ export function validateClass(classId: string, raw: unknown, decks: { has(deckId
   };
 }
 
-/** Filename safety only: whether the file exists (or is served) is not checked here. */
+/** Filename safety only: a portrait filename (src/content/art.ts); whether the file exists is not checked here. */
 export function isSafeImageFilename(value: unknown): value is string {
-  return typeof value === 'string' && value.endsWith('.png') && value.length > '.png'.length && !/[\\/:]/.test(value) && !value.includes('..');
+  return isPortraitFilename(value);
 }
 
 /** A seat's identity in a battle; its stats come from the class it plays as. */

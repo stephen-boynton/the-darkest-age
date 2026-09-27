@@ -41,7 +41,7 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
       if (draft.synergySlots[draft.activeIndex]) emitSynergyExpired(draft.synergySlots[draft.activeIndex]!, events);
       draft.synergySlots[draft.activeIndex] = null;
       fireCombo(draft, held, card, intent.targetIndex, cards, behaviours, events);
-    } else stageSynergySlot(draft, card.id, card.colour, livingEnemyIndex(draft, actor, intent.targetIndex), events);
+    } else stageSynergySlot(draft, card.id, card.colour, aimedTargetIndex(draft, actor, synergyEffects(card), intent.targetIndex), events);
   }
   if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, behaviours, events);
   fizzleBrokenCombos(draft, comboScope, events);
@@ -134,8 +134,8 @@ export function pairingBlocked(state: BattleState, actor: Combatant, card: CardD
  * Fires a combo between the held slot and the active combatant's pairing card: the held slot clears and
  * ComboFired is emitted. Then both combo effects resolve, each from its own owner: the held card's at the
  * held slot's target, then the pairing card's at `targetIndex`. A single-target effect whose target is
- * dead or absent hits its source's first living enemy. The pairing card has already been exhausted by
- * the play; neither card's fallback fires.
+ * dead or absent hits its source's first living enemy (defendOther: its first other living ally). The
+ * pairing card has already been exhausted by the play; neither card's fallback fires.
  */
 function fireCombo(state: BattleState, held: SynergySlot, pairingCard: CardDefinition, targetIndex: number | undefined, cards: ReadonlyMap<string, CardDefinition>, behaviours: StatusBehaviours, events: BattleEvent[]): void {
   const owner = state.combatants[held.ownerIndex]!;
@@ -143,8 +143,8 @@ function fireCombo(state: BattleState, held: SynergySlot, pairingCard: CardDefin
   state.synergySlots[held.ownerIndex] = null;
   events.push({ type: 'ComboFired', ownerIndex: held.ownerIndex, cardId: held.cardId, pairedIndex: state.activeIndex, pairedCardId: pairingCard.id });
   const heldCard = cards.get(held.cardId);
-  if (heldCard?.synergy) applyEffects(state, owner, [heldCard.synergy.effect], livingEnemyIndex(state, owner, held.targetIndex), behaviours, events);
-  applyEffects(state, actor, [pairingCard.synergy!.effect], livingEnemyIndex(state, actor, targetIndex), behaviours, events);
+  if (heldCard?.synergy) applyEffects(state, owner, [heldCard.synergy.effect], aimedTargetIndex(state, owner, synergyEffects(heldCard), held.targetIndex), behaviours, events);
+  applyEffects(state, actor, [pairingCard.synergy!.effect], aimedTargetIndex(state, actor, synergyEffects(pairingCard), targetIndex), behaviours, events);
 }
 
 /**
@@ -179,18 +179,19 @@ function fizzleBrokenCombos(state: BattleState, scope: ComboScope, events: Battl
  * exceeds T+E. Expiry keys off turn numbers only, so index wraps from dead combatants cannot
  * mis-time it. Emitted before the new turn's TurnStarted event. Each expired slot then fires its
  * card's fallback, if any, from its owner (when alive) at the slot's target, redirected to the first
- * living enemy when that target has died. Slots expire in index order.
+ * living enemy (defendOther: other living ally) when that target has died. Slots expire in index order.
  */
 function expireSynergySlots(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, behaviours: StatusBehaviours, events: BattleEvent[]): void {
   state.synergySlots.forEach((slot, index) => {
     if (!slot) return;
-    const synergy = cards.get(slot.cardId)?.synergy;
+    const card = cards.get(slot.cardId);
+    const synergy = card?.synergy;
     if (synergy === undefined || state.turnNumber <= slot.stagedTurn + synergy.expiresAfterTurn) return;
     emitSynergyExpired(slot, events);
     state.synergySlots[index] = null;
     const owner = state.combatants[slot.ownerIndex]!;
     if (owner.alive && synergy.fallback) {
-      applyEffects(state, owner, synergy.fallback, livingEnemyIndex(state, owner, slot.targetIndex), behaviours, events);
+      applyEffects(state, owner, synergy.fallback, aimedTargetIndex(state, owner, synergyEffects(card!), slot.targetIndex), behaviours, events);
     }
   });
 }
@@ -293,9 +294,41 @@ function isLivingEnemy(state: BattleState, actor: Combatant, targetIndex: number
   return !!target && target.alive && target.team !== actor.team;
 }
 
-/** `targetIndex` when it names a living enemy of `actor`, else undefined (effects then fall back to the first living enemy). */
-function livingEnemyIndex(state: BattleState, actor: Combatant, targetIndex: number | undefined): number | undefined {
-  return targetIndex !== undefined && isLivingEnemy(state, actor, targetIndex) ? targetIndex : undefined;
+/** Whether `targetIndex` names a living ally of `actor` other than `actor` itself. */
+function isLivingOtherAlly(state: BattleState, actor: Combatant, targetIndex: number): boolean {
+  const target = state.combatants[targetIndex];
+  return !!target && target !== actor && target.alive && target.team === actor.team;
+}
+
+/**
+ * What a play of these effects aims at: 'enemy' when any lands on a single chosen enemy, else 'ally' when
+ * any lands on a single chosen ally other than its source (defendOther), else nothing.
+ */
+export function aimOf(effects: readonly Effect[]): 'enemy' | 'ally' | undefined {
+  if (effects.some(effect => effect.kind === 'damage' || effect.kind === 'poison')) return 'enemy';
+  if (effects.some(effect => effect.kind === 'defendOther')) return 'ally';
+  return undefined;
+}
+
+/** A staged card's aim covers both where its fallback lands and where its combo effect aims. */
+export function synergyEffects(card: CardDefinition): Effect[] {
+  return [...(card.synergy!.fallback ?? []), card.synergy!.effect];
+}
+
+/** `targetIndex` when it names a living combatant of the kind `effects` aim at, else undefined (effects then fall back to their default target). */
+function aimedTargetIndex(state: BattleState, actor: Combatant, effects: readonly Effect[], targetIndex: number | undefined): number | undefined {
+  if (targetIndex === undefined) return undefined;
+  switch (aimOf(effects)) {
+    case 'enemy': return isLivingEnemy(state, actor, targetIndex) ? targetIndex : undefined;
+    case 'ally': return isLivingOtherAlly(state, actor, targetIndex) ? targetIndex : undefined;
+    default: return undefined;
+  }
+}
+
+/** Ally-targeted effects use an explicit living ally other than the actor when given, else the first such ally; else none. */
+function resolveAllyTarget(state: BattleState, actor: Combatant, targetIndex: number | undefined): Combatant | undefined {
+  if (targetIndex !== undefined && isLivingOtherAlly(state, actor, targetIndex)) return state.combatants[targetIndex];
+  return livingAllies(state, actor).find(ally => ally !== actor);
 }
 
 /** Enemy-targeted effects use an explicit living enemy when given, else the first living enemy; else none. */
@@ -340,6 +373,15 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
         actor.block += gain;
         actor.defended = true;
         events.push({ type: 'BlockGained', targetId: actor.id, amount: gain });
+        break;
+      }
+      case 'defendOther': {
+        // Unlike defend, this never marks the actor as having defended.
+        const target = resolveAllyTarget(state, actor, targetIndex);
+        if (!target) break;
+        const gain = blockGain(actor, effect.amount, behaviours);
+        target.block += gain;
+        events.push({ type: 'BlockGained', targetId: target.id, amount: gain });
         break;
       }
       case 'heal':

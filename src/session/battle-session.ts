@@ -194,7 +194,10 @@ export class BattleSession {
     if (rowRejection) return rowRejection;
     if (intent.targetIndex !== undefined) {
       const target = Number.isInteger(intent.targetIndex) ? state.combatants[intent.targetIndex] : undefined;
-      if (!target || !target.alive || target.team === actor.team) return 'invalid_target';
+      if (!target || !target.alive) return 'invalid_target';
+      // An ally is a valid target only for a card that aims at an ally.
+      const validTargets = computeValidActions(state, this.cards, defaultComboScope(this.config), index)[intent.cardIndex]!.targetIndices;
+      if (target.team === actor.team && !validTargets.includes(intent.targetIndex)) return 'invalid_target';
     }
     return undefined;
   }

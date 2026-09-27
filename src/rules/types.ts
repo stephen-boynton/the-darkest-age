@@ -26,6 +26,8 @@ export type Effect =
   | { kind: 'poison'; amount: number; duration: number }
   | { kind: 'strength' | 'frail'; amount: number; duration: number }
   | { kind: 'shieldTeam'; amount: number }
+  /** Grants block, scaled by the source's statuses, to one chosen living ally other than the source. */
+  | { kind: 'defendOther'; amount: number }
   /** Damages every living enemy of the source, snapshotted before the first hit. */
   | { kind: 'damageAll'; amount: number };
 /** A predicate on the staging combatant, checked at play time; a card's conditions must all hold to stage it. */
@@ -53,7 +55,7 @@ export interface Combatant {
   handDraw: number;
   deck: string[]; hand: string[]; discard: string[]; exhaust: string[];
   statuses: Record<string, Status>;
-  /** Whether the combatant applied a defend effect during their current own turn (shieldTeam does not count). */
+  /** Whether the combatant applied a defend effect during their current own turn (shieldTeam and defendOther do not count). */
   defended: boolean;
   /** `defended` as it stood when the combatant's previous own turn ended. */
   defendedLastTurn: boolean;
@@ -62,7 +64,7 @@ export interface Combatant {
 export interface Status { amount: number; duration: number; }
 export interface SynergySlot {
   cardId: string; ownerIndex: number; colour: string; stagedTurn: number;
-  /** The living enemy targeted when staging; absent when none was named. */
+  /** The living enemy, or living ally other than the owner, targeted when staging; absent when none was named. */
   targetIndex?: number;
 }
 export interface BattleState {

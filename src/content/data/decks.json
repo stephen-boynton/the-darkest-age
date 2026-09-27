@@ -6,13 +6,10 @@
 			"attack",
 			"attack",
 			"attack",
-			"attack",
-			"attack",
 			"defend",
 			"defend",
 			"defend",
-			"defend",
-			"defend"
+			"bulwark"
 		]
 	},
 	"pyrotechnik": {
@@ -22,10 +19,6 @@
 			"attack",
 			"attack",
 			"attack",
-			"attack",
-			"attack",
-			"defend",
-			"defend",
 			"defend",
 			"defend",
 			"defend",

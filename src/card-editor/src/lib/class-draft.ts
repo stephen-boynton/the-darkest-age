@@ -113,7 +113,7 @@ export function validateClassDraft(draft: ClassDraft, context: ClassDraftContext
 	else if (!context.deckIds.includes(draft.defaultDeck)) errors.push({ field: 'defaultDeck', message: `Default deck "${draft.defaultDeck}" doesn't exist` });
 	for (const [field, label] of [['smallImage', 'Small image'], ['largeImage', 'Large image']] as const) {
 		const value = draft[field].trim();
-		if (value !== '' && !isSafeImageFilename(value)) errors.push({ field, message: `${label} must be a .png filename with no path separators, '..' or ':'` });
+		if (value !== '' && !isSafeImageFilename(value)) errors.push({ field, message: `${label} must be a .jpg, .jpeg or .png portrait filename with no path separators, '..' or ':'` });
 	}
 	return errors;
 }

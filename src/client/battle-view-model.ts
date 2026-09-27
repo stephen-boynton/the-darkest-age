@@ -329,6 +329,7 @@ function describeEffect(effect: Effect): string {
 		case 'strength': return `strength ${effect.amount}`;
 		case 'frail': return `frail ${effect.amount}`;
 		case 'shieldTeam': return `shield team ${effect.amount}`;
+		case 'defendOther': return `block an ally ${effect.amount}`;
 		case 'damageAll': return `deal ${effect.amount} to all enemies`;
 	}
 }
