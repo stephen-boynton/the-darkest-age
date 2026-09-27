@@ -286,19 +286,20 @@ export function livingAllies(state: BattleState, actor: Combatant): Combatant[] 
   return state.combatants.filter(c => c.alive && c.team === actor.team);
 }
 
+/** Whether `targetIndex` names a living enemy of `actor`. */
+function isLivingEnemy(state: BattleState, actor: Combatant, targetIndex: number): boolean {
+  const target = state.combatants[targetIndex];
+  return !!target && target.alive && target.team !== actor.team;
+}
+
 /** `targetIndex` when it names a living enemy of `actor`, else undefined (effects then fall back to the first living enemy). */
 function livingEnemyIndex(state: BattleState, actor: Combatant, targetIndex: number | undefined): number | undefined {
-  if (targetIndex === undefined) return undefined;
-  const target = state.combatants[targetIndex];
-  return target && target.alive && target.team !== actor.team ? targetIndex : undefined;
+  return targetIndex !== undefined && isLivingEnemy(state, actor, targetIndex) ? targetIndex : undefined;
 }
 
 /** Enemy-targeted effects use an explicit living enemy when given, else the first living enemy; else none. */
 function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: number | undefined): Combatant | undefined {
-  if (targetIndex !== undefined) {
-    const target = state.combatants[targetIndex];
-    return target && target.alive && target.team !== actor.team ? target : undefined;
-  }
+  if (targetIndex !== undefined) return isLivingEnemy(state, actor, targetIndex) ? state.combatants[targetIndex] : undefined;
   return livingEnemies(state, actor)[0];
 }
 
