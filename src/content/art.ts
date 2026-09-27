@@ -178,6 +178,18 @@ export function artUrlToFilename(requestUrl: string): string | null {
 	return parseArtFilename(filename) !== null && filename.endsWith('.png') ? filename : null;
 }
 
+/**
+ * The public URL of a class image, or `null` when there is none to request: the
+ * filename is absent, or the asset-serving boundary would not serve it (only
+ * canonical card art is served until a portrait contract exists). A `null` means
+ * the renderer draws the class placeholder straight away.
+ */
+export function classImageUrl(filename: string | undefined): string | null {
+	if (!filename) return null;
+	const url = `${ART_URL_PREFIX}${filename}`;
+	return artUrlToFilename(url) === filename ? url : null;
+}
+
 // ---------------------------------------------------------------------------
 // Deterministic discovery
 // ---------------------------------------------------------------------------

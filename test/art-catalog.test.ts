@@ -8,6 +8,7 @@ import {
 	CARD_BACK_FAMILY,
 	artIdentifier,
 	cardBackUrl,
+	classImageUrl,
 	discoverArtCatalog,
 	parseArtFilename,
 	parseArtIdentifier,
@@ -133,4 +134,13 @@ test('URL builders reject path-unsafe families instead of building URLs', () => 
 	assert.equal(safe !== null && safe.startsWith('/art/'), true);
 	assert.equal(variantUrl('a/b', 1, 'emblem'), null);
 	assert.equal(variantUrl('', 1, 'emblem'), null);
+});
+
+test('classImageUrl serves only canonical art filenames, and returns null otherwise so the placeholder shows without a request', () => {
+	assert.equal(classImageUrl(undefined), null);
+	assert.equal(classImageUrl('warden_small.png'), null, 'a non-card-art name is not served');
+	assert.equal(classImageUrl('../Attack_Card_1_emblem_text_panel.png'), null);
+	assert.equal(classImageUrl('a:b.png'), null);
+	assert.equal(classImageUrl(''), null);
+	assert.equal(classImageUrl('Attack_Card_1_emblem_text_panel.png'), `${ART_URL_PREFIX}Attack_Card_1_emblem_text_panel.png`);
 });
