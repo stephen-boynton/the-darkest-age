@@ -484,7 +484,7 @@ function guardedHeroView(): BattleView {
 	return makeView(0, { combatants: [combatant({ id: 'hero', name: 'Hero', team: 0, block: 4 }), makeView(0).combatants[1]!] });
 }
 
-function heroPanel(stage: FakeStage): [number, number] {
+function heroHpAndBlock(stage: FakeStage): [number, number] {
 	const hero = stage.panels.find(panel => panel.index === 0)!;
 	return [hero.hp, hero.block];
 }
@@ -492,7 +492,7 @@ function heroPanel(stage: FakeStage): [number, number] {
 test('a played hit redraws its target panel with the HP and block it lost, before the next commit', () => {
 	const { screen, stage } = makeScreen(guardedHeroView());
 	screen.showEvent(hit(0, 5, 3));
-	assert.deepEqual(heroPanel(stage), [25, 1]);
+	assert.deepEqual(heroHpAndBlock(stage), [25, 1]);
 	assert.equal(stage.panels.find(panel => panel.index === 1)?.hp, 30);
 });
 
@@ -505,19 +505,19 @@ test('a played hit still floats its damage on the redrawn panel', () => {
 test('a fully blocked hit lowers only the block', () => {
 	const { screen, stage } = makeScreen(guardedHeroView());
 	screen.showEvent(hit(0, 0, 4));
-	assert.deepEqual(heroPanel(stage), [30, 0]);
+	assert.deepEqual(heroHpAndBlock(stage), [30, 0]);
 	assert.deepEqual(stage.floats.map(float => float.text), ['blocked']);
 });
 
 test('several hits lower the panel cumulatively, one hit at a time', () => {
 	const { screen, stage } = makeScreen(guardedHeroView());
 	screen.showEvent(hit(0, 2, 4, 0));
-	assert.deepEqual(heroPanel(stage), [28, 0]);
+	assert.deepEqual(heroHpAndBlock(stage), [28, 0]);
 	screen.showEvent(hit(0, 6, 0, 1));
-	assert.deepEqual(heroPanel(stage), [22, 0]);
+	assert.deepEqual(heroHpAndBlock(stage), [22, 0]);
 });
 
-test('a played card leaves the panels undrawn', () => {
+test('a played card does not redraw the panels', () => {
 	const { screen, stage } = makeScreen(makeView(0));
 	const drawn = stage.panels;
 	screen.showEvent({ event: { type: 'CardPlayed', combatantIndex: 1, cardId: catalog.cards[0]!.id, row: 'action', destination: 'discard' }, index: 0, batchIndex: 0 });
@@ -527,14 +527,14 @@ test('a played card leaves the panels undrawn', () => {
 test('a killing hit leaves the drawn HP at 0, never below', () => {
 	const { screen, stage } = makeScreen(makeView(0));
 	screen.showEvent(hit(0, 45, 0));
-	assert.deepEqual(heroPanel(stage), [0, 0]);
+	assert.deepEqual(heroHpAndBlock(stage), [0, 0]);
 });
 
 test('the next commit draws the authoritative panels over the hits played', () => {
 	const { screen, stage } = makeScreen(guardedHeroView());
 	screen.showEvent(hit(0, 5, 3));
 	screen.commit(makeView(0, { combatants: [combatant({ id: 'hero', name: 'Hero', team: 0, hp: 27, block: 2 }), makeView(0).combatants[1]!] }), [], null, 0);
-	assert.deepEqual(heroPanel(stage), [27, 2]);
+	assert.deepEqual(heroHpAndBlock(stage), [27, 2]);
 });
 
 test('the event log on the stage keeps only the 50 most recent entries', () => {

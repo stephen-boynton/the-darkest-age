@@ -515,7 +515,6 @@ export function computeVisualEffects(played: PlayedEvent, panels: readonly Comba
 	if (!panel) return effects;
 	const target: EffectTarget = { index: panel.index, region: panel.region };
 	if (event.type === 'DamageDealt') {
-		// `amount` is already the HP lost after block.
 		if (event.amount > 0) effects.push({ kind: 'float', tone: 'damage', text: `-${event.amount}`, target });
 		else if (typeof event.blocked === 'number' && event.blocked > 0) effects.push({ kind: 'float', tone: 'damage', text: 'blocked', target });
 	} else {
