@@ -73,9 +73,10 @@ Rules currently defines:
 - Fisher-Yates shuffle
 - Initial card validation
 - Initial action resolution and turn advancement
-- The turn lifecycle: turn change runs as named phases in `resolve.ts`, each an ordered list of synchronous steps — turn end (outgoing combatant: `onTurnEnd` status hooks), turn boundary (synergy expiry), the `TurnStarted` event, turn start (incoming combatant: refill energy, reset block, `onTurnStart` status hooks, count down statuses, deal a hand if empty; a combatant who dies here skips the rest), then combo fizzle and the battle-completion check. A new turn-boundary behaviour is one step in one list
+- The turn lifecycle: turn change runs as named phases in `resolve.ts`, each an ordered list of synchronous steps — turn end (outgoing combatant: `onTurnEnd` status hooks), turn boundary (synergy expiry, firing each expired slot's fallback; a battle it decides ends there), the `TurnStarted` event, turn start (incoming combatant: refill energy, reset block, move `defended` into `defendedLastTurn`, `onTurnStart` status hooks, count down statuses, deal a hand if empty; a combatant who dies here skips the rest), then combo fizzle and the battle-completion check. A new turn-boundary behaviour is one step in one list
 - The status behaviour table (`statuses.ts`): each status kind maps to optional `onTurnStart`, `onTurnEnd`, `modifyOutgoingDamage` and `modifyBlockGain` hooks. Poison, strength and frail are defined only there; behaviour lives in code, never in state, which holds only `{ amount, duration }`. `resolve` takes the table as an optional last argument, defaulting to the shipped one
 - Seeded battle construction from mode specifications
+- The single play gate (`playGate`): whether a combatant may play a card in a row, answering `row_unavailable`, `insufficient_resource`, `condition_unmet` (a Synergy card's staging conditions) or `combo_blocked` in that order; rules resolution, valid actions and session intent validation all ask it
 - Per-card valid-action discovery (shared by human validation and the AI policy)
 - The deterministic enemy AI policy (`chooseEnemyIntent`)
 

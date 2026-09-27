@@ -11,7 +11,7 @@
  * (`computeVisualEffects`) that the renderer plays back.
  */
 import type { BattleView } from '../session/battle-session.js';
-import type { CardDefinition, CardRow, Effect, Intent, RejectReason, ValidAction } from '../rules/types.js';
+import type { CardDefinition, CardRow, Effect, Intent, RejectReason, StagingCondition, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 
 type PlayCardIntent = Extract<Intent, { kind: 'PLAY_CARD' }>;
@@ -277,12 +277,27 @@ export function computeHandCards(input: HandCardsInput): HandCardState[] {
 	});
 }
 
-/** A short human-readable effect summary for one canonical card. */
+/**
+ * A short human-readable effect summary for one canonical card. A Synergy
+ * card reads condition, then fallback, then combo effect.
+ */
 export function describeEffects(card: CardDefinition): string {
 	const parts: string[] = [];
 	if (card.action) parts.push(card.action.map(describeEffect).join(', '));
-	if (card.synergy) parts.push(`synergy: ${describeEffect(card.synergy.effect)}`);
+	if (card.synergy) {
+		const { conditions = [], fallback = [], effect } = card.synergy;
+		if (conditions.length > 0) parts.push(`Requires: ${conditions.map(describeCondition).join(', ')}`);
+		if (fallback.length > 0) parts.push(`fallback: ${fallback.map(describeEffect).join(', ')}`);
+		parts.push(`synergy: ${describeEffect(effect)}`);
+	}
 	return parts.join(' · ');
+}
+
+function describeCondition(condition: StagingCondition): string {
+	switch (condition.type) {
+		case 'selfHpBelow': return `below ${Math.round(condition.threshold * 100)}% HP`;
+		case 'didNotDefendLastTurn': return 'did not defend last turn';
+	}
 }
 
 function describeEffect(effect: Effect): string {
@@ -295,6 +310,7 @@ function describeEffect(effect: Effect): string {
 		case 'strength': return `strength ${effect.amount}`;
 		case 'frail': return `frail ${effect.amount}`;
 		case 'shieldTeam': return `shield team ${effect.amount}`;
+		case 'damageAll': return `deal ${effect.amount} to all enemies`;
 	}
 }
 

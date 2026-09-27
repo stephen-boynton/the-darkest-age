@@ -83,21 +83,22 @@ function runCoopBattle(): { state: BattleState; events: BattleEvent[] } {
 test('a seeded coop battle demonstrates Ember and Mend combos plus team shielding end to end', () => {
   const { state, events } = runCoopBattle();
 
-  // Ember combo: fired by the pairing ally but sourced from the held slot's owner (warden), hitting
-  // their first living enemy for the Ember synergy damage, and both slots clear.
+  // Ember combo: both cards contribute, each sourced from its own owner (warden, then the pairing
+  // pyre) and hitting their first living enemy for the Ember synergy damage, and both slots clear.
   assert.deepEqual(events.filter(e => e.type === 'ComboFired'), [
-    { type: 'ComboFired', ownerIndex: 0, cardId: 'ember' },
-    { type: 'ComboFired', ownerIndex: 1, cardId: 'mend' }
+    { type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'ember' },
+    { type: 'ComboFired', ownerIndex: 1, cardId: 'mend', pairedIndex: 0, pairedCardId: 'mend' }
   ]);
   assert.ok(events.some(e => e.type === 'CardPlayed' && e.cardId === 'ember' && e.row === 'synergy' && e.destination === 'exhaust'));
   assert.ok(events.some(e => e.type === 'DamageDealt' && e.sourceIndex === 0 && e.targetIndex === 2 && e.amount === 8 && e.blocked === 0));
+  assert.ok(events.some(e => e.type === 'DamageDealt' && e.sourceIndex === 1 && e.targetIndex === 2 && e.amount === 8 && e.blocked === 0));
 
   // Team shielding: one BlockGained per living ally other than the source (pyre), correct targetId.
   assert.deepEqual(events.filter(e => e.type === 'BlockGained'), [
     { type: 'BlockGained', targetId: 'warden', amount: 4 }
   ]);
 
-  // Mend combo: heals the held slot's owner (pyre) from 30 back to full.
+  // Mend combo: heals the held slot's owner (pyre) from 30 back to full, and the pairing warden too.
   assert.equal(state.combatants[1]!.hp, 35);
 
   // Wight's attack was partly absorbed by the team shield (4 blocked, 2 hp loss for warden).
@@ -105,7 +106,7 @@ test('a seeded coop battle demonstrates Ember and Mend combos plus team shieldin
 
   // Final state: both combos resolved cleanly, no dead slots, correct hp/block, turn advanced.
   assert.deepEqual(state.synergySlots, [null, null, null]);
-  assert.deepEqual(state.combatants.map(c => [c.hp, c.block]), [[33, 0], [35, 0], [82, 0]]);
+  assert.deepEqual(state.combatants.map(c => [c.hp, c.block]), [[35, 0], [35, 0], [74, 0]]);
   assert.equal(state.turnNumber, 2);
   assert.equal(state.phase, 'MAIN');
 });

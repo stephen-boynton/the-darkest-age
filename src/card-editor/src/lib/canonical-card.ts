@@ -15,6 +15,7 @@ export const SUPPORTED_EFFECT_KINDS = [
 	'strength',
 	'frail',
 	'shieldTeam',
+	'damageAll',
 ] as const;
 
 export type CanonicalEffect =
@@ -25,7 +26,14 @@ export type CanonicalEffect =
 	| { kind: 'poison'; amount: number; duration: number }
 	| { kind: 'strength'; amount: number; duration: number }
 	| { kind: 'frail'; amount: number; duration: number }
-	| { kind: 'shieldTeam'; amount: number };
+	| { kind: 'shieldTeam'; amount: number }
+	| { kind: 'damageAll'; amount: number };
+
+/** Staging condition types supported by the canonical rules/content contract. */
+export const SUPPORTED_CONDITION_TYPES = ['selfHpBelow', 'didNotDefendLastTurn'] as const;
+
+/** A predicate on the staging combatant; selfHpBelow's threshold is a fraction of max HP in (0, 1]. */
+export type CanonicalCondition = { type: 'selfHpBelow'; threshold: number } | { type: 'didNotDefendLastTurn' };
 
 /** Status kinds the canonical contract can express via apply_status. */
 export const SUPPORTED_STATUS_KINDS = ['poison', 'strength', 'frail'] as const;
@@ -34,6 +42,11 @@ export const SUPPORTED_STATUS_KINDS = ['poison', 'strength', 'frail'] as const;
 export const SUPPORTED_COLOURS = ['red', 'blue', 'green'] as const;
 
 export interface CanonicalSynergy {
+	/** Staging conditions; all must hold. Absent or empty means none. */
+	conditions?: CanonicalCondition[];
+	/** Non-synergy powers fired when the slot expires unpaired; absent means none. */
+	fallback?: CanonicalEffect[];
+	/** The combo effect, fired when an ally pairs with this card. */
 	effect: CanonicalEffect;
 	expiresAfterTurn: number;
 }
@@ -113,6 +126,9 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 	if (!hasAction && !hasSynergy) {
 		errors.push('Card needs at least one of: action (list of effects) or synergy');
 	}
+	if (hasAction && hasSynergy) {
+		errors.push('Card has both action and synergy; a card is one or the other (a Synergy card is played only by staging it)');
+	}
 
 	if (hasAction) {
 		actionList!.forEach((effect, i) => {
@@ -125,7 +141,22 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 		}
 	}
 	if (hasSynergy) {
-		const synergy = card.synergy as { effect: unknown; expiresAfterTurn: unknown };
+		const synergy = card.synergy as { conditions?: unknown; fallback?: unknown; effect: unknown; expiresAfterTurn: unknown };
+		if (synergy.conditions !== undefined) {
+			if (!Array.isArray(synergy.conditions)) errors.push('synergy.conditions must be a list of staging conditions');
+			else synergy.conditions.forEach((condition, i) => errors.push(...validateCanonicalCondition(condition, `synergy.conditions[${i}]`)));
+		}
+		if (synergy.fallback !== undefined) {
+			if (!Array.isArray(synergy.fallback)) errors.push('synergy.fallback must be a list of effects');
+			else {
+				synergy.fallback.forEach((effect, i) => errors.push(...validateCanonicalEffect(effect, `synergy.fallback[${i}]`)));
+				if (synergy.fallback.length > 1) {
+					errors.push(
+						`The card editor expresses a single fallback effect; this card has ${synergy.fallback.length}. Edit it in cards.json directly or reduce it to one effect`,
+					);
+				}
+			}
+		}
 		for (const error of validateCanonicalEffect(synergy.effect, 'synergy.effect')) errors.push(error);
 		const expires = synergy.expiresAfterTurn;
 		if (typeof expires !== 'number' || !Number.isInteger(expires) || expires < 0) {
@@ -150,6 +181,8 @@ function validateCanonicalEffect(effect: unknown, path: string): string[] {
 		errors.push(`${path}.amount must be an integer`);
 	} else if (amount < 0) {
 		errors.push(`${path}.amount must be non-negative`);
+	} else if (kind === 'damageAll' && amount === 0) {
+		errors.push(`${path}.amount must be positive for damageAll`);
 	}
 	if (kind === 'poison' || kind === 'strength' || kind === 'frail') {
 		const duration = effect.duration;
@@ -157,6 +190,31 @@ function validateCanonicalEffect(effect: unknown, path: string): string[] {
 			errors.push(`${path}.duration must be an integer`);
 		} else if (duration < 0) {
 			errors.push(`${path}.duration must be non-negative`);
+		}
+	}
+	return errors;
+}
+
+/** The fields each canonical condition type takes besides `type`. */
+const CONDITION_FIELDS: Record<CanonicalCondition['type'], readonly string[]> = {
+	selfHpBelow: ['threshold'],
+	didNotDefendLastTurn: [],
+};
+
+function validateCanonicalCondition(condition: unknown, path: string): string[] {
+	if (!isObject(condition) || typeof condition.type !== 'string' || !(SUPPORTED_CONDITION_TYPES as readonly string[]).includes(condition.type)) {
+		const type = isObject(condition) ? String(condition.type) : String(condition);
+		return [`Unsupported staging condition type "${type}" at ${path} (supported: ${SUPPORTED_CONDITION_TYPES.join(', ')})`];
+	}
+	const type = condition.type as CanonicalCondition['type'];
+	const errors: string[] = [];
+	for (const field of Object.keys(condition)) {
+		if (field !== 'type' && !CONDITION_FIELDS[type].includes(field)) errors.push(`Unsupported field "${field}" on the ${type} staging condition at ${path}`);
+	}
+	if (type === 'selfHpBelow') {
+		const threshold = condition.threshold;
+		if (typeof threshold !== 'number' || !(threshold > 0 && threshold <= 1)) {
+			errors.push(`${path}.threshold must be a fraction of max HP greater than 0 and at most 1`);
 		}
 	}
 	return errors;

@@ -16,7 +16,7 @@ function oneHitFromVictory(): BattleSession {
   const combatant = (i: number, hp: number): BattleState['combatants'][number] => ({
     id: `c${i}`, name: `C${i}`, team: i, controller: 'human', alive: true,
     hp, maxHp: 40, energy: 3, maxEnergy: 3, block: 0,
-    deck: ['attack'], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false
+    deck: ['attack'], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false
   });
   const state: BattleState = {
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,

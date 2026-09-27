@@ -35,6 +35,25 @@ test('catalog loads shipped content without throwing', () => {
   }
 });
 
+test('the shipped catalog carries the Sharpshot and Fireball reference Synergy cards', () => {
+  const catalog = loadContentCatalog();
+  const byId = new Map(catalog.cards.map(c => [c.id, c]));
+  assert.deepEqual(byId.get('sharpshot')?.synergy, {
+    conditions: [{ type: 'didNotDefendLastTurn' }],
+    fallback: [{ kind: 'damage', amount: 9 }],
+    effect: { kind: 'damageAll', amount: 6 },
+    expiresAfterTurn: 1
+  });
+  assert.deepEqual(byId.get('fireball')?.synergy, {
+    conditions: [{ type: 'selfHpBelow', threshold: 0.5 }],
+    fallback: [{ kind: 'damage', amount: 10 }],
+    effect: { kind: 'damageAll', amount: 8 },
+    expiresAfterTurn: 1
+  });
+  assert.deepEqual([byId.get('sharpshot')?.colour, byId.get('sharpshot')?.synergyCost, byId.get('sharpshot')?.action], ['red', 1, undefined]);
+  assert.deepEqual([byId.get('fireball')?.colour, byId.get('fireball')?.synergyCost, byId.get('fireball')?.action], ['red', 2, undefined]);
+});
+
 test('shipped card data matches the TypeScript module', () => {
   const catalog = loadContentCatalog();
   assert.deepEqual(catalog.cards, tsCards);
@@ -112,6 +131,78 @@ test('invalid effect definitions fail', () => {
   const negativeAmount = validContent();
   negativeAmount.cards[0]!.action![0]!.amount = -5;
   assert.throws(() => validateContent(negativeAmount), /amount/i);
+});
+
+/** Valid content plus one Synergy card whose synergy block is `synergy` (and any extra card fields). */
+const withSynergyCard = (synergy: Record<string, unknown>, extra: Record<string, unknown> = {}): RawContent => {
+  const content = validContent();
+  content.cards.push({ id: 'fireball', name: 'Fireball', colour: 'red', actionCost: 1, synergyCost: 2, synergy, ...extra } as RawContent['cards'][number]);
+  return content;
+};
+const gated = (conditions: unknown, rest: Record<string, unknown> = {}) =>
+  withSynergyCard({ conditions, effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1, ...rest });
+
+test('a Synergy card keeps its staging conditions, fallback and combo effect', () => {
+  const content = withSynergyCard({
+    conditions: [{ type: 'selfHpBelow', threshold: 0.5 }, { type: 'didNotDefendLastTurn' }],
+    fallback: [{ kind: 'damage', amount: 10 }],
+    effect: { kind: 'damageAll', amount: 8 },
+    expiresAfterTurn: 1
+  });
+  const card = validateContent(content).cards.find(c => c.id === 'fireball');
+  assert.deepEqual(card?.synergy, {
+    conditions: [{ type: 'selfHpBelow', threshold: 0.5 }, { type: 'didNotDefendLastTurn' }],
+    fallback: [{ kind: 'damage', amount: 10 }],
+    effect: { kind: 'damageAll', amount: 8 },
+    expiresAfterTurn: 1
+  });
+});
+
+test('absent or empty conditions and fallback are accepted', () => {
+  assert.doesNotThrow(() => validateContent(gated([])));
+  assert.doesNotThrow(() => validateContent(withSynergyCard({ fallback: [], effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })));
+  const card = validateContent(withSynergyCard({ effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })).cards.find(c => c.id === 'fireball');
+  assert.deepEqual(card?.synergy, { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 });
+});
+
+test('malformed staging conditions fail with an error naming the card', () => {
+  const bad: unknown[] = [
+    'selfHpBelow',
+    [{ type: 'targetHpBelow', threshold: 0.5 }],
+    [{ threshold: 0.5 }],
+    ['selfHpBelow'],
+    [{ type: 'selfHpBelow' }],
+    [{ type: 'selfHpBelow', threshold: '0.5' }],
+    [{ type: 'selfHpBelow', threshold: 0 }],
+    [{ type: 'selfHpBelow', threshold: -0.2 }],
+    [{ type: 'selfHpBelow', threshold: 1.5 }],
+    [{ type: 'selfHpBelow', threshold: 0.5, extra: true }],
+    [{ type: 'didNotDefendLastTurn', turns: 2 }]
+  ];
+  for (const conditions of bad) {
+    assert.throws(() => validateContent(gated(conditions)), /fireball.*condition/i, JSON.stringify(conditions));
+  }
+  assert.doesNotThrow(() => validateContent(gated([{ type: 'selfHpBelow', threshold: 1 }])));
+});
+
+test('a malformed fallback fails with an error naming the card', () => {
+  for (const fallback of [{ kind: 'damage', amount: 10 }, [{ kind: 'explode', amount: 1 }], [{ kind: 'damage' }], [{ kind: 'poison', amount: 2 }]]) {
+    assert.throws(() => validateContent(withSynergyCard({ fallback, effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), /fireball/i, JSON.stringify(fallback));
+  }
+});
+
+test('a malformed damageAll effect fails with an error naming the card', () => {
+  for (const effect of [{ kind: 'damageAll' }, { kind: 'damageAll', amount: 0 }, { kind: 'damageAll', amount: -3 }, { kind: 'damageAll', amount: 2.5 }]) {
+    assert.throws(() => validateContent(withSynergyCard({ effect, expiresAfterTurn: 1 })), /fireball/i, JSON.stringify(effect));
+  }
+  const action = validContent();
+  action.cards[0]!.action = [{ kind: 'damageAll', amount: 0 }];
+  assert.throws(() => validateContent(action), /attack/i);
+});
+
+test('a card with both action and synergy fails with an error naming the card', () => {
+  const both = withSynergyCard({ effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }, { action: [{ kind: 'damage', amount: 6 }] });
+  assert.throws(() => validateContent(both), /fireball.*both action and synergy/i);
 });
 
 test('shipped decks carry the approved player-facing metadata', () => {
@@ -200,7 +291,7 @@ test('non-positive hp or energy fails', () => {
 test('rules structures carry the multi-combatant contract', () => {
   const state: BattleState = {
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: [null, null],
-    combatants: [{ id: 'a', name: 'A', team: 0, controller: 'human', alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false }]
+    combatants: [{ id: 'a', name: 'A', team: 0, controller: 'human', alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false }]
   };
   assert.equal(typeof state.rngState, 'number');
   assert.equal(state.winnerTeam, null);

@@ -14,7 +14,7 @@ const cards = new Map([
 
 const combatant = (id: string, team: number, overrides: Partial<BattleState['combatants'][number]> = {}): BattleState['combatants'][number] => ({
   id, name: id, team, controller: 'human', alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
-  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, ...overrides
+  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, ...overrides
 });
 
 const state = (overrides: Partial<BattleState> = {}): BattleState => ({
@@ -33,7 +33,7 @@ const endAndAdvance = (s: BattleState): { state: BattleState; events: BattleEven
 test('playing a synergy card stages a slot, exhausts the card, and emits CardPlayed with row synergy', () => {
   const s = state({ combatants: [combatant('a', 0, { hand: ['ember'] }), combatant('b', 1)] });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 1 }, cards);
-  assert.deepEqual(result.state.synergySlots[0], { cardId: 'ember', ownerIndex: 0, colour: 'red', stagedTurn: 1 });
+  assert.deepEqual(result.state.synergySlots[0], { cardId: 'ember', ownerIndex: 0, colour: 'red', stagedTurn: 1, targetIndex: 1 });
   assert.deepEqual(result.state.combatants[0]!.exhaust, ['ember']);
   assert.deepEqual(result.state.combatants[0]!.discard, []);
   assert.deepEqual(result.events, [
@@ -47,7 +47,7 @@ test('staging while holding a slot replaces it and emits SynergyExpired for the 
     synergySlots: [{ cardId: 'ember', ownerIndex: 0, colour: 'red', stagedTurn: 1 }, null]
   });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 1 }, cards);
-  assert.deepEqual(result.state.synergySlots[0], { cardId: 'ember_long', ownerIndex: 0, colour: 'blue', stagedTurn: 1 });
+  assert.deepEqual(result.state.synergySlots[0], { cardId: 'ember_long', ownerIndex: 0, colour: 'blue', stagedTurn: 1, targetIndex: 1 });
   assert.deepEqual(result.events, [
     { type: 'CardPlayed', combatantIndex: 0, cardId: 'ember_long', row: 'synergy', destination: 'exhaust' },
     { type: 'SynergyExpired', ownerIndex: 0, cardId: 'ember' }
@@ -103,7 +103,7 @@ test('a dead combatant\u2019s staged slot fizzles at the next resolve; wrap arit
       synergySlots: [null, null, null]
     }),
     { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 0 }, cards);
-  assert.deepEqual(staged.state.synergySlots[2], { cardId: 'ember', ownerIndex: 2, colour: 'red', stagedTurn: 2 });
+  assert.deepEqual(staged.state.synergySlots[2], { cardId: 'ember', ownerIndex: 2, colour: 'red', stagedTurn: 2, targetIndex: 0 });
 
   const s = endAndAdvance(staged.state).state;
   s.combatants[2]!.alive = false;

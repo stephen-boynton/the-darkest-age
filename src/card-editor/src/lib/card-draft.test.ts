@@ -6,6 +6,18 @@ import {
 	validateDraft,
 } from './card-draft'
 import type { CanonicalCard } from './canonical-card'
+import type { ConditionDraft } from './card-draft'
+
+/** A valid Synergy-only draft: fallback attack 10, combo attack_all 8. */
+function gatedDraft() {
+	const draft = blankCard()
+	draft.name = 'Fireball'
+	draft.id = 'fireball'
+	draft.actionEnabled = false
+	draft.synergyEnabled = true
+	draft.synergy = { ...draft.synergy, effectType: 'attack', params: { damage: 10 }, comboEnabled: true, comboEffectType: 'attack_all', comboParams: { damage: 8 } }
+	return draft
+}
 
 describe('blankCard', () => {
 	it('starts with Action mode enabled, cost 1, attack, red colour, empty name/id', () => {
@@ -126,6 +138,83 @@ describe('canonicalCardToDraft round-trips', () => {
 	})
 })
 
+describe('Synergy conditions, fallback and combo round-trip', () => {
+	const fireball: CanonicalCard = {
+		id: 'fireball',
+		name: 'Fireball',
+		colour: 'red',
+		actionCost: 1,
+		synergyCost: 2,
+		synergy: {
+			conditions: [{ type: 'selfHpBelow', threshold: 0.5 }],
+			fallback: [{ kind: 'damage', amount: 10 }],
+			effect: { kind: 'damageAll', amount: 8 },
+			expiresAfterTurn: 1,
+		},
+	}
+
+	it('loads conditions, fallback and combo effect into the draft', () => {
+		const draft = canonicalCardToDraft(fireball)
+		expect(draft.synergyEnabled).toBe(true)
+		expect(draft.actionEnabled).toBe(false)
+		expect(draft.synergy.conditions).toEqual([{ type: 'self_hp_below', threshold: 0.5 }])
+		expect(draft.synergyFallbackEnabled).toBe(true)
+		expect(draft.synergy.effectType).toBe('attack')
+		expect(draft.synergy.params.damage).toBe(10)
+		expect(draft.synergy.comboEnabled).toBe(true)
+		expect(draft.synergy.comboEffectType).toBe('attack_all')
+		expect(draft.synergy.comboParams.damage).toBe(8)
+	})
+
+	it('is lossless for conditions, fallback and combo effect', () => {
+		const sharpshot: CanonicalCard = {
+			...fireball,
+			id: 'sharpshot',
+			name: 'Sharpshot',
+			synergyCost: 1,
+			synergy: {
+				conditions: [{ type: 'didNotDefendLastTurn' }, { type: 'selfHpBelow', threshold: 1 }],
+				fallback: [{ kind: 'poison', amount: 2, duration: 3 }],
+				effect: { kind: 'damage', amount: 6 },
+				expiresAfterTurn: 2,
+			},
+		}
+		for (const card of [fireball, sharpshot]) {
+			const { card: out, errors } = draftToCanonicalCard(canonicalCardToDraft(card))
+			expect(errors).toEqual([])
+			expect(out).toEqual(card)
+			expect(validateDraft(canonicalCardToDraft(card))).toEqual([])
+		}
+	})
+
+	it('keeps a Synergy card with no fallback and no conditions as it was', () => {
+		const ember: CanonicalCard = {
+			id: 'ember',
+			name: 'Ember',
+			colour: 'red',
+			actionCost: 1,
+			synergyCost: 1,
+			synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 },
+		}
+		const draft = canonicalCardToDraft(ember)
+		expect(draft.synergyFallbackEnabled).toBe(false)
+		expect(draftToCanonicalCard(draft).card).toEqual(ember)
+	})
+
+	it('converts attack_all to damageAll in any effect slot', () => {
+		const draft = gatedDraft()
+		draft.synergy.effectType = 'attack_all'
+		draft.synergy.params = { damage: 4 }
+		expect(draftToCanonicalCard(draft).card.synergy).toMatchObject({ fallback: [{ kind: 'damageAll', amount: 4 }], effect: { kind: 'damageAll', amount: 8 } })
+	})
+
+	it('converts the editor condition types to the canonical kinds', () => {
+		const draft = gatedDraft()
+		draft.synergy.conditions = [{ type: 'did_not_defend_last_turn' }, { type: 'self_hp_below', threshold: 0.3 }]
+		expect(draftToCanonicalCard(draft).card.synergy?.conditions).toEqual([{ type: 'didNotDefendLastTurn' }, { type: 'selfHpBelow', threshold: 0.3 }])
+	})
+})
+
 describe('draftToCanonicalCard', () => {
 	it('drops the action effect when Action mode is disabled', () => {
 		const draft = blankCard()
@@ -133,10 +222,10 @@ describe('draftToCanonicalCard', () => {
 		draft.synergyEnabled = true
 		draft.name = 'Song'
 		draft.id = 'song'
-		draft.synergy = { ...draft.synergy, cost: 2, effectType: 'heal_team', params: { health: 3 } }
+		draft.synergy = { ...draft.synergy, cost: 2, effectType: 'heal_team', params: { health: 3 }, comboEnabled: true, comboEffectType: 'shield_team', comboParams: { block: 4 } }
 		const { card } = draftToCanonicalCard(draft)
 		expect('action' in card).toBe(false)
-		expect(card.synergy).toEqual({ effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 1 })
+		expect(card.synergy).toEqual({ fallback: [{ kind: 'heal', amount: 3 }], effect: { kind: 'shieldTeam', amount: 4 }, expiresAfterTurn: 1 })
 		expect(card.actionCost).toBe(1)
 		expect(card.synergyCost).toBe(2)
 	})
@@ -210,7 +299,8 @@ describe('validateDraft (canonical contract)', () => {
 		const draft = blankCard()
 		draft.name = 'X'
 		draft.id = 'x'
-		draft.action.effectType = 'attack_all'
+		draft.action.effectType = 'debuff_all'
+		draft.action.params = { status_type: 'poison', magnitude: 1, duration: 1 }
 		const errors = validateDraft(draft)
 		expect(errors).toContainEqual({
 			field: 'action.effect_type',
@@ -231,29 +321,85 @@ describe('validateDraft (canonical contract)', () => {
 		})
 	})
 
-	it('rejects conditions with an actionable message', () => {
-		const draft = blankCard()
-		draft.name = 'X'
-		draft.id = 'x'
-		draft.synergyEnabled = true
-		draft.synergy.conditions = [{ type: 'self_hp_below', threshold: 0.5 }]
-		const errors = validateDraft(draft)
-		expect(errors).toContainEqual({
-			field: 'synergy.conditions',
-			message: expect.stringMatching(/Conditions are not supported/),
+	it('maps each unsupported condition type to a "not supported yet" error on that condition', () => {
+		for (const [i, condition] of [
+			{ type: 'target_hp_below', threshold: 0.5 },
+			{ type: 'self_has_status', status: 'poison' },
+			{ type: 'ally_has_synergy_staged' },
+		].entries()) {
+			const draft = gatedDraft()
+			draft.synergy.conditions = [{ type: 'self_hp_below', threshold: 0.5 }, condition as ConditionDraft]
+			const errors = validateDraft(draft)
+			expect(errors, `condition ${i}`).toContainEqual({
+				field: 'synergy.conditions[1].type',
+				message: expect.stringMatching(new RegExp(`${condition.type}.*not supported yet`)),
+			})
+			expect(errors.filter((e) => e.field.startsWith('synergy.conditions[0]'))).toEqual([])
+		}
+	})
+
+	it('no longer rejects supported conditions wholesale', () => {
+		const draft = gatedDraft()
+		draft.synergy.conditions = [{ type: 'self_hp_below', threshold: 0.5 }, { type: 'did_not_defend_last_turn' }]
+		expect(validateDraft(draft)).toEqual([])
+	})
+
+	it('rejects a self_hp_below threshold outside (0, 1] on its field', () => {
+		for (const threshold of [0, -0.5, 1.5]) {
+			const draft = gatedDraft()
+			draft.synergy.conditions = [{ type: 'self_hp_below', threshold }]
+			expect(validateDraft(draft), `threshold ${threshold}`).toContainEqual({
+				field: 'synergy.conditions[0].params.threshold',
+				message: expect.stringMatching(/threshold/),
+			})
+		}
+	})
+
+	it('requires a combo effect when Synergy is enabled', () => {
+		const draft = gatedDraft()
+		draft.synergy.comboEnabled = false
+		expect(validateDraft(draft)).toContainEqual({
+			field: 'synergy.combo',
+			message: expect.stringMatching(/combo effect/i),
 		})
 	})
 
-	it('rejects combo effects with an actionable message', () => {
+	it('maps combo effect param errors to the combo fields', () => {
+		const draft = gatedDraft()
+		draft.synergy.comboParams = { damage: 0 }
+		expect(validateDraft(draft)).toContainEqual({
+			field: 'synergy.combo.params.damage',
+			message: expect.stringContaining('damage'),
+		})
+	})
+
+	it('rejects a combo effect type the canonical contract cannot express on the combo field', () => {
+		const draft = gatedDraft()
+		draft.synergy.comboEffectType = 'debuff_all'
+		draft.synergy.comboParams = { status_type: 'poison', magnitude: 1, duration: 1 }
+		expect(validateDraft(draft)).toContainEqual({
+			field: 'synergy.combo.effect_type',
+			message: expect.stringMatching(/not supported by the canonical card contract/),
+		})
+	})
+
+	it('rejects combo effects and conditions in Action mode', () => {
 		const draft = blankCard()
 		draft.name = 'X'
 		draft.id = 'x'
-		draft.synergyEnabled = true
-		draft.synergy.comboEnabled = true
-		const errors = validateDraft(draft)
-		expect(errors).toContainEqual({
-			field: 'synergy.combo',
-			message: expect.stringMatching(/Combo effects are not supported/),
+		draft.action.comboEnabled = true
+		draft.action.conditions = [{ type: 'did_not_defend_last_turn' }]
+		const fields = validateDraft(draft).map((e) => e.field)
+		expect(fields).toContain('action.combo')
+		expect(fields).toContain('action.conditions')
+	})
+
+	it('rejects a card with both Action and Synergy enabled', () => {
+		const draft = gatedDraft()
+		draft.actionEnabled = true
+		expect(validateDraft(draft)).toContainEqual({
+			field: 'modes',
+			message: expect.stringMatching(/Action or Synergy/),
 		})
 	})
 

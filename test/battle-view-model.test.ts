@@ -4,9 +4,9 @@
 // never the battle screen — so this coverage survives any rendering change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
+import { chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, describeEffects, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView } from '../src/session/battle-session.js';
-import type { ValidAction } from '../src/rules/types.js';
+import type { CardDefinition, ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
 import { cards, catalog, combatant, makeView, viewWithHand } from './battle-view-fixtures.js';
 
@@ -252,6 +252,28 @@ test('hand cards carry each own card in hand order with its definition and row c
 	assert.equal(second!.summary, '');
 });
 
+test('effect summaries describe damage to all enemies', () => {
+	const sweep = { id: 'sweep', name: 'Sweep', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damageAll', amount: 8 }] } as CardDefinition;
+	assert.equal(describeEffects(sweep), 'deal 8 to all enemies');
+});
+
+test('a Synergy card\'s summary reads condition, then fallback, then combo', () => {
+	const synergyCard = (synergy: NonNullable<CardDefinition['synergy']>): CardDefinition =>
+		({ id: 'x', name: 'X', colour: 'red', actionCost: 1, synergyCost: 1, synergy });
+	assert.equal(describeEffects(synergyCard({
+		conditions: [{ type: 'selfHpBelow', threshold: 0.5 }],
+		fallback: [{ kind: 'damage', amount: 10 }],
+		effect: { kind: 'damageAll', amount: 8 },
+		expiresAfterTurn: 1
+	})), 'Requires: below 50% HP · fallback: deal 10 · synergy: deal 8 to all enemies');
+	assert.equal(describeEffects(synergyCard({
+		conditions: [{ type: 'didNotDefendLastTurn' }, { type: 'selfHpBelow', threshold: 0.25 }],
+		effect: { kind: 'damage', amount: 6 },
+		expiresAfterTurn: 1
+	})), 'Requires: did not defend last turn, below 25% HP · synergy: deal 6');
+	assert.equal(describeEffects(synergyCard({ conditions: [], fallback: [], effect: { kind: 'damage', amount: 6 }, expiresAfterTurn: 1 })), 'synergy: deal 6');
+});
+
 test('a seat whose combatant carries no hand has no hand cards', () => {
 	assert.deepEqual(handCards(makeView(0)), []);
 });
@@ -273,7 +295,7 @@ test('unavailable rows are disabled with their server-provided reason', () => {
 });
 
 test('every server rejection reason carries through as the row\'s disabled reason', () => {
-	const reasons = ['battle_over', 'out_of_turn', 'invalid_card_index', 'row_unavailable', 'insufficient_resource', 'invalid_target', 'combo_blocked'] as const;
+	const reasons = ['battle_over', 'out_of_turn', 'invalid_card_index', 'row_unavailable', 'insufficient_resource', 'invalid_target', 'condition_unmet', 'combo_blocked'] as const;
 	for (const reason of reasons) {
 		const [card] = handCards(viewWithHand(['ember']), [
 			{ cardIndex: 0, availableRows: [], unavailableReasons: { action: reason, synergy: reason }, targetIndices: [] }

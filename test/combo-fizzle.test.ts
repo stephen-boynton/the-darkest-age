@@ -16,7 +16,7 @@ const cards = new Map([
 
 const combatant = (id: string, team: number, overrides: Partial<BattleState['combatants'][number]> = {}): BattleState['combatants'][number] => ({
   id, name: id, team, controller: 'human', alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
-  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, ...overrides
+  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, ...overrides
 });
 
 const slot = (ownerIndex: number, cardId: string, colour = 'red'): BattleState['synergySlots'][number] => ({
@@ -150,7 +150,7 @@ test('a valid pending pair does not fizzle; it still fires when paired', () => {
   assert.deepEqual(staged.state.synergySlots[0], slot(0, 'ember'), 'the valid pair survives');
   const fired = resolve(staged.state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, cards);
   assert.deepEqual(fired.events.filter(e => e.type === 'ComboFired'),
-    [{ type: 'ComboFired', ownerIndex: 0, cardId: 'ember' }]);
+    [{ type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'ember2' }]);
 });
 
 test('a staged slot with no colour match at all is never fizzled for blocking', () => {

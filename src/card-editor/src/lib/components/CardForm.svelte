@@ -32,6 +32,9 @@
 		if (!draft.idEdited) draft.id = slugify(draft.name);
 	}
 
+	/** Synergy mode shows its primary (fallback) effect only when the fallback is enabled. */
+	const showsEffect = (prefix: string) => prefix !== 'synergy' || draft.synergyFallbackEnabled;
+
 	function modeParams(mode: ModeDraft, prefix: string) {
 		return PARAM_FIELDS[mode.effectType].map((field) => ({ field, errors: errorList(`${prefix}.params.${field}`) }));
 	}
@@ -185,6 +188,13 @@
 	<div class="mt-3 rounded border border-gray-700/70 bg-gray-900/40 p-3" data-testid={`${prefix}-section`}>
 		<h4 class="mb-2 text-sm font-semibold">{label} mode</h4>
 
+		{#if prefix === 'synergy'}
+			<label class="mb-2 flex items-center gap-2 text-sm">
+				<input type="checkbox" bind:checked={draft.synergyFallbackEnabled} />
+				Fallback effect (fires at the chosen target if the slot expires unpaired)
+			</label>
+		{/if}
+
 		<div class="grid grid-cols-2 gap-3">
 			<div>
 				<label class="block text-xs text-gray-400" for={`${prefix}-cost`}>Cost</label>
@@ -193,8 +203,9 @@
 					<p class="mt-1 text-xs text-red-400">{errorList(`${prefix}.cost`).join('; ')}</p>
 				{/if}
 			</div>
+			{#if showsEffect(prefix)}
 			<div>
-				<label class="block text-xs text-gray-400" for={`${prefix}-effect-type`}>Effect type</label>
+				<label class="block text-xs text-gray-400" for={`${prefix}-effect-type`}>{prefix === 'synergy' ? 'Fallback effect type' : 'Effect type'}</label>
 				<select id={`${prefix}-effect-type`} class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" value={mode.effectType} onchange={(e) => onEffectTypeChange(mode, e)}>
 					{#each ALL_EFFECT_TYPES as type}
 						<option value={type}>{type}</option>
@@ -204,9 +215,11 @@
 					<p class="mt-1 text-xs text-red-400">{errorList(`${prefix}.effect_type`).join('; ')}</p>
 				{/if}
 			</div>
+			{/if}
 		</div>
 
 		<!-- Dynamic effect params -->
+		{#if showsEffect(prefix)}
 		<div class="mt-2 grid grid-cols-2 gap-3">
 			{#each modeParams(mode, prefix) as { field, errors: fieldErrs } (field)}
 				<div>
@@ -228,6 +241,7 @@
 				</div>
 			{/each}
 		</div>
+		{/if}
 
 		{#if prefix === 'synergy'}
 			<div class="mt-3">
@@ -242,7 +256,7 @@
 					<button type="button" class="rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => addCondition(mode)}>+ Add condition</button>
 				</div>
 				{#each mode.conditions as condition, i}
-					{@const condErrors = errorList(`synergy.conditions[${i}]`)}
+					{@const condErrors = [...errorList(`synergy.conditions[${i}].type`), ...errorList(`synergy.conditions[${i}].params.threshold`)]}
 					<div class="mt-2 flex flex-wrap items-end gap-2 rounded border border-gray-700 p-2" data-testid={`condition-${i}`}>
 						<select class="rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={condition.type}>
 							{#each CONDITION_TYPES as t}
@@ -274,8 +288,11 @@
 			<div class="mt-3">
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={mode.comboEnabled} />
-					Combo effect
+					Combo effect (required: fires when an ally pairs with this card)
 				</label>
+				{#if errorList('synergy.combo').length}
+					<p class="mt-1 text-xs text-red-400">{errorList('synergy.combo').join('; ')}</p>
+				{/if}
 				{#if mode.comboEnabled}
 					<div class="mt-2 grid grid-cols-2 gap-3">
 						<div>
@@ -285,6 +302,9 @@
 									<option value={type}>{type}</option>
 								{/each}
 							</select>
+							{#if errorList('synergy.combo.effect_type').length}
+								<p class="mt-1 text-xs text-red-400">{errorList('synergy.combo.effect_type').join('; ')}</p>
+							{/if}
 						</div>
 						{#each PARAM_FIELDS[mode.comboEffectType] as field (field)}
 							<div>
@@ -299,6 +319,9 @@
 									</select>
 								{:else}
 									<input id={`combo-${field}`} type="number" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={mode.comboParams[field]} />
+								{/if}
+								{#if errorList(`synergy.combo.params.${field}`).length}
+									<p class="mt-1 text-xs text-red-400">{errorList(`synergy.combo.params.${field}`).join('; ')}</p>
 								{/if}
 							</div>
 						{/each}

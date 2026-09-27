@@ -1,11 +1,11 @@
 import cardsJson from './data/cards.json' with { type: 'json' };
 import decksJson from './data/decks.json' with { type: 'json' };
 import { modeSpecs, type CombatantSpec } from './modes.js';
-import type { CardDefinition, Controller, Effect, Mode, SynergyDefinition } from '../rules/types.js';
+import type { CardDefinition, Controller, Effect, Mode, StagingCondition, SynergyDefinition } from '../rules/types.js';
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
 export type RawEffect = { kind: string; amount?: unknown; duration?: unknown };
-export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; exhaust?: unknown; action?: RawEffect[]; synergy?: { effect: RawEffect; expiresAfterTurn?: unknown }; art_family?: unknown; art_tier?: unknown };
+export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; exhaust?: unknown; action?: RawEffect[]; synergy?: { conditions?: unknown; fallback?: unknown; effect: RawEffect; expiresAfterTurn?: unknown }; art_family?: unknown; art_tier?: unknown };
 export type RawDeck = { name?: unknown; description?: unknown; deckType?: unknown; cards?: unknown };
 export type RawContent = {
   cards: RawCard[];
@@ -31,7 +31,7 @@ export interface ContentCatalog {
   modeSpecs: Readonly<Record<Mode, readonly CombatantSpec[]>>;
 }
 
-const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam']);
+const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'damageAll']);
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -48,9 +48,54 @@ function validateEffect(effect: RawEffect, cardId: string): void {
   }
   const amount = requireNumber(effect.amount, `${cardId} effect amount`);
   if (amount < 0) throw new Error(`Card ${cardId} has a negative effect amount`);
+  if (effect.kind === 'damageAll' && amount === 0) throw new Error(`Card ${cardId} has a damageAll effect with no amount`);
   if (effect.kind === 'poison' || effect.kind === 'strength' || effect.kind === 'frail') {
     if (requireNumber(effect.duration, `${cardId} effect duration`) < 0) throw new Error(`Card ${cardId} has a negative effect duration`);
   }
+}
+
+function validateEffects(effects: unknown, cardId: string, what: string): Effect[] {
+  if (!Array.isArray(effects)) throw new Error(`Card ${cardId} ${what} is not a list of effects`);
+  return effects.map(effect => { validateEffect(effect as RawEffect, cardId); return effect as Effect; });
+}
+
+/** The fields each staging condition type takes besides `type`. */
+const CONDITION_FIELDS: Readonly<Record<StagingCondition['type'], readonly string[]>> = {
+  selfHpBelow: ['threshold'],
+  didNotDefendLastTurn: []
+};
+
+function validateCondition(condition: unknown, cardId: string): StagingCondition {
+  if (!isObject(condition) || typeof condition.type !== 'string' || !Object.hasOwn(CONDITION_FIELDS, condition.type)) {
+    throw new Error(`Card ${cardId} has an unknown staging condition type: ${isObject(condition) ? String(condition.type) : String(condition)}`);
+  }
+  const type = condition.type as StagingCondition['type'];
+  const extra = Object.keys(condition).find(key => key !== 'type' && !CONDITION_FIELDS[type].includes(key));
+  if (extra !== undefined) throw new Error(`Card ${cardId} has a ${type} staging condition with an unexpected field: ${extra}`);
+  if (type === 'didNotDefendLastTurn') return { type };
+  const threshold = condition.threshold;
+  if (typeof threshold !== 'number' || !(threshold > 0 && threshold <= 1)) {
+    throw new Error(`Card ${cardId} has a selfHpBelow staging condition whose threshold is not a fraction in (0, 1]: ${String(threshold)}`);
+  }
+  return { type, threshold };
+}
+
+function validateSynergy(synergy: NonNullable<RawCard['synergy']>, cardId: string): SynergyDefinition {
+  let conditions: StagingCondition[] | undefined;
+  if (synergy.conditions !== undefined) {
+    if (!Array.isArray(synergy.conditions)) throw new Error(`Card ${cardId} staging conditions are not a list of conditions`);
+    conditions = synergy.conditions.map(condition => validateCondition(condition, cardId));
+  }
+  const fallback = synergy.fallback === undefined ? undefined : validateEffects(synergy.fallback, cardId, 'fallback');
+  validateEffect(synergy.effect, cardId);
+  const expires = requireNumber(synergy.expiresAfterTurn, `Card ${cardId} expiresAfterTurn`);
+  if (expires < 0) throw new Error(`Card ${cardId} has a negative expiresAfterTurn`);
+  return {
+    ...(conditions ? { conditions } : {}),
+    ...(fallback ? { fallback } : {}),
+    effect: synergy.effect as unknown as Effect,
+    expiresAfterTurn: expires
+  };
 }
 
 function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
@@ -67,14 +112,10 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
   const hasAction = Array.isArray(card.action);
   const hasSynergy = isObject(card.synergy);
   if (!hasAction && !hasSynergy) throw new Error(`Card ${cardId} has neither action nor synergy`);
-  const action = hasAction ? card.action!.map(effect => { validateEffect(effect, cardId); return effect as unknown as Effect; }) : undefined;
-  let synergy: SynergyDefinition | undefined;
-  if (hasSynergy) {
-    validateEffect(card.synergy!.effect, cardId);
-    const expires = requireNumber(card.synergy!.expiresAfterTurn, `Card ${cardId} expiresAfterTurn`);
-    if (expires < 0) throw new Error(`Card ${cardId} has a negative expiresAfterTurn`);
-    synergy = { effect: card.synergy!.effect as unknown as Effect, expiresAfterTurn: expires };
-  }
+  // A Synergy card is played only by staging it, so a card is one or the other.
+  if (hasAction && hasSynergy) throw new Error(`Card ${cardId} has both action and synergy; a card is one or the other`);
+  const action = hasAction ? validateEffects(card.action, cardId, 'action') : undefined;
+  const synergy = hasSynergy ? validateSynergy(card.synergy!, cardId) : undefined;
   ids.add(cardId);
   return {
     id: cardId,

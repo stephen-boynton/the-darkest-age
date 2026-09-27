@@ -25,25 +25,48 @@ export type Effect =
   | { kind: 'draw'; amount: number }
   | { kind: 'poison'; amount: number; duration: number }
   | { kind: 'strength' | 'frail'; amount: number; duration: number }
-  | { kind: 'shieldTeam'; amount: number };
-export interface SynergyDefinition { effect: Effect; expiresAfterTurn: number; }
+  | { kind: 'shieldTeam'; amount: number }
+  /** Damages every living enemy of the source, snapshotted before the first hit. */
+  | { kind: 'damageAll'; amount: number };
+/** A predicate on the staging combatant, checked at play time; a card's conditions must all hold to stage it. */
+export type StagingCondition =
+  /** Holds when hp < threshold × maxHp; threshold is a fraction of max HP in (0, 1]. */
+  | { type: 'selfHpBelow'; threshold: number }
+  /** Holds when the combatant did not apply a defend effect during their previous own turn. */
+  | { type: 'didNotDefendLastTurn' };
+export interface SynergyDefinition {
+  /** Staging conditions; absent or empty means none. */
+  conditions?: StagingCondition[];
+  /** The card's non-synergy powers: fire from the owner when the slot expires unpaired; absent means none. */
+  fallback?: Effect[];
+  /** The combo effect: fires when an ally pairs with this card. */
+  effect: Effect;
+  expiresAfterTurn: number;
+}
 
 export interface Combatant {
   id: string; name: string; team: number; controller: Controller; alive: boolean;
   hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
   deck: string[]; hand: string[]; discard: string[]; exhaust: string[];
   statuses: Record<string, Status>;
+  /** Whether the combatant applied a defend effect during their current own turn (shieldTeam does not count). */
   defended: boolean;
+  /** `defended` as it stood when the combatant's previous own turn ended. */
+  defendedLastTurn: boolean;
 }
 /** A status held by a combatant; what each kind does lives in the status behaviour table (statuses.ts). */
 export interface Status { amount: number; duration: number; }
-export interface SynergySlot { cardId: string; ownerIndex: number; colour: string; stagedTurn: number; }
+export interface SynergySlot {
+  cardId: string; ownerIndex: number; colour: string; stagedTurn: number;
+  /** The living enemy targeted when staging; absent when none was named. */
+  targetIndex?: number;
+}
 export interface BattleState {
   phase: Phase; turnNumber: number; activeIndex: number; rngState: number;
   combatants: Combatant[]; synergySlots: Array<SynergySlot | null>; winnerTeam: number | null;
 }
 export type Intent = { kind: 'PLAY_CARD'; cardIndex: number; row: CardRow; targetIndex?: number } | { kind: 'END_TURN' };
-export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target' | 'combo_blocked';
+export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target' | 'condition_unmet' | 'combo_blocked';
 
 /** Rules configuration; absent fields fall back to their defaults (comboScope: 'team'). */
 export interface RulesConfig { comboScope?: ComboScope }
@@ -61,7 +84,8 @@ export type BattleEvent =
   | { type: 'CardsDrawn'; combatantIndex: number; cardIds: string[] | null; count: number }
   | { type: 'SynergyExpired'; ownerIndex: number; cardId: string }
   | { type: 'SynergyFizzled'; ownerIndex: number; cardId: string }
-  | { type: 'ComboFired'; ownerIndex: number; cardId: string }
+  /** A pairing: the held slot's owner and card, and the ally and card that paired with it. */
+  | { type: 'ComboFired'; ownerIndex: number; cardId: string; pairedIndex: number; pairedCardId: string }
   | { type: 'ActorDied'; combatantIndex: number }
   | { type: 'BattleEnded'; /** The sole surviving team, or -1 when all teams were eliminated simultaneously. */ winnerTeam: number };
 

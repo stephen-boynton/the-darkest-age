@@ -106,5 +106,60 @@
     ],
     "art_family": "Heal_Card",
     "art_tier": 2
+  },
+  {
+    "id": "sharpshot",
+    "name": "Sharpshot",
+    "colour": "red",
+    "actionCost": 1,
+    "synergyCost": 1,
+    "synergy": {
+      "conditions": [
+        {
+          "type": "didNotDefendLastTurn"
+        }
+      ],
+      "fallback": [
+        {
+          "kind": "damage",
+          "amount": 9
+        }
+      ],
+      "effect": {
+        "kind": "damageAll",
+        "amount": 6
+      },
+      "expiresAfterTurn": 1
+    },
+    "art_family": "Attack_Card",
+    "art_tier": 4
+  },
+  {
+    "id": "fireball",
+    "name": "Fireball",
+    "colour": "red",
+    "actionCost": 1,
+    "synergyCost": 2,
+    "synergy": {
+      "conditions": [
+        {
+          "type": "selfHpBelow",
+          "threshold": 0.5
+        }
+      ],
+      "fallback": [
+        {
+          "kind": "damage",
+          "amount": 10
+        }
+      ],
+      "effect": {
+        "kind": "damageAll",
+        "amount": 8
+      },
+      "expiresAfterTurn": 1
+    },
+    "art_family": "Fire_Card",
+    "art_tier": 4
   }
 ]

@@ -19,7 +19,7 @@ const cards = new Map([
 
 const combatant = (id: string, team: number, overrides: Partial<BattleState['combatants'][number]> = {}): BattleState['combatants'][number] => ({
   id, name: id, team, controller: 'human', alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
-  block: 0, deck: ['ember', 'defend'], hand: ['scout'], discard: [], exhaust: [], statuses: {}, defended: false, ...overrides
+  block: 0, deck: ['ember', 'defend'], hand: ['scout'], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, ...overrides
 });
 
 const state = (overrides: Partial<BattleState> = {}): BattleState => ({
@@ -61,7 +61,7 @@ test('view carries public combat state and synergy slots for every seat', () => 
     synergySlots: [null, slot],
     combatants: [
       combatant('a', 0, { hp: 12, block: 3, statuses: { burn: { amount: 2, duration: 1 } } }),
-      combatant('b', 1, { defended: true, exhaust: ['shield'] })
+      combatant('b', 1, { defended: true, defendedLastTurn: true, exhaust: ['shield'] })
     ]
   });
   const session = new BattleSession(s, cards);
@@ -78,6 +78,7 @@ test('view carries public combat state and synergy slots for every seat', () => 
   assert.equal(a.discard.length, 0);
   const b = view.combatants[1]!;
   assert.equal(b.defended, true);
+  assert.equal(b.defendedLastTurn, true);
   assert.deepEqual(b.exhaust, ['shield']);
 });
 

@@ -27,7 +27,7 @@ export function createBattle(mode: Mode, seed: number, catalog: BattleFactory, d
     return {
       id: spec.id, name: spec.name, team: spec.team, controller: spec.controller, alive: true,
       hp: spec.maxHp, maxHp: spec.maxHp, energy: spec.energy, maxEnergy: spec.energy, block: 0,
-      deck: shuffled.items, hand: [], discard: [], exhaust: [], statuses: {}, defended: false
+      deck: shuffled.items, hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false
     };
   });
   const state: BattleState = {

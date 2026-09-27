@@ -2,7 +2,7 @@ import { checkBattleCompletion, die } from './defeat.js';
 import { shuffle } from './rng.js';
 import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, runStatusHooks, type StatusBehaviours } from './statuses.js';
 import { defaultComboScope } from './types.js';
-import type { BattleEvent, BattleState, CardDefinition, CardRow, Combatant, ComboScope, Effect, Intent, RejectReason, RulesConfig, SynergySlot } from './types.js';
+import type { BattleEvent, BattleState, CardDefinition, CardRow, Combatant, ComboScope, Effect, Intent, RejectReason, RulesConfig, StagingCondition, SynergySlot } from './types.js';
 
 /**
  * Pure rules seam: callers receive a new state and events; the input is never mutated. `behaviours` is
@@ -29,12 +29,7 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
   const actor = draft.combatants[draft.activeIndex]!;
   const cardId = actor.hand[intent.cardIndex];
   const card = Number.isInteger(intent.cardIndex) && cardId ? cards.get(cardId) : undefined;
-  if (!card || !rowAvailable(card, intent.row) || actor.energy < rowCost(card, intent.row)) {
-    return { state: draft, events };
-  }
-  if (intent.row === 'synergy' && pairingBlocked(draft, actor, card, comboScope)) {
-    return { state: draft, events };
-  }
+  if (!card || playGate(draft, actor, card, intent.row, comboScope)) return { state: draft, events };
   actor.hand.splice(intent.cardIndex, 1);
   actor.energy -= rowCost(card, intent.row);
   const destination: 'discard' | 'exhaust' = intent.row === 'synergy' || card.exhaust ? 'exhaust' : 'discard';
@@ -45,8 +40,8 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
     if (held) {
       if (draft.synergySlots[draft.activeIndex]) emitSynergyExpired(draft.synergySlots[draft.activeIndex]!, events);
       draft.synergySlots[draft.activeIndex] = null;
-      fireCombo(draft, held, cards, behaviours, events);
-    } else stageSynergySlot(draft, card.id, card.colour, events);
+      fireCombo(draft, held, card, intent.targetIndex, cards, behaviours, events);
+    } else stageSynergySlot(draft, card.id, card.colour, livingEnemyIndex(draft, actor, intent.targetIndex), events);
   }
   if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, behaviours, events);
   fizzleBrokenCombos(draft, comboScope, events);
@@ -62,20 +57,38 @@ export function rowCost(card: CardDefinition, row: 'action' | 'synergy'): number
 export function rowAvailable(card: CardDefinition, row: 'action' | 'synergy'): boolean {
   return row === 'action' ? card.action !== undefined : card.synergy !== undefined;
 }
-/** Governing condition for playing `card` in `row` with `energy`: undefined when playable, else the rejection reason. */
-export function rowGate(card: CardDefinition | undefined, row: CardRow, energy: number): RejectReason | undefined {
+/**
+ * The single play gate: whether `actor` may play `card` in `row` under the combo `scope`. Undefined when
+ * playable, else the first failing reason, in order: row_unavailable, insufficient_resource,
+ * condition_unmet (synergy row only), combo_blocked. Rules resolution, valid actions and session intent
+ * validation all answer from here.
+ */
+export function playGate(state: BattleState, actor: Combatant, card: CardDefinition | undefined, row: CardRow, scope: ComboScope): RejectReason | undefined {
   if (!card || !rowAvailable(card, row)) return 'row_unavailable';
-  return energy < rowCost(card, row) ? 'insufficient_resource' : undefined;
+  if (actor.energy < rowCost(card, row)) return 'insufficient_resource';
+  if (row === 'synergy' && !(card.synergy!.conditions ?? []).every(condition => conditionHolds(actor, condition))) return 'condition_unmet';
+  if (row === 'synergy' && pairingBlocked(state, actor, card, scope)) return 'combo_blocked';
+  return undefined;
+}
+
+/** Whether one staging condition holds for the staging combatant, read from their current state. */
+function conditionHolds(actor: Combatant, condition: StagingCondition): boolean {
+  switch (condition.type) {
+    case 'selfHpBelow': return actor.hp < condition.threshold * actor.maxHp;
+    case 'didNotDefendLastTurn': return !actor.defendedLastTurn;
+  }
 }
 
 /**
- * Stages the played card in the actor's synergy slot. Staging while already holding a slot replaces
- * it, emitting SynergyExpired for the old slot before the new one is recorded.
- */function stageSynergySlot(state: BattleState, cardId: string, colour: string, events: BattleEvent[]): void {
+ * Stages the played card in the actor's synergy slot, at `targetIndex` when given. Staging while already
+ * holding a slot replaces it, emitting SynergyExpired for the old slot (without its fallback) before the
+ * new one is recorded.
+ */
+function stageSynergySlot(state: BattleState, cardId: string, colour: string, targetIndex: number | undefined, events: BattleEvent[]): void {
   const ownerIndex = state.activeIndex;
   const existing = state.synergySlots[ownerIndex];
   if (existing) emitSynergyExpired(existing, events);
-  state.synergySlots[ownerIndex] = { cardId, ownerIndex, colour, stagedTurn: state.turnNumber };
+  state.synergySlots[ownerIndex] = { cardId, ownerIndex, colour, stagedTurn: state.turnNumber, ...(targetIndex === undefined ? {} : { targetIndex }) };
 }
 
 /** Emits the slot-cleared event for one staged slot. */
@@ -118,16 +131,20 @@ export function pairingBlocked(state: BattleState, actor: Combatant, card: CardD
   return !!colourMatchedSlot(state, actor, card.colour) && !findPairableSlot(state, actor, card.colour, scope);}
 
 /**
- * Fires a combo with the held slot: the held slot's synergy effect executes with the slot A owner as
- * source and their first living enemy as target, the held slot clears, and a ComboFired event is
- * emitted. The pairing card has already been exhausted by the play.
+ * Fires a combo between the held slot and the active combatant's pairing card: the held slot clears and
+ * ComboFired is emitted. Then both combo effects resolve, each from its own owner: the held card's at the
+ * held slot's target, then the pairing card's at `targetIndex`. A single-target effect whose target is
+ * dead or absent hits its source's first living enemy. The pairing card has already been exhausted by
+ * the play; neither card's fallback fires.
  */
-function fireCombo(state: BattleState, held: SynergySlot, cards: ReadonlyMap<string, CardDefinition>, behaviours: StatusBehaviours, events: BattleEvent[]): void {
+function fireCombo(state: BattleState, held: SynergySlot, pairingCard: CardDefinition, targetIndex: number | undefined, cards: ReadonlyMap<string, CardDefinition>, behaviours: StatusBehaviours, events: BattleEvent[]): void {
   const owner = state.combatants[held.ownerIndex]!;
+  const actor = state.combatants[state.activeIndex]!;
   state.synergySlots[held.ownerIndex] = null;
-  events.push({ type: 'ComboFired', ownerIndex: held.ownerIndex, cardId: held.cardId });
-  const card = cards.get(held.cardId);
-  if (card?.synergy) applyEffects(state, owner, [card.synergy.effect], undefined, behaviours, events);
+  events.push({ type: 'ComboFired', ownerIndex: held.ownerIndex, cardId: held.cardId, pairedIndex: state.activeIndex, pairedCardId: pairingCard.id });
+  const heldCard = cards.get(held.cardId);
+  if (heldCard?.synergy) applyEffects(state, owner, [heldCard.synergy.effect], livingEnemyIndex(state, owner, held.targetIndex), behaviours, events);
+  applyEffects(state, actor, [pairingCard.synergy!.effect], livingEnemyIndex(state, actor, targetIndex), behaviours, events);
 }
 
 /**
@@ -160,17 +177,21 @@ function fizzleBrokenCombos(state: BattleState, scope: ComboScope, events: Battl
  * Expires staged slots whose time has run out. A slot staged on turn T with expiresAfterTurn E
  * survives through turn T+E and expires at that turn's boundary, i.e. when the turn number next
  * exceeds T+E. Expiry keys off turn numbers only, so index wraps from dead combatants cannot
- * mis-time it. Emitted before the new turn's TurnStarted event.
+ * mis-time it. Emitted before the new turn's TurnStarted event. Each expired slot then fires its
+ * card's fallback, if any, from its owner (when alive) at the slot's target, redirected to the first
+ * living enemy when that target has died. Slots expire in index order.
  */
-function expireSynergySlots(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, events: BattleEvent[]): void {
-  state.synergySlots = state.synergySlots.map(slot => {
-    if (!slot) return null;
-    const expiresAfterTurn = cards.get(slot.cardId)?.synergy?.expiresAfterTurn;
-    if (expiresAfterTurn !== undefined && state.turnNumber > slot.stagedTurn + expiresAfterTurn) {
-      emitSynergyExpired(slot, events);
-      return null;
+function expireSynergySlots(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, behaviours: StatusBehaviours, events: BattleEvent[]): void {
+  state.synergySlots.forEach((slot, index) => {
+    if (!slot) return;
+    const synergy = cards.get(slot.cardId)?.synergy;
+    if (synergy === undefined || state.turnNumber <= slot.stagedTurn + synergy.expiresAfterTurn) return;
+    emitSynergyExpired(slot, events);
+    state.synergySlots[index] = null;
+    const owner = state.combatants[slot.ownerIndex]!;
+    if (owner.alive && synergy.fallback) {
+      applyEffects(state, owner, synergy.fallback, livingEnemyIndex(state, owner, slot.targetIndex), behaviours, events);
     }
-    return slot;
   });
 }
 
@@ -203,7 +224,7 @@ const TURN_END: readonly CombatantStep[] = [
 
 /** Turn boundary: runs once the turn has passed, before TurnStarted. */
 const TURN_BOUNDARY: readonly TurnStep[] = [
-  ({ state, cards, events }) => expireSynergySlots(state, cards, events)
+  ({ state, cards, behaviours, events }) => expireSynergySlots(state, cards, behaviours, events)
 ];
 
 /** Turn start, for the combatant whose turn is beginning; a combatant who dies here skips the remaining steps. */
@@ -211,6 +232,8 @@ const TURN_START: readonly CombatantStep[] = [
   (_turn, combatant) => { combatant.energy = combatant.maxEnergy; },
   // Block lasts until its owner's next turn: it protects them through every other combatant's turn.
   (_turn, combatant) => { combatant.block = 0; },
+  // Defend tracking: whether they defended during the turn just gone, for didNotDefendLastTurn.
+  (_turn, combatant) => { combatant.defendedLastTurn = combatant.defended; combatant.defended = false; },
   ({ state, events, behaviours }, combatant) => runStatusHooks(state, combatant, 'onTurnStart', events, behaviours),
   (_turn, combatant) => countDownStatuses(combatant),
   ({ state, events }, combatant) => dealEmptyHand(state, combatant, events)
@@ -232,6 +255,8 @@ function changeTurn(turn: TurnChange): void {
   state.activeIndex = nextLivingIndex(state);
   if (state.activeIndex <= previous) state.turnNumber++;
   for (const step of TURN_BOUNDARY) step(turn);
+  // A fallback fired at the boundary can decide the battle before the next turn starts.
+  if (checkBattleCompletion(state, events)) return;
 
   state.phase = 'TURN_START';
   events.push({ type: 'TurnStarted', turnNumber: state.turnNumber, activeIndex: state.activeIndex });
@@ -259,6 +284,13 @@ export function livingEnemies(state: BattleState, actor: Combatant): Combatant[]
 /** Living combatants allied with `actor`, in array order, including the actor itself. */
 export function livingAllies(state: BattleState, actor: Combatant): Combatant[] {
   return state.combatants.filter(c => c.alive && c.team === actor.team);
+}
+
+/** `targetIndex` when it names a living enemy of `actor`, else undefined (effects then fall back to the first living enemy). */
+function livingEnemyIndex(state: BattleState, actor: Combatant, targetIndex: number | undefined): number | undefined {
+  if (targetIndex === undefined) return undefined;
+  const target = state.combatants[targetIndex];
+  return target && target.alive && target.team !== actor.team ? targetIndex : undefined;
 }
 
 /** Enemy-targeted effects use an explicit living enemy when given, else the first living enemy; else none. */
@@ -296,9 +328,15 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
         dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, behaviours), events);
         break;
       }
+      case 'damageAll':
+        for (const target of livingEnemies(state, actor)) {
+          dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, behaviours), events);
+        }
+        break;
       case 'defend': {
         const gain = blockGain(actor, effect.amount, behaviours);
         actor.block += gain;
+        actor.defended = true;
         events.push({ type: 'BlockGained', targetId: actor.id, amount: gain });
         break;
       }

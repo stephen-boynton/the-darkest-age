@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadCanonicalCards, saveCanonicalCard } from '../src/card-editor/src/lib/canonical-store.js';
 import { loadCanonicalDecks, saveCanonicalDeck } from '../src/card-editor/src/lib/canonical-deck-store.js';
+import { blankCard, draftToCanonicalCard, validateDraft } from '../src/card-editor/src/lib/card-draft.js';
 import { validateContent, type RawContent } from '../src/content/catalog.js';
 import type { Mode } from '../src/rules/types.js';
 
@@ -74,6 +75,42 @@ test('editor-saved card loads through validateContent with identity, costs, colo
 		const raw = JSON.parse(readFileSync(file, 'utf-8')).find((c: { id: string }) => c.id === 'storm_banner');
 		assert.equal(raw.art_family, 'Thunder_Card');
 		assert.equal(raw.art_tier, 3);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// A gated Synergy card authored in the editor (conditions, fallback and a
+// damage-all combo) saves to the canonical catalog and loads in the game.
+test('an editor-authored gated Synergy card loads through validateContent with its conditions, fallback and combo intact', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'round-trip-gated-'));
+	try {
+		const file = join(dir, 'cards.json');
+		writeFileSync(file, JSON.stringify(BASE.cards, null, '\t') + '\n');
+		const draft = blankCard();
+		Object.assign(draft, { name: 'Sharpshot', id: 'sharpshot', idEdited: true, actionEnabled: false, synergyEnabled: true });
+		draft.synergy = {
+			...draft.synergy,
+			cost: 1,
+			effectType: 'attack',
+			params: { damage: 9 },
+			conditions: [{ type: 'did_not_defend_last_turn' }, { type: 'self_hp_below', threshold: 0.75 }],
+			comboEnabled: true,
+			comboEffectType: 'attack_all',
+			comboParams: { damage: 6 },
+		};
+		assert.deepEqual(validateDraft(draft), []);
+		assert.equal(saveCanonicalCard(file, draftToCanonicalCard(draft).card, { mode: 'create' }).status, 'saved');
+
+		const { cards } = loadCanonicalCards(file);
+		const card = validateContent(minimalContent(cards)).cards.find((c) => c.id === 'sharpshot');
+		assert.deepEqual(card?.synergy, {
+			conditions: [{ type: 'didNotDefendLastTurn' }, { type: 'selfHpBelow', threshold: 0.75 }],
+			fallback: [{ kind: 'damage', amount: 9 }],
+			effect: { kind: 'damageAll', amount: 6 },
+			expiresAfterTurn: 1,
+		});
+		assert.equal(card?.action, undefined);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

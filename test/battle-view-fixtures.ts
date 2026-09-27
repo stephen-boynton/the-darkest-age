@@ -12,7 +12,7 @@ export function combatant(overrides: Partial<PublicCombatantView> & { id: string
 		team: 0, controller: 'human', alive: true,
 		hp: 30, maxHp: 30, energy: 3, maxEnergy: 3, block: 0,
 		hand: null, deckCount: 10, handCount: 5, discard: [], exhaust: [],
-		statuses: {}, defended: false,
+		statuses: {}, defended: false, defendedLastTurn: false,
 		...overrides
 	} as PublicCombatantView;
 }

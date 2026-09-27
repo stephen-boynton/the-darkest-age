@@ -16,7 +16,7 @@ const cards = new Map([
 
 const combatant = (id: string, team: number, overrides: Partial<BattleState['combatants'][number]> = {}): BattleState['combatants'][number] => ({
   id, name: id, team, controller: 'human', alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
-  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, ...overrides
+  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, ...overrides
 });
 
 const state = (combatants: BattleState['combatants'], overrides: Partial<BattleState> = {}): BattleState => ({

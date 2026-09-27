@@ -102,6 +102,45 @@ describe('validateCanonicalCard', () => {
 	});
 });
 
+describe('validateCanonicalCard mirrors the content catalog for Synergy cards', () => {
+	const fireball = (synergy: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+		({ id: 'fireball', name: 'Fireball', colour: 'red', actionCost: 1, synergyCost: 2, synergy, ...extra }) as unknown;
+	const gated = (conditions: unknown) => fireball({ conditions, fallback: [{ kind: 'damage', amount: 10 }], effect: { kind: 'damageAll', amount: 8 }, expiresAfterTurn: 1 });
+
+	it('accepts staging conditions, a fallback and a damageAll combo effect', () => {
+		expect(validateCanonicalCard(gated([{ type: 'selfHpBelow', threshold: 0.5 }, { type: 'didNotDefendLastTurn' }]))).toEqual([]);
+	});
+
+	it('rejects unknown, malformed or out-of-range conditions', () => {
+		for (const conditions of [
+			'selfHpBelow',
+			[{ type: 'targetHpBelow', threshold: 0.5 }],
+			[{ type: 'selfHpBelow' }],
+			[{ type: 'selfHpBelow', threshold: 0 }],
+			[{ type: 'selfHpBelow', threshold: 1.5 }],
+			[{ type: 'selfHpBelow', threshold: 0.5, extra: 1 }],
+			[{ type: 'didNotDefendLastTurn', turns: 2 }],
+		]) {
+			expect(validateCanonicalCard(gated(conditions)).join('\n'), JSON.stringify(conditions)).toMatch(/condition/i);
+		}
+	});
+
+	it('rejects a malformed fallback', () => {
+		for (const fallback of [{ kind: 'damage', amount: 10 }, [{ kind: 'explode', amount: 1 }], [{ kind: 'damage' }]]) {
+			expect(validateCanonicalCard(fireball({ fallback, effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), JSON.stringify(fallback)).not.toEqual([]);
+		}
+	});
+
+	it('rejects a damageAll effect without a positive amount', () => {
+		expect(validateCanonicalCard(fireball({ effect: { kind: 'damageAll', amount: 0 }, expiresAfterTurn: 1 })).join('\n')).toMatch(/damageAll/);
+	});
+
+	it('rejects a card with both action and synergy', () => {
+		const both = fireball({ effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }, { action: [{ kind: 'damage', amount: 6 }] });
+		expect(validateCanonicalCard(both).join('\n')).toMatch(/both action and synergy/i);
+	});
+});
+
 describe('saveCanonicalCard / loadCanonicalCards round trip', () => {
 	it('saves a new card into an existing catalog file and reloads it intact', () => {
 		const file = tempFile();

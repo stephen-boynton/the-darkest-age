@@ -242,7 +242,7 @@ Layout, top to bottom:
     [ ] Block absorbs before health: 6 damage into 5 block yields amount 1, blocked 5.
     [ ] Strength and frail modify attack and defend; results floor at 0.
     [ ] Status clamp at ±99.
-    [ ] Combo: two allies stage same-colour cards; slot A's combo effect fires with slot A's owner as source.
+    [ ] Combo: two allies stage same-colour cards; both combo effects fire, each with its own owner as source.
     [ ] Fizzle: a condition that turns false before pairing emits SynergyFizzled for both slots.
     [ ] Expiry: slot staged on turn T survives the other combatants' turns and expires at T+1.
     [ ] Each RejectReason returned for its condition, state untouched.
@@ -263,7 +263,7 @@ Layout, top to bottom:
     Poison duration 2: 2 ticks or 3? "Exactly N ticks" and "persists two full turns after activation" conflict.
     2 ticks: poison ticks at each of the owner's turn starts, then counts down, so duration N gives N ticks. Poison applied on another combatant's turn never ticks until the owner's next turn start.
     Whose stats apply to a combo effect, and who is its target?
-    Slot A's owner is source; target is slot A owner's first living enemy.
+    Both cards' combo effects fire, each with its own owner as source: slot A's at the target chosen when staging it, then the pairing card's at the play's target. A single-target effect whose target is dead or absent hits its source's first living enemy.
     Does SHIELD_TEAM apply frail?
     No; only DEFEND applies frail.
     Is the deck shuffled at battle start?

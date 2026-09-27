@@ -1,4 +1,4 @@
-import { pairingBlocked, resolve, rowGate } from '../rules/resolve.js';
+import { playGate, resolve } from '../rules/resolve.js';
 import { createBattle } from '../rules/battle.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
 import { defaultComboScope } from '../rules/types.js';
@@ -14,6 +14,7 @@ export interface PublicCombatantView {
   discard: string[]; exhaust: string[];
   statuses: Record<string, { amount: number; duration: number }>;
   defended: boolean;
+  defendedLastTurn: boolean;
 }
 /** The viewer's own combatant: identical to public plus the hand card ids. */
 export interface OwnCombatantView extends PublicCombatantView { hand: string[] }/** Allow-list battle view: public combat state + synergy info; never deck order, seed, or rng state. */
@@ -146,7 +147,7 @@ export class BattleSession {
           energy: combatant.energy, maxEnergy: combatant.maxEnergy, block: combatant.block,
           hand: own ? [...combatant.hand] : null, deckCount: combatant.deck.length, handCount: combatant.hand.length,
           discard: [...combatant.discard], exhaust: [...combatant.exhaust],
-          statuses: structuredClone(combatant.statuses), defended: combatant.defended
+          statuses: structuredClone(combatant.statuses), defended: combatant.defended, defendedLastTurn: combatant.defendedLastTurn
         };
         return own ? { ...base, hand: [...combatant.hand] } : base;
       })
@@ -169,9 +170,7 @@ export class BattleSession {
     if (intent.kind === 'END_TURN') return undefined;
     if (!Number.isInteger(intent.cardIndex) || !actor.hand[intent.cardIndex]) return 'invalid_card_index';
     const card = this.cards.get(actor.hand[intent.cardIndex]!);
-    const rowRejection = rowGate(card, intent.row, actor.energy)
-      ?? (intent.row === 'synergy' && pairingBlocked(state, actor, card!, defaultComboScope(this.config))
-        ? 'combo_blocked' : undefined);
+    const rowRejection = playGate(state, actor, card, intent.row, defaultComboScope(this.config));
     if (rowRejection) return rowRejection;
     if (intent.targetIndex !== undefined) {
       const target = Number.isInteger(intent.targetIndex) ? state.combatants[intent.targetIndex] : undefined;

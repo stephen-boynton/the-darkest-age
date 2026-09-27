@@ -3,16 +3,19 @@
 // and the mutable form state used by CardForm.svelte. Keeping this pure lets
 // the form logic be unit-tested without a browser.
 //
-// Unsupported canonical constructs (conditions, combos, AoE effect types,
-// non-catalogue statuses) are surfaced as actionable FieldErrors, never
-// silently dropped.
+// In Synergy mode the primary effect is the card's fallback (its non-synergy
+// powers) and the combo effect is `synergy.effect`. Unsupported canonical
+// constructs (condition types the engine can't check, debuff_all, combos or
+// conditions on Action cards, non-catalogue statuses) are surfaced as
+// actionable FieldErrors, never silently dropped.
 import {
 	SUPPORTED_COLOURS,
 	SUPPORTED_STATUS_KINDS,
 	type CanonicalCard,
+	type CanonicalCondition,
 	type CanonicalEffect,
-} from './canonical-card';
-import { ALL_EFFECT_TYPES, type CardMode, type Condition, type EffectParams, type EffectType, type FieldError, validateCardMode } from './types';
+} from './canonical-card.js';
+import { ALL_EFFECT_TYPES, type CardMode, type Condition, type EffectParams, type EffectType, type FieldError, validateCardMode, validateEffectParams } from './types.js';
 
 export const PARAM_FIELDS: Record<EffectType, string[]> = {
 	attack: ['damage'],
@@ -25,7 +28,10 @@ export const PARAM_FIELDS: Record<EffectType, string[]> = {
 };
 
 /** Effect types the canonical card contract can express. */
-export const CANONICAL_EFFECT_TYPES: EffectType[] = ['attack', 'defend', 'apply_status', 'heal_team', 'shield_team'];
+export const CANONICAL_EFFECT_TYPES: EffectType[] = ['attack', 'attack_all', 'defend', 'apply_status', 'heal_team', 'shield_team'];
+
+/** Condition types the canonical card contract can express (the rules engine checks these). */
+export const CANONICAL_CONDITION_TYPES: Condition['type'][] = ['self_hp_below', 'did_not_defend_last_turn'];
 
 export interface ConditionDraft {
 	type: Condition['type'];
@@ -36,6 +42,7 @@ export interface ConditionDraft {
 
 export interface ModeDraft {
 	cost: number;
+	/** The mode's primary effect: the action in Action mode, the fallback in Synergy mode. */
 	effectType: EffectType;
 	params: Record<string, string | number>;
 	conditions: ConditionDraft[];
@@ -57,11 +64,13 @@ export interface CardDraft {
 	artTier: number;
 	/** Canonical synergy expiry (turns). */
 	synergyExpires: number;
+	/** Whether the Synergy mode's primary effect is saved as the card's fallback. */
+	synergyFallbackEnabled: boolean;
 	action: ModeDraft;
 	synergy: ModeDraft;
 }
 
-export type { FieldError } from './types';
+export type { FieldError } from './types.js';
 
 // ---------------------------------------------------------------------------
 // Factories
@@ -91,6 +100,7 @@ export function blankCard(firstFamily = ''): CardDraft {
 		artFamily: firstFamily,
 		artTier: 1,
 		synergyExpires: 1,
+		synergyFallbackEnabled: true,
 		action: emptyMode(),
 		synergy: emptyMode(),
 	};
@@ -113,35 +123,26 @@ function paramsForType(effectType: EffectType, params: Record<string, unknown>):
 	return out as unknown as EffectParams;
 }
 
-/** Maps one editor mode's effect to a canonical effect, appending errors for anything the canonical contract cannot express. */
+/** Maps one editor effect to a canonical effect, appending errors under `prefix` for anything the canonical contract cannot express. */
 function effectToCanonical(
-	mode: ModeDraft,
+	effectType: EffectType,
+	rawParams: Record<string, string | number>,
 	prefix: string,
 	errors: FieldError[],
 ): CanonicalEffect | null {
-	if (!CANONICAL_EFFECT_TYPES.includes(mode.effectType)) {
+	if (!CANONICAL_EFFECT_TYPES.includes(effectType)) {
 		errors.push({
 			field: `${prefix}.effect_type`,
-			message: `Effect type "${mode.effectType}" is not supported by the canonical card contract. Supported: ${CANONICAL_EFFECT_TYPES.join(', ')}`,
+			message: `Effect type "${effectType}" is not supported by the canonical card contract. Supported: ${CANONICAL_EFFECT_TYPES.join(', ')}`,
 		});
 		return null;
 	}
-	if (mode.conditions.some((c) => c.type)) {
-		errors.push({
-			field: `${prefix}.conditions`,
-			message: 'Conditions are not supported by the canonical card contract. Remove conditions to save.',
-		});
-	}
-	if (mode.comboEnabled) {
-		errors.push({
-			field: `${prefix}.combo`,
-			message: 'Combo effects are not supported by the canonical card contract. Disable the combo effect to save.',
-		});
-	}
-	const params = paramsForType(mode.effectType, mode.params);
-	switch (mode.effectType) {
+	const params = paramsForType(effectType, rawParams);
+	switch (effectType) {
 		case 'attack':
 			return { kind: 'damage', amount: (params as { damage: number }).damage };
+		case 'attack_all':
+			return { kind: 'damageAll', amount: (params as { damage: number }).damage };
 		case 'defend':
 			return { kind: 'defend', amount: (params as { block: number }).block };
 		case 'heal_team':
@@ -164,28 +165,63 @@ function effectToCanonical(
 	}
 }
 
-/** Maps a canonical effect back to the editor representation. Unrepresentable kinds leave the mode disabled (e.g. 'draw'). */
-function canonicalEffectToMode(effect: CanonicalEffect): ModeDraft | null {
+/** Maps the Synergy mode's conditions to canonical staging conditions, with a field error for each one the contract cannot express. */
+function conditionsToCanonical(conditions: ConditionDraft[], errors: FieldError[]): CanonicalCondition[] {
+	const out: CanonicalCondition[] = [];
+	conditions.forEach((condition, i) => {
+		const field = `synergy.conditions[${i}]`;
+		switch (condition.type) {
+			case 'self_hp_below': {
+				const threshold = condition.threshold;
+				if (typeof threshold !== 'number' || !(threshold > 0 && threshold <= 1)) {
+					errors.push({ field: `${field}.params.threshold`, message: "'threshold' must be a fraction of max HP greater than 0 and at most 1" });
+				} else {
+					out.push({ type: 'selfHpBelow', threshold });
+				}
+				break;
+			}
+			case 'did_not_defend_last_turn':
+				out.push({ type: 'didNotDefendLastTurn' });
+				break;
+			default:
+				errors.push({
+					field: `${field}.type`,
+					message: `Condition "${condition.type}" is not supported yet: the rules engine cannot check it. Supported: ${CANONICAL_CONDITION_TYPES.join(', ')}. Remove it to save.`,
+				});
+		}
+	});
+	return out;
+}
+
+/** Maps a canonical effect back to an editor effect type and params; null for kinds the editor can't represent (e.g. 'draw'). */
+function canonicalEffectToEditor(effect: CanonicalEffect): { effectType: EffectType; params: Record<string, string | number> } | null {
 	switch (effect.kind) {
 		case 'damage':
-			return { ...emptyMode(), effectType: 'attack', params: { damage: effect.amount } };
+			return { effectType: 'attack', params: { damage: effect.amount } };
+		case 'damageAll':
+			return { effectType: 'attack_all', params: { damage: effect.amount } };
 		case 'defend':
-			return { ...emptyMode(), effectType: 'defend', params: { block: effect.amount } };
+			return { effectType: 'defend', params: { block: effect.amount } };
 		case 'heal':
-			return { ...emptyMode(), effectType: 'heal_team', params: { health: effect.amount } };
+			return { effectType: 'heal_team', params: { health: effect.amount } };
 		case 'shieldTeam':
-			return { ...emptyMode(), effectType: 'shield_team', params: { block: effect.amount } };
+			return { effectType: 'shield_team', params: { block: effect.amount } };
 		case 'poison':
 		case 'strength':
 		case 'frail':
 			return {
-				...emptyMode(),
 				effectType: 'apply_status',
 				params: { status_type: effect.kind, magnitude: effect.amount, duration: effect.duration, target: '' },
 			};
 		default:
 			return null; // e.g. 'draw' has no editor representation yet
 	}
+}
+
+function canonicalConditionToDraft(condition: CanonicalCondition): ConditionDraft {
+	return condition.type === 'selfHpBelow'
+		? { type: 'self_hp_below', threshold: condition.threshold }
+		: { type: 'did_not_defend_last_turn' };
 }
 
 // ---------------------------------------------------------------------------
@@ -206,13 +242,44 @@ export function draftToCanonicalCard(draft: CardDraft): { card: CanonicalCard; e
 		card.art_family = draft.artFamily;
 		card.art_tier = draft.artTier;
 	}
+	if (draft.actionEnabled && draft.synergyEnabled) {
+		errors.push({
+			field: 'modes',
+			message: 'A card is Action or Synergy, not both: a Synergy card is played only by staging it. Disable one mode to save.',
+		});
+	}
 	if (draft.actionEnabled) {
-		const effect = effectToCanonical(draft.action, 'action', errors);
+		const mode = draft.action;
+		if (mode.conditions.some((c) => c.type)) {
+			errors.push({ field: 'action.conditions', message: 'Conditions apply only to Synergy cards. Remove them to save.' });
+		}
+		if (mode.comboEnabled) {
+			errors.push({ field: 'action.combo', message: 'Combo effects apply only to Synergy cards. Disable the combo effect to save.' });
+		}
+		const effect = effectToCanonical(mode.effectType, mode.params, 'action', errors);
 		if (effect) card.action = [effect];
 	}
 	if (draft.synergyEnabled) {
-		const effect = effectToCanonical(draft.synergy, 'synergy', errors);
-		if (effect) card.synergy = { effect, expiresAfterTurn: draft.synergyExpires };
+		const mode = draft.synergy;
+		const conditions = conditionsToCanonical(mode.conditions, errors);
+		const fallback = draft.synergyFallbackEnabled ? effectToCanonical(mode.effectType, mode.params, 'synergy', errors) : null;
+		let effect: CanonicalEffect | null = null;
+		if (mode.comboEnabled) {
+			effect = effectToCanonical(mode.comboEffectType, mode.comboParams, 'synergy.combo', errors);
+		} else {
+			errors.push({
+				field: 'synergy.combo',
+				message: 'A Synergy card needs a combo effect: it fires when an ally pairs with the staged card. Enable the combo effect to save.',
+			});
+		}
+		if (effect) {
+			card.synergy = {
+				...(conditions.length > 0 ? { conditions } : {}),
+				...(fallback ? { fallback: [fallback] } : {}),
+				effect,
+				expiresAfterTurn: draft.synergyExpires,
+			};
+		}
 	}
 	return { card, errors };
 }
@@ -226,13 +293,17 @@ export function canonicalCardToDraft(card: CanonicalCard): CardDraft {
 	draft.exhaust = card.exhaust === true;
 	draft.artFamily = card.art_family ?? '';
 	draft.artTier = card.art_tier ?? 1;
-	const action = card.action?.[0] ? canonicalEffectToMode(card.action[0]) : null;
+	const action = card.action?.[0] ? canonicalEffectToEditor(card.action[0]) : null;
 	draft.actionEnabled = action !== null;
-	if (action) draft.action = action;
+	if (action) Object.assign(draft.action, action);
 	draft.action.cost = card.actionCost ?? 1;
-	const synergy = card.synergy ? canonicalEffectToMode(card.synergy.effect) : null;
-	draft.synergyEnabled = synergy !== null;
-	if (synergy) draft.synergy = synergy;
+	const combo = card.synergy ? canonicalEffectToEditor(card.synergy.effect) : null;
+	draft.synergyEnabled = combo !== null;
+	if (combo) Object.assign(draft.synergy, { comboEnabled: true, comboEffectType: combo.effectType, comboParams: combo.params });
+	const fallback = card.synergy?.fallback?.[0] ? canonicalEffectToEditor(card.synergy.fallback[0]) : null;
+	draft.synergyFallbackEnabled = fallback !== null;
+	if (fallback) Object.assign(draft.synergy, fallback);
+	draft.synergy.conditions = (card.synergy?.conditions ?? []).map(canonicalConditionToDraft);
 	draft.synergy.cost = card.synergyCost ?? 1;
 	draft.synergyExpires = card.synergy?.expiresAfterTurn ?? 1;
 	return draft;
@@ -248,8 +319,8 @@ function modeFieldFor(message: string, prefix: string): string {
 		const inner = message.match(/'(\w+)'/);
 		return `${prefix}.conditions[${condition[1]}]${inner ? `.params.${inner[1]}` : '.type'}`;
 	}
-	const params = message.match(/'(\w+)'/);
-	if (params && PARAM_FIELDS_ALL.has(params[1])) return `${prefix}.params.${params[1]}`;
+	const param = message.match(/'(\w+)'/)?.[1];
+	if (param && PARAM_FIELDS_ALL.has(param)) return `${prefix}.params.${param}`;
 	if (/conditions/.test(message)) return `${prefix}.conditions`;
 	if (/cost/.test(message)) return `${prefix}.cost`;
 	if (/effect_type/.test(message)) return `${prefix}.effect_type`;
@@ -260,16 +331,24 @@ const PARAM_FIELDS_ALL = new Set(
 	ALL_EFFECT_TYPES.flatMap((t) => PARAM_FIELDS[t]).concat(['threshold', 'status']),
 );
 
-function validateMode(mode: ModeDraft, prefix: string): FieldError[] {
+/** Editor form checks for one mode: its cost, its primary effect when `withEffect`, and its combo effect when enabled. */
+function validateMode(mode: ModeDraft, prefix: string, withEffect: boolean): FieldError[] {
 	const cardMode: CardMode = {
 		cost: mode.cost,
 		effect_type: mode.effectType,
 		effect_params: paramsForType(mode.effectType, mode.params),
 	};
-	return validateCardMode(cardMode, '').map((message) => ({
-		field: modeFieldFor(message, prefix),
-		message: message.trim(),
-	}));
+	const errors = validateCardMode(cardMode, '')
+		.map((message) => ({ field: modeFieldFor(message, prefix), message: message.trim() }))
+		// A Synergy card with no fallback has only its cost to check.
+		.filter((error) => withEffect || error.field === `${prefix}.cost`);
+	if (mode.comboEnabled && ALL_EFFECT_TYPES.includes(mode.comboEffectType)) {
+		for (const message of validateEffectParams(mode.comboEffectType, paramsForType(mode.comboEffectType, mode.comboParams))) {
+			const param = message.match(/'(\w+)'/);
+			errors.push({ field: param ? `${prefix}.combo.params.${param[1]}` : `${prefix}.combo`, message });
+		}
+	}
+	return errors;
 }
 
 export function validateDraft(draft: CardDraft): FieldError[] {
@@ -293,10 +372,10 @@ export function validateDraft(draft: CardDraft): FieldError[] {
 		errors.push({ field: 'modes', message: 'Enable at least one mode (Action or Synergy)' });
 	}
 	if (draft.actionEnabled) {
-		errors.push(...validateMode(draft.action, 'action'));
+		errors.push(...validateMode(draft.action, 'action', true));
 	}
 	if (draft.synergyEnabled) {
-		errors.push(...validateMode(draft.synergy, 'synergy'));
+		errors.push(...validateMode(draft.synergy, 'synergy', draft.synergyFallbackEnabled));
 	}
 
 	// Canonical contract checks (unsupported fields/effects, structural rules).

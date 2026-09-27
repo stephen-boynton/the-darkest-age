@@ -16,7 +16,7 @@ const cards = new Map([
 
 const combatant = (id: string, team: number, overrides: Partial<BattleState['combatants'][number]> = {}): BattleState['combatants'][number] => ({
   id, name: id, team, controller: 'human', alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
-  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, ...overrides
+  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, ...overrides
 });
 
 const slot = (ownerIndex: number, cardId: string, colour = 'red'): BattleState['synergySlots'][number] => ({
@@ -32,9 +32,9 @@ const anyScope: RulesConfig = { comboScope: 'any' };
 
 // --- Pairing fires the combo ---
 
-test('a same-colour synergy play pairs with a held ally slot and fires the held slot\u2019s effect', () => {
+test('a same-colour synergy play pairs with a held ally slot and fires both cards\u2019 effects', () => {
   // a (team 0) holds the red ember slot; b (team 0) plays ember2 (red). The held slot's damage 8
-  // fires from a at their first living enemy (c); ember2's own synergy effect does not execute.
+  // fires from a at their first living enemy (c), then ember2's damage 3 fires from b at c.
   const s = state({
     activeIndex: 1,
     combatants: [
@@ -46,15 +46,16 @@ test('a same-colour synergy play pairs with a held ally slot and fires the held 
     synergySlots: [slot(0, 'ember'), null, null, null]
   });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, cards);
-  assert.equal(result.state.combatants[2]!.hp, 12);
+  assert.equal(result.state.combatants[2]!.hp, 9);
   assert.equal(result.state.combatants[3]!.hp, 20);
   assert.equal(result.state.synergySlots[0], null, 'the held slot clears');
   assert.equal(result.state.synergySlots[1], null, 'the pairing card does not stage a slot');
   assert.deepEqual(result.state.combatants[1]!.exhaust, ['ember2']);
   assert.deepEqual(result.events, [
     { type: 'CardPlayed', combatantIndex: 1, cardId: 'ember2', row: 'synergy', destination: 'exhaust' },
-    { type: 'ComboFired', ownerIndex: 0, cardId: 'ember' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 8, blocked: 0 }
+    { type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'ember2' },
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 8, blocked: 0 },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 3, blocked: 0 }
   ]);
 });
 
@@ -84,7 +85,7 @@ test('staging while holding your own same-colour slot replaces it instead of sel
 // --- Source/target resolution ---
 
 test('the combo effect uses the held slot owner\u2019s stats and their first living enemy', () => {
-  // a holds the slot with strength 2; their enemies are c (dead) then d, so d takes 8 + 2.
+  // a holds the slot with strength 2; their enemies are c (dead) then d, so d takes 8 + 2, then b's 3.
   const s = state({
     activeIndex: 1,
     combatants: [
@@ -96,9 +97,11 @@ test('the combo effect uses the held slot owner\u2019s stats and their first liv
     synergySlots: [slot(0, 'ember'), null, null, null]
   });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, cards);
-  assert.equal(result.state.combatants[3]!.hp, 10);
-  assert.deepEqual(result.events.filter(e => e.type === 'DamageDealt'),
-    [{ type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 10, blocked: 0 }]);
+  assert.equal(result.state.combatants[3]!.hp, 7);
+  assert.deepEqual(result.events.filter(e => e.type === 'DamageDealt'), [
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 10, blocked: 0 },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 3, amount: 3, blocked: 0 }
+  ]);
 });
 
 test('the combo effect respects the target\u2019s block', () => {
@@ -109,9 +112,11 @@ test('the combo effect respects the target\u2019s block', () => {
   });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, cards);
   assert.equal(result.state.combatants[2]!.block, 0);
-  assert.equal(result.state.combatants[2]!.hp, 15);
-  assert.deepEqual(result.events.filter(e => e.type === 'DamageDealt'),
-    [{ type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 5, blocked: 3 }]);
+  assert.equal(result.state.combatants[2]!.hp, 12);
+  assert.deepEqual(result.events.filter(e => e.type === 'DamageDealt'), [
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 5, blocked: 3 },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 3, blocked: 0 }
+  ]);
 });
 
 test('a killing combo blow emits ActorDied and can end the battle', () => {
@@ -138,12 +143,13 @@ test('pairing clears the pairing combatant\u2019s own held slot with SynergyExpi
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, cards);
   assert.equal(result.state.synergySlots[0], null, 'slot A clears');
   assert.equal(result.state.synergySlots[1], null, 'the pairing player\u2019s held slot clears');
-  assert.equal(result.state.combatants[2]!.hp, 12);
+  assert.equal(result.state.combatants[2]!.hp, 9);
   assert.deepEqual(result.events, [
     { type: 'CardPlayed', combatantIndex: 1, cardId: 'ember2', row: 'synergy', destination: 'exhaust' },
     { type: 'SynergyExpired', ownerIndex: 1, cardId: 'frost' },
-    { type: 'ComboFired', ownerIndex: 0, cardId: 'ember' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 8, blocked: 0 }
+    { type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'ember2' },
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 8, blocked: 0 },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 3, blocked: 0 }
   ]);
 });
 
@@ -170,13 +176,15 @@ test('comboScope any permits cross-team pairing', () => {
     synergySlots: [slot(0, 'ember'), null, null]
   });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, cards, anyScope);
-  // Slot A owner a's first living enemy is the pairing player b (team 1).
+  // Slot A owner a's first living enemy is the pairing player b (team 1); b's first living enemy is a.
   assert.equal(result.state.combatants[1]!.hp, 12);
+  assert.equal(result.state.combatants[0]!.hp, 17);
   assert.equal(result.state.combatants[2]!.hp, 20);
   assert.deepEqual(result.events, [
     { type: 'CardPlayed', combatantIndex: 1, cardId: 'ember2', row: 'synergy', destination: 'exhaust' },
-    { type: 'ComboFired', ownerIndex: 0, cardId: 'ember' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 8, blocked: 0 }
+    { type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'ember2' },
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 8, blocked: 0 },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 3, blocked: 0 }
   ]);
 });
 
