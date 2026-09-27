@@ -81,7 +81,7 @@ test('a poison death at turn start fizzles the staged combo within the same adva
   const staged = state({
     activeIndex: 0,
     combatants: [
-      combatant('a', 0, { hp: 2, statuses: { poison: { amount: 3, duration: 2, activated: false } } }),
+      combatant('a', 0, { hp: 2, statuses: { poison: { amount: 3, duration: 2 } } }),
       combatant('b', 1), combatant('c', 0)
     ],
     synergySlots: [slot(0, 'ember'), null, slot(2, 'ember2')]

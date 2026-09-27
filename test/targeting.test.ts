@@ -52,7 +52,7 @@ test('an omitted damage target skips dead enemies', () => {
 test('an omitted poison target selects the first living enemy', () => {
   const s = state([combatant('a', 0, { hand: ['venom'] }), combatant('b', 1), combatant('c', 1)]);
   const result = play(s);
-  assert.deepEqual(result.state.combatants[1]!.statuses.poison, { amount: 2, duration: 3, activated: false });
+  assert.deepEqual(result.state.combatants[1]!.statuses.poison, { amount: 2, duration: 3 });
   assert.deepEqual(result.state.combatants[2]!.statuses, {});
 });
 

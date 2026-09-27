@@ -1,5 +1,5 @@
 import { shuffle } from './rng.js';
-import { drawCards } from './resolve.js';
+import { HAND_SIZE, drawCards } from './resolve.js';
 import type { BattleState, Combatant, CombatantSpec, Mode } from './types.js';
 
 export interface BattleFactory {
@@ -7,15 +7,6 @@ export interface BattleFactory {
   /** Only a deck's cards matter to Rules; content carries the player-facing metadata. */
   decks: ReadonlyMap<string, { readonly cards: readonly string[] }>;
 }
-
-/**
- * Cards dealt into each combatant's hand at battle start, via the same deck->hand draw the `draw`
- * card effect uses. Shipped decks run 6-7 cards; 4 leaves a couple of cards in reserve while still
- * giving every combatant an immediately playable hand from turn one. Dealt once at battle start only
- * -- per-turn refills already have a dedicated mechanism (the `draw` card effect), so an automatic
- * per-turn deal isn't needed just to close the empty-hand gap.
- */
-const STARTING_HAND_SIZE = 4;
 
 /**
  * Constructs a deterministic initial battle state for a mode from a seed. Decks shuffle in specification order,
@@ -46,6 +37,6 @@ export function createBattle(mode: Mode, seed: number, catalog: BattleFactory, d
   // CardsDrawn events aren't surfaced here: createBattle returns only a BattleState,
   // and BattleSession.openingEvents (session/battle-session.ts) synthesizes its own
   // opening event list from that state rather than threading deal-time events through.
-  for (const combatant of state.combatants) drawCards(state, combatant, STARTING_HAND_SIZE, []);
+  for (const combatant of state.combatants) drawCards(state, combatant, HAND_SIZE, []);
   return state;
 }

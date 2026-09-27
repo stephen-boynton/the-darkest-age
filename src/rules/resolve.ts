@@ -1,15 +1,20 @@
+import { checkBattleCompletion, die } from './defeat.js';
 import { shuffle } from './rng.js';
+import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, runStatusHooks, type StatusBehaviours } from './statuses.js';
 import { defaultComboScope } from './types.js';
 import type { BattleEvent, BattleState, CardDefinition, CardRow, Combatant, ComboScope, Effect, Intent, RejectReason, RulesConfig, SynergySlot } from './types.js';
 
-/** Pure rules seam: callers receive a new state and events; the input is never mutated. */
-export function resolve(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}): { state: BattleState; events: BattleEvent[] } {
+/**
+ * Pure rules seam: callers receive a new state and events; the input is never mutated. `behaviours` is
+ * the status behaviour table, defaulting to the shipped one.
+ */
+export function resolve(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}, behaviours: StatusBehaviours = STATUS_BEHAVIOURS): { state: BattleState; events: BattleEvent[] } {
   const draft = structuredClone(state); const events: BattleEvent[] = [];
   if (draft.phase === 'BATTLE_OVER') return { state: draft, events };
   if (checkBattleCompletion(draft, events)) return { state: draft, events };
   const comboScope = defaultComboScope(config);
 
-  if (intent === null) return { state: advanceAutomatic(draft, events, cards, comboScope), events };
+  if (intent === null) return { state: advanceAutomatic(draft, events, cards, comboScope, behaviours), events };
 
   if (intent.kind === 'END_TURN') {
     if (draft.phase === 'MAIN') draft.phase = 'TURN_END';
@@ -40,10 +45,10 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
     if (held) {
       if (draft.synergySlots[draft.activeIndex]) emitSynergyExpired(draft.synergySlots[draft.activeIndex]!, events);
       draft.synergySlots[draft.activeIndex] = null;
-      fireCombo(draft, held, cards, events);
+      fireCombo(draft, held, cards, behaviours, events);
     } else stageSynergySlot(draft, card.id, card.colour, events);
   }
-  if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, events);
+  if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, behaviours, events);
   fizzleBrokenCombos(draft, comboScope, events);
   checkBattleCompletion(draft, events);
   return { state: draft, events };
@@ -117,12 +122,12 @@ export function pairingBlocked(state: BattleState, actor: Combatant, card: CardD
  * source and their first living enemy as target, the held slot clears, and a ComboFired event is
  * emitted. The pairing card has already been exhausted by the play.
  */
-function fireCombo(state: BattleState, held: SynergySlot, cards: ReadonlyMap<string, CardDefinition>, events: BattleEvent[]): void {
+function fireCombo(state: BattleState, held: SynergySlot, cards: ReadonlyMap<string, CardDefinition>, behaviours: StatusBehaviours, events: BattleEvent[]): void {
   const owner = state.combatants[held.ownerIndex]!;
   state.synergySlots[held.ownerIndex] = null;
   events.push({ type: 'ComboFired', ownerIndex: held.ownerIndex, cardId: held.cardId });
   const card = cards.get(held.cardId);
-  if (card?.synergy) applyEffects(state, owner, [card.synergy.effect], undefined, events);
+  if (card?.synergy) applyEffects(state, owner, [card.synergy.effect], undefined, behaviours, events);
 }
 
 /**
@@ -170,23 +175,73 @@ function expireSynergySlots(state: BattleState, cards: ReadonlyMap<string, CardD
 }
 
 /** Advances one automatic phase transition: TURN_START -> MAIN, or TURN_END -> next combatant's TURN_START. */
-function advanceAutomatic(draft: BattleState, events: BattleEvent[], cards: ReadonlyMap<string, CardDefinition>, comboScope: ComboScope): BattleState {
+function advanceAutomatic(draft: BattleState, events: BattleEvent[], cards: ReadonlyMap<string, CardDefinition>, comboScope: ComboScope, behaviours: StatusBehaviours): BattleState {
   if (draft.phase === 'TURN_START') {
     draft.phase = 'MAIN';
   } else if (draft.phase === 'TURN_END') {
-    const previous = draft.activeIndex;
-    draft.activeIndex = nextLivingIndex(draft);
-    if (draft.activeIndex <= previous) draft.turnNumber++;
-    expireSynergySlots(draft, cards, events);
-    const next = draft.combatants[draft.activeIndex]!;
-    next.energy = next.maxEnergy;
-    draft.phase = 'TURN_START';
-    events.push({ type: 'TurnStarted', turnNumber: draft.turnNumber, activeIndex: draft.activeIndex });
-    tickStatuses(draft, next, events);
-    fizzleBrokenCombos(draft, comboScope, events);
-    checkBattleCompletion(draft, events);
+    changeTurn({ state: draft, events, cards, comboScope, behaviours });
   }
   return draft;
+}
+
+/** Everything a turn-change step reads or writes. */
+interface TurnChange {
+  state: BattleState;
+  events: BattleEvent[];
+  cards: ReadonlyMap<string, CardDefinition>;
+  comboScope: ComboScope;
+  behaviours: StatusBehaviours;
+}
+/** A turn-lifecycle step acting on one combatant: the outgoing one in turn end, the incoming one in turn start. */
+type CombatantStep = (turn: TurnChange, combatant: Combatant) => void;
+type TurnStep = (turn: TurnChange) => void;
+
+/** Turn end, for the combatant whose turn is ending. */
+const TURN_END: readonly CombatantStep[] = [
+  ({ state, events, behaviours }, combatant) => runStatusHooks(state, combatant, 'onTurnEnd', events, behaviours)
+];
+
+/** Turn boundary: runs once the turn has passed, before TurnStarted. */
+const TURN_BOUNDARY: readonly TurnStep[] = [
+  ({ state, cards, events }) => expireSynergySlots(state, cards, events)
+];
+
+/** Turn start, for the combatant whose turn is beginning; a combatant who dies here skips the remaining steps. */
+const TURN_START: readonly CombatantStep[] = [
+  (_turn, combatant) => { combatant.energy = combatant.maxEnergy; },
+  // Block lasts until its owner's next turn: it protects them through every other combatant's turn.
+  (_turn, combatant) => { combatant.block = 0; },
+  ({ state, events, behaviours }, combatant) => runStatusHooks(state, combatant, 'onTurnStart', events, behaviours),
+  (_turn, combatant) => countDownStatuses(combatant),
+  ({ state, events }, combatant) => dealEmptyHand(state, combatant, events)
+];
+
+/** After the phases: clean up combos the turn change broke, then check whether the battle is over. */
+const AFTER_PHASES: readonly TurnStep[] = [
+  ({ state, comboScope, events }) => fizzleBrokenCombos(state, comboScope, events),
+  ({ state, events }) => { checkBattleCompletion(state, events); }
+];
+
+/** Passes the turn from the active combatant to the next living one, running the lifecycle phases in order. */
+function changeTurn(turn: TurnChange): void {
+  const { state, events } = turn;
+  const outgoing = state.combatants[state.activeIndex]!;
+  for (const step of TURN_END) step(turn, outgoing);
+
+  const previous = state.activeIndex;
+  state.activeIndex = nextLivingIndex(state);
+  if (state.activeIndex <= previous) state.turnNumber++;
+  for (const step of TURN_BOUNDARY) step(turn);
+
+  state.phase = 'TURN_START';
+  events.push({ type: 'TurnStarted', turnNumber: state.turnNumber, activeIndex: state.activeIndex });
+  const incoming = state.combatants[state.activeIndex]!;
+  for (const step of TURN_START) {
+    if (!incoming.alive) break;
+    step(turn, incoming);
+  }
+
+  for (const step of AFTER_PHASES) step(turn);
 }
 
 function nextLivingIndex(state: BattleState): number {
@@ -215,28 +270,6 @@ function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: n
   return livingEnemies(state, actor)[0];
 }
 
-/**
- * Applies status effects at the owner's turn start: poison ticks (bypassing block), then every status's
- * duration decrements and exhausted statuses are removed. Statuses applied this same turn are not yet
- * activated, so a poison just applied never ticks on the applying turn's own turn start.
- */
-function tickStatuses(state: BattleState, owner: Combatant, events: BattleEvent[]): void {
-  for (const [name, status] of Object.entries(owner.statuses)) {
-    status.activated = true;
-    if (name === 'poison' && status.amount > 0) {
-      // Poison ticks bypass block: the magnitude comes straight off HP.
-      const loss = Math.min(status.amount, Math.max(owner.hp, 0));
-      owner.hp -= loss;
-      events.push({ type: 'DamageDealt', sourceIndex: state.combatants.indexOf(owner), targetIndex: state.combatants.indexOf(owner), amount: loss, blocked: 0 });
-      if (owner.hp <= 0) die(state, owner, events);
-    }
-  }
-  for (const [name, status] of Object.entries(owner.statuses)) {
-    status.duration--;
-    if (status.duration <= 0) delete owner.statuses[name];
-  }
-}
-
 /** Applies damage through the target's block first; emits the hp loss and blocked amounts. */
 function dealDamage(state: BattleState, source: Combatant, target: Combatant, amount: number, events: BattleEvent[]): void {
   const blocked = Math.min(Math.max(target.block, 0), Math.max(amount, 0));
@@ -247,48 +280,24 @@ function dealDamage(state: BattleState, source: Combatant, target: Combatant, am
   if (target.hp <= 0) die(state, target, events);
 }
 
-/** Sums the owner's amounts for a status kind, regardless of activation. */
-function statusAmount(owner: Combatant, kind: 'strength' | 'frail'): number {
-  return owner.statuses[kind]?.amount ?? 0;
-}
-
 /** Stacks a status onto a combatant, clamping the total amount at ±99. */
 function applyStatus(target: Combatant, kind: 'poison' | 'strength' | 'frail', amount: number, duration: number): void {
   const existing = target.statuses[kind];
   const total = Math.max(-99, Math.min(99, (existing?.amount ?? 0) + amount));
-  target.statuses[kind] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration), activated: existing?.activated ?? false };
-}
-/** Transitions a combatant to dead exactly once, emitting ActorDied on the transition. */
-function die(state: BattleState, combatant: Combatant, events: BattleEvent[]): void {
-  if (!combatant.alive) return;
-  combatant.alive = false;
-  combatant.hp = Math.max(0, combatant.hp);
-  events.push({ type: 'ActorDied', combatantIndex: state.combatants.indexOf(combatant) });
+  target.statuses[kind] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration) };
 }
 
-/** Ends the battle when fewer than two teams remain living; emits BattleEnded at most once. */
-export function checkBattleCompletion(state: BattleState, events: BattleEvent[]): boolean {
-  if (state.phase === 'BATTLE_OVER') return false;
-  const livingTeams = new Set(state.combatants.filter(c => c.alive).map(c => c.team));
-  if (livingTeams.size >= 2) return false;
-  const winnerTeam = livingTeams.size === 1 ? livingTeams.values().next().value! : -1;
-  state.phase = 'BATTLE_OVER';
-  state.winnerTeam = winnerTeam;
-  events.push({ type: 'BattleEnded', winnerTeam });
-  return true;
-}
-
-function applyEffects(state: BattleState, actor: Combatant, effects: readonly Effect[], targetIndex: number | undefined, events: BattleEvent[]): void {
+function applyEffects(state: BattleState, actor: Combatant, effects: readonly Effect[], targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[]): void {
   for (const effect of effects) {
     switch (effect.kind) {
       case 'damage': {
         const target = resolveEnemyTarget(state, actor, targetIndex);
         if (!target) break;
-        dealDamage(state, actor, target, Math.max(0, effect.amount + statusAmount(actor, 'strength')), events);
+        dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, behaviours), events);
         break;
       }
       case 'defend': {
-        const gain = Math.max(0, effect.amount - statusAmount(actor, 'frail'));
+        const gain = blockGain(actor, effect.amount, behaviours);
         actor.block += gain;
         events.push({ type: 'BlockGained', targetId: actor.id, amount: gain });
         break;
@@ -318,6 +327,21 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
         break;
     }
   }
+}
+
+/**
+ * Cards in a full hand: dealt at battle start, and again at the start of any turn that begins with an
+ * empty hand. Shipped decks run 6-7 cards; 4 leaves a couple in reserve while keeping every turn playable.
+ */
+export const HAND_SIZE = 4;
+
+/**
+ * Deals a fresh hand to a combatant starting their turn with none, so playing out a hand cycles the
+ * discard pile back in via drawCards' reshuffle. A combatant with no cards left anywhere draws nothing.
+ */
+function dealEmptyHand(state: BattleState, actor: Combatant, events: BattleEvent[]): void {
+  if (actor.hand.length > 0 || actor.deck.length + actor.discard.length === 0) return;
+  drawCards(state, actor, HAND_SIZE, events);
 }
 
 /** Draws from the deck, reshuffling the discard pile into the deck (chaining the battle rng) when it runs out. */

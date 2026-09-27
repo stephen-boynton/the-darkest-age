@@ -135,8 +135,8 @@ test('status effects land in the combatant status record', () => {
   const local = new Map(cards); local.set(...poisoner);
   const s = state({ combatants: [combatant('a', 0, { hand: ['venom'] }), combatant('b', 1)] });
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, local);
-  assert.deepEqual(result.state.combatants[1]!.statuses.poison, { amount: 2, duration: 3, activated: false });
-  assert.deepEqual(result.state.combatants[0]!.statuses.strength, { amount: 1, duration: 2, activated: false });
+  assert.deepEqual(result.state.combatants[1]!.statuses.poison, { amount: 2, duration: 3 });
+  assert.deepEqual(result.state.combatants[0]!.statuses.strength, { amount: 1, duration: 2 });
 });
 
 test('invalid play card leaves the state unchanged', () => {
@@ -180,4 +180,34 @@ test('shieldTeam grants block to living teammates but not the source', () => {
   assert.equal(result.state.combatants[1]!.block, 4);
   assert.equal(result.state.combatants[2]!.block, 0);
   assert.equal(result.state.combatants[3]!.block, 0);
+});
+
+test('a combatant starting their turn with an empty hand is dealt a fresh hand, reshuffling their discard', () => {
+  const s = state({ phase: 'TURN_END', combatants: [combatant('a', 0), combatant('b', 1, { deck: ['attack'], discard: ['defend', 'ember', 'attack', 'defend', 'scout'] })] });
+  const result = resolve(s, null, cards);
+  const next = result.state.combatants[1]!;
+  assert.equal(next.hand.length, 4);
+  assert.equal(next.hand[0], 'attack');
+  assert.deepEqual(next.discard, []);
+  assert.equal(next.deck.length, 2);
+  assert.notEqual(result.state.rngState, s.rngState);
+  assert.deepEqual(eventsOf(result), ['TurnStarted', 'CardsDrawn']);
+});
+
+test('a combatant starting their turn with cards in hand draws nothing', () => {
+  const s = state({ phase: 'TURN_END', combatants: [combatant('a', 0), combatant('b', 1, { hand: ['attack'], deck: ['defend'], discard: ['ember'] })] });
+  const result = resolve(s, null, cards);
+  assert.deepEqual(result.state.combatants[1]!.hand, ['attack']);
+  assert.deepEqual(eventsOf(result), ['TurnStarted']);
+});
+
+test('a combatant killed at their turn start is not dealt a hand, and the battle ends in the same resolve', () => {
+  const s = state({ phase: 'TURN_END', combatants: [combatant('a', 0), combatant('b', 1, { hp: 2, discard: ['attack', 'defend'], statuses: { poison: { amount: 3, duration: 2 } } })] });
+  const result = resolve(s, null, cards);
+  const victim = result.state.combatants[1]!;
+  assert.equal(victim.alive, false);
+  assert.deepEqual(victim.hand, [], 'a dead combatant takes no further turn-start actions');
+  assert.equal(result.state.phase, 'BATTLE_OVER');
+  assert.equal(result.state.winnerTeam, 0);
+  assert.deepEqual(eventsOf(result), ['TurnStarted', 'DamageDealt', 'ActorDied', 'BattleEnded']);
 });

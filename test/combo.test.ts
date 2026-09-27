@@ -88,7 +88,7 @@ test('the combo effect uses the held slot owner\u2019s stats and their first liv
   const s = state({
     activeIndex: 1,
     combatants: [
-      combatant('a', 0, { statuses: { strength: { amount: 2, duration: 2, activated: true } } }),
+      combatant('a', 0, { statuses: { strength: { amount: 2, duration: 2 } } }),
       combatant('b', 0, { hand: ['ember2'] }),
       combatant('c', 1, { alive: false, hp: 0 }),
       combatant('d', 1)
@@ -230,7 +230,7 @@ test('combo plays are deterministic: identical state and intent produce identica
   const initial = state({
     activeIndex: 1,
     combatants: [
-      combatant('a', 0, { statuses: { strength: { amount: 2, duration: 2, activated: true } } }),
+      combatant('a', 0, { statuses: { strength: { amount: 2, duration: 2 } } }),
       combatant('b', 0, { hand: ['ember2'] }),
       combatant('c', 1, { block: 3 }),
       combatant('d', 1)

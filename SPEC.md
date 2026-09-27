@@ -258,10 +258,10 @@ Layout, top to bottom:
     comboScope: 'team' forbids it. 'any' restores the literal reading, where the enemy firing your slot-A effect damages itself.
     If opponents cannot pair, synergy cards in pve and pvp never fire. Intended?
     Unresolved; blocks balancing of those modes.
-    Does a newly applied, unactivated strength or frail status modify cards played the same turn?
-    Yes: modifiers sum all statuses; only poison ticking requires activated.
+    Does a newly applied strength or frail status modify cards played the same turn?
+    Yes: modifiers apply from every status the owner holds, as soon as it is applied.
     Poison duration 2: 2 ticks or 3? "Exactly N ticks" and "persists two full turns after activation" conflict.
-    The listed algorithm is followed, giving 2 ticks: activation turn, then duration 1.
+    2 ticks: poison ticks at each of the owner's turn starts, then counts down, so duration N gives N ticks. Poison applied on another combatant's turn never ticks until the owner's next turn start.
     Whose stats apply to a combo effect, and who is its target?
     Slot A's owner is source; target is slot A owner's first living enemy.
     Does SHIELD_TEAM apply frail?

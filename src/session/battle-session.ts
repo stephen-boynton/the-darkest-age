@@ -12,7 +12,7 @@ export interface PublicCombatantView {
   hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
   hand: string[] | null; deckCount: number; handCount: number;
   discard: string[]; exhaust: string[];
-  statuses: Record<string, { amount: number; duration: number; activated: boolean }>;
+  statuses: Record<string, { amount: number; duration: number }>;
   defended: boolean;
 }
 /** The viewer's own combatant: identical to public plus the hand card ids. */

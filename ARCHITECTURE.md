@@ -52,7 +52,9 @@ The primary seam is:
 resolve(
   state: BattleState,
   intent: Intent | null,
-  cards: ReadonlyMap<string, CardDefinition>
+  cards: ReadonlyMap<string, CardDefinition>,
+  config?: RulesConfig,
+  behaviours?: StatusBehaviours // status behaviour table; defaults to the shipped STATUS_BEHAVIOURS
 ): { state: BattleState; events: BattleEvent[] }
 ```
 
@@ -71,6 +73,8 @@ Rules currently defines:
 - Fisher-Yates shuffle
 - Initial card validation
 - Initial action resolution and turn advancement
+- The turn lifecycle: turn change runs as named phases in `resolve.ts`, each an ordered list of synchronous steps — turn end (outgoing combatant: `onTurnEnd` status hooks), turn boundary (synergy expiry), the `TurnStarted` event, turn start (incoming combatant: refill energy, reset block, `onTurnStart` status hooks, count down statuses, deal a hand if empty; a combatant who dies here skips the rest), then combo fizzle and the battle-completion check. A new turn-boundary behaviour is one step in one list
+- The status behaviour table (`statuses.ts`): each status kind maps to optional `onTurnStart`, `onTurnEnd`, `modifyOutgoingDamage` and `modifyBlockGain` hooks. Poison, strength and frail are defined only there; behaviour lives in code, never in state, which holds only `{ amount, duration }`. `resolve` takes the table as an optional last argument, defaulting to the shipped one
 - Seeded battle construction from mode specifications
 - Per-card valid-action discovery (shared by human validation and the AI policy)
 - The deterministic enemy AI policy (`chooseEnemyIntent`)
@@ -81,6 +85,8 @@ Current files:
 - `src/rules/rng.ts`
 - `src/rules/content.ts`
 - `src/rules/resolve.ts`
+- `src/rules/statuses.ts`
+- `src/rules/defeat.ts`
 - `src/rules/battle.ts`
 - `src/rules/valid-actions.ts`
 - `src/rules/enemy-policy.ts`

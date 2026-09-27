@@ -38,7 +38,7 @@ test('turn state names an unknown active combatant when the active index is out 
 test('combatant panels carry name, hp, block, energy, statuses, and deck/discard counts', () => {
 	const view = makeView(0, {
 		combatants: [
-			combatant({ id: 'hero', name: 'Hero', hp: 22, block: 4, energy: 2, deckCount: 7, discard: ['a', 'b'], statuses: { poison: { amount: 3, duration: 2, activated: false } } }),
+			combatant({ id: 'hero', name: 'Hero', hp: 22, block: 4, energy: 2, deckCount: 7, discard: ['a', 'b'], statuses: { poison: { amount: 3, duration: 2 } } }),
 			combatant({ id: 'goblin', name: 'Goblin', team: 1, hp: 15, deckCount: 8, discard: ['x'] })
 		]
 	});

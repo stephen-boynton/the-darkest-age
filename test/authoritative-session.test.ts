@@ -60,7 +60,7 @@ test('view carries public combat state and synergy slots for every seat', () => 
     activeIndex: 1,
     synergySlots: [null, slot],
     combatants: [
-      combatant('a', 0, { hp: 12, block: 3, statuses: { burn: { amount: 2, duration: 1, activated: false } } }),
+      combatant('a', 0, { hp: 12, block: 3, statuses: { burn: { amount: 2, duration: 1 } } }),
       combatant('b', 1, { defended: true, exhaust: ['shield'] })
     ]
   });
@@ -72,7 +72,7 @@ test('view carries public combat state and synergy slots for every seat', () => 
   assert.equal(view.winnerTeam, null);
   assert.deepEqual(view.synergySlots, [null, slot]);
   const a = view.combatants[0]!;
-  assert.deepEqual(a.statuses, { burn: { amount: 2, duration: 1, activated: false } });
+  assert.deepEqual(a.statuses, { burn: { amount: 2, duration: 1 } });
   assert.equal(a.hp, 12);
   assert.equal(a.block, 3);
   assert.equal(a.discard.length, 0);
@@ -85,7 +85,7 @@ test('the view is a detached copy: mutating it cannot touch session state', () =
   const session = new BattleSession(state(), cards);
   const view = session.viewForSeat(0);
   const own = view.combatants[0] as { hp: number; hand?: string[]; statuses: Record<string, unknown> };
-  own.hp = -999; own.statuses.burn = { amount: 99, duration: 99, activated: true };
+  own.hp = -999; own.statuses.burn = { amount: 99, duration: 99 };
   view.synergySlots[0] = { cardId: 'x', ownerIndex: 0, colour: 'red', stagedTurn: 1 };
   assert.equal(session.state.combatants[0]!.hp, 20);
   assert.equal(session.viewForSeat(0).combatants[0]!.statuses.burn, undefined);
