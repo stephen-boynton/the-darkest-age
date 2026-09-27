@@ -2,7 +2,7 @@
  * The DOM lobby (variant C of the approved look prototype): one persistent
  * split screen with a top bar holding the name chip, a left rail with the
  * Room list and a "New room" button per mode, and a main area with the seat
- * strip, the deck gallery, and a sticky footer. A separate overlay covers
+ * strip, the class gallery above the deck-override gallery, and a sticky footer. A separate overlay covers
  * whatever shows (lobby or battle) while connecting or reconnecting.
  *
  * Pure rendering of the lobby flow's projected view: every decision lives in
@@ -11,7 +11,7 @@
  * Not unit-tested beyond the client bootstrap smoke test.
  */
 import type { RoomStateMsg } from '../net/protocol.js';
-import type { LobbyView } from './lobby-flow.js';
+import type { GalleryClass, LobbyView } from './lobby-flow.js';
 import { MODE_LABELS } from './lobby-flow.js';
 
 export interface LobbyActions {
@@ -22,6 +22,7 @@ export interface LobbyActions {
   setReady(ready: boolean): void;
   start(): void;
   pickSeat(seat: number): void;
+  pickClass(classId: string): void;
   pickDeck(deckId: string): void;
   addEnemy(): void;
   removeEnemy(seat: number): void;
@@ -90,6 +91,14 @@ const CSS = `
 .lobby .deck .ds { color: #aaa; margin: 8px 0 12px; flex: 1; }
 .lobby .deck .meta { display: flex; gap: 6px; font-size: 11px; }
 .lobby .deck .meta span { background: #2a2a36; border-radius: 4px; padding: 2px 6px; color: #ccc; }
+.lobby .deck .meta span.default { background: #3a321a; color: #d8b24a; }
+.lobby .gallery + .ctx { margin-top: 22px; }
+.lobby .class { min-height: 0; }
+.lobby .class .art { height: 150px; border-radius: 8px; margin-bottom: 12px; overflow: hidden; background: #0b0b10; }
+.lobby .class .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lobby .class .art .ph { width: 100%; height: 100%; display: grid; place-items: center; font-size: 56px; font-weight: bold; color: rgba(255,255,255,.85); letter-spacing: .04em; }
+.lobby .class .meta span.type { text-transform: capitalize; }
+.lobby .class .stats { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; margin-top: 8px; color: #ccc; }
 .lobby .bar { position: fixed; left: 280px; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 24px 28px; background: linear-gradient(transparent, #0b0b10 30%); }
 .lobby .bar .right { display: flex; gap: 10px; align-items: center; }
 .lobby .toast { background: #3a1c1c; border: 1px solid #c0392b; color: #f3c1bb; border-radius: 6px; padding: 8px 12px; }
@@ -119,6 +128,30 @@ function button(label: string, onClick: (event: MouseEvent) => void, className?:
   node.type = 'button';
   node.addEventListener('click', onClick);
   return node;
+}
+
+/**
+ * A class card's large image, or its placeholder: a tinted panel with the
+ * class's initials. A missing image shows the placeholder without a request;
+ * one that fails to load swaps to it once.
+ */
+function classArt(klass: GalleryClass): HTMLElement {
+  const art = el('div', 'art');
+  const placeholder = (): HTMLElement => {
+    const ph = el('div', 'ph', klass.placeholder.initials);
+    ph.style.background = klass.placeholder.tint;
+    return ph;
+  };
+  if (klass.largeImageUrl === null) {
+    art.append(placeholder());
+    return art;
+  }
+  const img = el('img');
+  img.alt = klass.name;
+  img.addEventListener('error', () => art.replaceChildren(placeholder()), { once: true });
+  img.src = klass.largeImageUrl;
+  art.append(img);
+  return art;
 }
 
 export function createLobbyDom(parent: HTMLElement, actions: LobbyActions): LobbyDom {
@@ -241,7 +274,7 @@ export function createLobbyDom(parent: HTMLElement, actions: LobbyActions): Lobb
       if (seat.isAi) name.append(el('span', 'muted', ' (AI)'));
       if (seat.isYou) name.append(el('span', 'muted', ' (you)'));
       if (seat.isHost) name.append(document.createTextNode(' ♛'));
-      chipNode.append(name, el('div', 'd', seat.deckName));
+      chipNode.append(name, el('div', 'd', seat.deckName === null ? seat.className : `${seat.className} · ${seat.deckName}`));
       if (!seat.connected) chipNode.append(el('div', 'away', 'disconnected'));
       if (seat.selectable) chipNode.addEventListener('click', () => actions.pickSeat(seat.index));
       seats.append(chipNode);
@@ -254,11 +287,24 @@ export function createLobbyDom(parent: HTMLElement, actions: LobbyActions): Lobb
     main.append(seats);
     if (view.gallery) {
       main.append(el('p', 'ctx', view.gallery.heading));
+      const classGallery = el('div', 'gallery');
+      for (const klass of view.gallery.classes) {
+        const card = el('div', `deck class${klass.picked ? ' picked' : ''}`);
+        const meta = el('div', 'meta');
+        meta.append(el('span', 'type', klass.classType));
+        const stats = el('div', 'stats');
+        for (const stat of klass.stats) stats.append(el('span', undefined, stat));
+        card.append(classArt(klass), el('div', 't', klass.name), el('div', 'ds', klass.description), meta, stats);
+        card.addEventListener('click', () => actions.pickClass(klass.id));
+        classGallery.append(card);
+      }
+      main.append(classGallery, el('p', 'ctx', view.gallery.deckHeading));
       const gallery = el('div', 'gallery');
       for (const deck of view.gallery.decks) {
         const card = el('div', `deck${deck.picked ? ' picked' : ''}`);
         const meta = el('div', 'meta');
         meta.append(el('span', undefined, `${deck.cardCount} cards`));
+        if (deck.isDefault) meta.append(el('span', 'default', 'class default'));
         card.append(el('div', 't', deck.name), el('div', 'ds', deck.description), meta);
         card.addEventListener('click', () => actions.pickDeck(deck.id));
         gallery.append(card);

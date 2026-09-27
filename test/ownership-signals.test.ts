@@ -8,9 +8,7 @@ import { RoomRuntime, type RoomSocket } from '../src/server/room-runtime.js';
 import { PlayerSessionRegistry } from '../src/server/player-sessions.js';
 import type { OwnershipSignal } from '../src/server/player-sessions.js';
 import type { ServerMsg } from '../src/net/protocol.js';
-import { BattleSession } from '../src/session/battle-session.js';
-import type { BattleState, CardDefinition } from '../src/rules/types.js';
-import { createRoom, joinRoom, lobbyRuntime, player, readyAndStart } from './lobby-fixtures.js';
+import { createRoom, joinRoom, lobbyRuntime, oneHitFromVictory, player, readyAndStart } from './lobby-fixtures.js';
 
 const catalog = fixtureCatalog;
 const WINDOW = 60_000;
@@ -152,17 +150,6 @@ test('the registry seam emits the same safe signals when used directly', () => {
 
 // --- Room lifecycle signals ---
 
-/** A pvp battle one attack from over, so a test can win it in one intent. */
-function oneHitFromVictory(): BattleSession {
-  const attack = { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] } as CardDefinition;
-  const combatant = (i: number, hp: number): BattleState['combatants'][number] => ({
-    id: `c${i}`, name: `C${i}`, team: i, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp, maxHp: 40, energy: 3, maxEnergy: 3, block: 0,
-    deck: ['attack'], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false
-  });
-  const state: BattleState = { phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, synergySlots: [null, null], combatants: [combatant(0, 40), combatant(1, 3)] };
-  return new BattleSession(state, new Map([['attack', attack]]));
-}
-
 /** The room signals, without the identity ones. */
 function roomSignals(signals: OwnershipSignal[]): OwnershipSignal[] {
   return signals.filter(s => !s.event.startsWith('session_') && s.event !== 'socket_replaced' && s.event !== 'rejected_credential');
@@ -174,7 +161,8 @@ test('create, join, start, win, and leave emit the room lifecycle in order with 
   const bo = player(runtime, 'Bo-secret-name');
   const roomId = createRoom(runtime, ann.socket, 'pvp');
   joinRoom(runtime, bo.socket, roomId);
-  // Ready toggles and deck choices are not signalled.
+  // Ready toggles, class and deck choices are not signalled.
+  runtime.handleMessage(bo.socket, { t: 'select_class', classId: 'starter' });
   runtime.handleMessage(bo.socket, { t: 'select_deck', deckId: 'player_starter' });
   readyAndStart(runtime, ann.socket, bo.socket);
   runtime.handleMessage(ann.socket, { t: 'intent', seq: 1, intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 } });

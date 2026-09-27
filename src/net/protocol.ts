@@ -7,6 +7,10 @@ export type LobbyMsg =
   | { t: 'leave' }
   | { t: 'select_deck'; deckId: string }
   | { t: 'set_ai_deck'; seat: number; deckId: string }
+  /** Your own seat's class; brings the class's default deck. */
+  | { t: 'select_class'; classId: string }
+  /** Host only: an AI seat's class; brings the class's default deck. */
+  | { t: 'set_ai_class'; seat: number; classId: string }
   /** Host only: adds an AI enemy seat to the lobby. */
   | { t: 'add_enemy' }
   /** Host only: removes an enemy seat added with `add_enemy`. */
@@ -35,6 +39,9 @@ export interface SeatState {
   controller: Controller;
   /** The human holding the seat, connected or held through a disconnect; always null for AI seats. */
   occupant: { displayName: string; connected: boolean } | null;
+  /** The class the seat plays as; opaque, resolved against bundled content by the client. */
+  classId: string;
+  /** The seat's deck: its class's default deck unless overridden. */
   deckId: string;
   ready: boolean;
   /** An enemy the Host added in the lobby; only these can be removed. */
@@ -155,6 +162,15 @@ function parseLobbyMsg(value: Record<string, unknown>): LobbyMsg | null {
       if (typeof value.seat !== 'number' || !Number.isInteger(value.seat) || value.seat < 0) throw new Error('seat must be a non-negative integer');
       if (typeof value.deckId !== 'string' || !deckPattern.test(value.deckId)) throw new Error('deckId must match the deck grammar');
       return { t: 'set_ai_deck', seat: value.seat, deckId: value.deckId };
+    case 'select_class':
+      only('classId');
+      if (typeof value.classId !== 'string' || !deckPattern.test(value.classId)) throw new Error('classId must match the deck grammar');
+      return { t: 'select_class', classId: value.classId };
+    case 'set_ai_class':
+      only('seat', 'classId');
+      if (typeof value.seat !== 'number' || !Number.isInteger(value.seat) || value.seat < 0) throw new Error('seat must be a non-negative integer');
+      if (typeof value.classId !== 'string' || !deckPattern.test(value.classId)) throw new Error('classId must match the deck grammar');
+      return { t: 'set_ai_class', seat: value.seat, classId: value.classId };
     case 'add_enemy':
       only();
       return { t: 'add_enemy' };

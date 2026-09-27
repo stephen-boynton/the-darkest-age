@@ -154,6 +154,8 @@ Construction:
    | { t: 'leave' }
    | { t: 'select_deck'; deckId: string }
    | { t: 'set_ai_deck'; seat: number; deckId: string }
+   | { t: 'select_class'; classId: string }
+   | { t: 'set_ai_class'; seat: number; classId: string }
    | { t: 'set_ready'; ready: boolean }
    | { t: 'start' }
    | { t: 'intent'; seq: number; intent: Intent };
@@ -164,7 +166,7 @@ type ServerMsg =
 | { t: 'identity_error'; reason: 'invalid_message' | 'invalid_credential' | 'session_expired' | 'session_terminated' | 'no_session'; message: string }
 | { t: 'room_list'; rooms: { roomId; mode; status: 'lobby' | 'in_battle'; hostName; seatsFilled; seatsTotal }[] }
 | { t: 'room_state'; roomId; mode; status: 'lobby' | 'in_battle'; hostSeat: number; you: number;
-seats: { index; name; team; controller; occupant: { displayName; connected } | null; deckId; ready }[];
+seats: { index; name; team; controller; occupant: { displayName; connected } | null; classId; deckId; ready }[];
 lastResult: { kind: 'won'; winnerTeam: number } | { kind: 'abandoned' } | null }
 | { t: 'update'; events: BattleEvent[]; view: BattleView;
 validActions: ValidAction[]; ackSeq: number | null;
@@ -174,7 +176,7 @@ turnMsRemaining: number | null }
 • Lobby messages carry no credential: the socket's bound, active Player session is the authority. Without one the server answers identity_error no_session.
 • room_state is a full snapshot (never a delta), sent to every seated socket on every change. room_list is pushed to browsing sockets (session-bound, unseated) on becoming browsing and whenever any room is created, closes, or changes seats or status; there is no list request.
 • Lobby refusals are error with a reason and change nothing.
-• roomId matches ^[\w-]{1,32}$ and deckId ^[\w-]{1,64}$. Every inbound message is checked by parseClientMsg(); failures return error and change nothing.
+• roomId matches ^[\w-]{1,32}$, and deckId and classId ^[\w-]{1,64}$. Every inbound message is checked by parseClientMsg(); failures return error and change nothing.
 • seq is client-chosen and monotonic per connection. ackSeq echoes it only to the submitting seat.
 • A rejected intent sends rejected to the submitter only; no broadcast.
 • update always carries the full view for that seat, so a lost or reordered event batch never desyncs state.
@@ -212,7 +214,7 @@ Turn timer:
 • On expiry the server submits END_TURN for the active seat and broadcasts the result.
 • AI turns have no timer; they resolve synchronously inside submitIntent.
 Client
-The client opens on a DOM lobby: a display-name chip (entered once, remembered in localStorage), a live room list with a New room button per mode, and the room lobby (seat strip, deck gallery, Ready and the Host's Start). The battle is a single full-window Konva <canvas> sized to devicePixelRatio, shown in place of the lobby while a battle runs. Built with Vite.
+The client opens on a DOM lobby: a display-name chip (entered once, remembered in localStorage), a live room list with a New room button per mode, and the room lobby (seat strip, class gallery above a deck-override gallery, Ready and the Host's Start). The battle is a single full-window Konva <canvas> sized to devicePixelRatio, shown in place of the lobby while a battle runs. Built with Vite.
 
 Multiplayer endpoint (LAN playtest): the WebSocket URL is derived from the served page origin by default — hostname, port, and `ws`/`wss` scheme match the page protocol — so a second device on the LAN can open the host's advertised URL directly. For split client/server development, an explicit override is available as a query parameter: `?server=ws://<server-host>:8787`. The override must point at the server's advertised WebSocket endpoint (`resolveEndpointConfig`, see the `TDA_WS_URL` contract in `src/server/endpoint-config.ts`); no source edit is ever required. The derived default assumes same-origin serving (the client served by the server process it connects to); split client/server development (e.g. the Vite dev server on a different port) uses the `?server=` override. The current server accepts the WebSocket handshake on any path, so the derivation is path-agnostic. The one connection client uses this derivation (`deriveServerUrl` in `src/client/connection-client.ts`).
 Layout, top to bottom:

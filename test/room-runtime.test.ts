@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBattleSessionFromSpecs } from '../src/session/index.js';
 import type { CombatantSpec } from '../src/rules/types.js';
-import { createRoom, FakeSocket, joinRoom, lastError, lobbyRuntime, player, readyAndStart } from './lobby-fixtures.js';
+import { createRoom, FakeSocket, joinRoom, lastError, lobbyRuntime, oneHitFromVictory, player, readyAndStart } from './lobby-fixtures.js';
 
 // --- browsing and the room list ---
 
@@ -22,9 +22,9 @@ test('creating a room makes the creator its Host in the first human seat, with m
   assert.deepEqual(socket.room, {
     t: 'room_state', roomId: 'room-3', mode: 'coop', status: 'lobby', hostSeat: 0, you: 0, lastResult: null,
     seats: [
-      { index: 0, name: 'Warden', team: 0, controller: 'human', occupant: { displayName: 'Ann', connected: true }, deckId: 'coop_skirmish', ready: false, added: false },
-      { index: 1, name: 'Pyre', team: 0, controller: 'human', occupant: null, deckId: 'coop_skirmish', ready: false, added: false },
-      { index: 2, name: 'Wight', team: 1, controller: 'ai', occupant: null, deckId: 'enemy_starter', ready: false, added: false }
+      { index: 0, name: 'Warden', team: 0, controller: 'human', occupant: { displayName: 'Ann', connected: true }, classId: 'skirmisher', deckId: 'coop_skirmish', ready: false, added: false },
+      { index: 1, name: 'Pyre', team: 0, controller: 'human', occupant: null, classId: 'skirmisher', deckId: 'coop_skirmish', ready: false, added: false },
+      { index: 2, name: 'Wight', team: 1, controller: 'ai', occupant: null, classId: 'wight', deckId: 'enemy_starter', ready: false, added: false }
     ]
   });
 });
@@ -248,6 +248,86 @@ test('every lobby message except leave is refused in battle and changes nothing'
   }
   assert.equal(host.of('room_state').length, snapshots);
   assert.equal(host.room.status, 'in_battle');
+});
+
+// --- class selection ---
+
+test('seats start as their mode class with its default deck, and snapshots carry the class', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  createRoom(runtime, host, 'coop');
+  assert.deepEqual(host.room.seats.map(seat => [seat.classId, seat.deckId]), [['skirmisher', 'coop_skirmish'], ['skirmisher', 'coop_skirmish'], ['wight', 'enemy_starter']]);
+});
+
+test('picking a class for your own seat brings its default deck and clears only your ready', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  joinRoom(runtime, guest, createRoom(runtime, host, 'coop'));
+  runtime.handleMessage(host, { t: 'set_ready', ready: true });
+  runtime.handleMessage(guest, { t: 'select_deck', deckId: 'player_starter' });
+  runtime.handleMessage(guest, { t: 'set_ready', ready: true });
+  runtime.handleMessage(guest, { t: 'select_class', classId: 'duelist' });
+  assert.deepEqual(host.room.seats.slice(0, 2).map(seat => [seat.classId, seat.deckId, seat.ready]), [['skirmisher', 'coop_skirmish', true], ['duelist', 'shared_skirmish', false]]);
+});
+
+test('re-picking your current class keeps your deck override and your ready', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  createRoom(runtime, host, 'pve');
+  runtime.handleMessage(host, { t: 'select_deck', deckId: 'shared_skirmish' });
+  runtime.handleMessage(host, { t: 'set_ready', ready: true });
+  const before = host.of('room_state').length;
+  runtime.handleMessage(host, { t: 'select_class', classId: 'starter' });
+  assert.deepEqual([host.room.seats[0]!.classId, host.room.seats[0]!.deckId, host.room.seats[0]!.ready], ['starter', 'shared_skirmish', true]);
+  assert.ok(host.of('room_state').length >= before);
+});
+
+test('the Host picks an AI seat\'s class, resetting its deck and clearing nobody\'s ready', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  createRoom(runtime, host, 'pve');
+  runtime.handleMessage(host, { t: 'set_ready', ready: true });
+  runtime.handleMessage(host, { t: 'set_ai_deck', seat: 1, deckId: 'coop_skirmish' });
+  runtime.handleMessage(host, { t: 'set_ai_class', seat: 1, classId: 'wight' });
+  assert.deepEqual(host.room.seats.map(seat => [seat.classId, seat.deckId, seat.ready]), [['starter', 'player_starter', true], ['wight', 'enemy_starter', false]]);
+  runtime.handleMessage(host, { t: 'add_enemy' });
+  runtime.handleMessage(host, { t: 'set_ai_class', seat: 2, classId: 'duelist' });
+  assert.deepEqual([host.room.seats[2]!.classId, host.room.seats[2]!.deckId], ['duelist', 'shared_skirmish']);
+});
+
+test('only the Host may pick an AI seat\'s class, only for an AI seat, and only a known class', () => {
+  const { runtime } = lobbyRuntime();
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  joinRoom(runtime, guest, createRoom(runtime, host, 'coop'));
+  runtime.handleMessage(guest, { t: 'set_ai_class', seat: 2, classId: 'brute' });
+  assert.equal(lastError(guest), 'only the host can do that');
+  runtime.handleMessage(host, { t: 'set_ai_class', seat: 1, classId: 'brute' });
+  assert.equal(lastError(host), 'only an AI seat can be given a class this way');
+  runtime.handleMessage(host, { t: 'set_ai_class', seat: 9, classId: 'brute' });
+  assert.equal(lastError(host), 'only an AI seat can be given a class this way');
+  runtime.handleMessage(host, { t: 'set_ai_class', seat: 2, classId: 'ghost' });
+  assert.equal(lastError(host), 'unknown class: ghost');
+  runtime.handleMessage(guest, { t: 'select_class', classId: 'ghost' });
+  assert.equal(lastError(guest), 'unknown class: ghost');
+  assert.deepEqual(host.room.seats.map(seat => seat.classId), ['skirmisher', 'skirmisher', 'wight']);
+});
+
+test('classes and decks outlive a rematch, and a released seat returns to its mode class', () => {
+  const { runtime } = lobbyRuntime({ sessionFor: () => oneHitFromVictory() });
+  const host = player(runtime, 'Ann').socket;
+  const guest = player(runtime, 'Bo').socket;
+  joinRoom(runtime, guest, createRoom(runtime, host, 'pvp'));
+  runtime.handleMessage(guest, { t: 'select_class', classId: 'brute' });
+  runtime.handleMessage(host, { t: 'select_class', classId: 'starter' });
+  runtime.handleMessage(host, { t: 'select_deck', deckId: 'coop_skirmish' });
+  readyAndStart(runtime, host, guest);
+  runtime.handleMessage(host, { t: 'intent', seq: 1, intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 } });
+  assert.equal(host.room.status, 'lobby');
+  assert.deepEqual(host.room.seats.map(seat => [seat.classId, seat.deckId]), [['starter', 'coop_skirmish'], ['brute', 'enemy_starter']]);
+  runtime.handleMessage(guest, { t: 'leave' });
+  assert.deepEqual([host.room.seats[1]!.classId, host.room.seats[1]!.deckId], ['duelist', 'shared_skirmish']);
 });
 
 // --- deck selection ---

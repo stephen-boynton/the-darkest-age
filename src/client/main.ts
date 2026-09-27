@@ -26,7 +26,7 @@ const DISPLAY_NAME_KEY = 'darkest-age:display-name';
 const LEAVE_CONFIRM = 'Leave? This ends the battle for everyone.';
 
 // Content is shared server+client code: card names, costs, effect summaries,
-// and the canonical decks the gallery shows, for rendering only.
+// and the canonical classes and decks the gallery shows, for rendering only.
 const catalog = loadContentCatalog();
 const cards = new Map(catalog.cards.map(card => [card.id, card]));
 
@@ -158,9 +158,15 @@ const lobby = createLobbyDom(document.body, {
   setReady: ready => { connection.send({ t: 'set_ready', ready }); },
   start: () => { connection.send({ t: 'start' }); },
   pickSeat: seat => dispatch({ type: 'pick_seat', seat }),
+  pickClass: classId => {
+    const room = flow.room;
+    const seat = projectLobbyView(flow, catalog).gallery?.seat;
+    if (!room || seat === undefined) return;
+    connection.send(seat === room.you ? { t: 'select_class', classId } : { t: 'set_ai_class', seat, classId });
+  },
   pickDeck: deckId => {
     const room = flow.room;
-    const seat = projectLobbyView(flow, catalog.decks).gallery?.seat;
+    const seat = projectLobbyView(flow, catalog).gallery?.seat;
     if (!room || seat === undefined) return;
     connection.send(seat === room.you ? { t: 'select_deck', deckId } : { t: 'set_ai_deck', seat, deckId });
   },
@@ -198,7 +204,7 @@ function playUpdate(update: Extract<ServerMsg, { t: 'update' }>): void {
 /** The battle ended: hold the final board behind the end banner. */
 function endBattle(): void {
   turnDeadline = null;
-  const banner = projectLobbyView(flow, catalog.decks).banner;
+  const banner = projectLobbyView(flow, catalog).banner;
   if (!banner) return;
   if (banner.abandoned) {
     // An abandon arrives over a live board: stop playback at once.
@@ -240,7 +246,7 @@ function render(): void {
   stageContainer.style.display = showBattle ? '' : 'none';
   if (!showBattle) turnDeadline = null;
   applyBattleLock();
-  lobby.render(projectLobbyView(flow, catalog.decks), !showBattle);
+  lobby.render(projectLobbyView(flow, catalog), !showBattle);
 }
 
 function readSavedName(): string | null {

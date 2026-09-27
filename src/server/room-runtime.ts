@@ -283,6 +283,8 @@ export class RoomRuntime {
         case 'leave': this.leave(session); break;
         case 'select_deck': this.selectDeck(session, message.deckId); break;
         case 'set_ai_deck': this.setAiDeck(session, message.seat, message.deckId); break;
+        case 'select_class': this.selectClass(session, message.classId); break;
+        case 'set_ai_class': this.setAiClass(session, message.seat, message.classId); break;
         case 'add_enemy': this.addEnemy(session); break;
         case 'remove_enemy': this.removeEnemy(session, message.seat); break;
         case 'set_ready': this.setReady(session, message.ready); break;
@@ -354,6 +356,29 @@ export class RoomRuntime {
     this.requireDeck(deckId);
     // Overrides persist for the room's life and clear nobody's ready.
     seat.deckId = deckId;
+    this.sendRoomState(room);
+  }
+
+  /** Re-picking the current class changes nothing, so a deck override and ready survive a stray click. */
+  private selectClass(session: PlayerSession, classId: string): void {
+    const { room, index } = this.lobbySeat(session);
+    this.requireClass(classId);
+    const seat = room.seats[index]!;
+    if (seat.classId === classId) return;
+    Object.assign(seat, this.classLoadout(classId));
+    // A changed class must be confirmed again before the battle can start.
+    seat.ready = false;
+    this.sendRoomState(room);
+  }
+
+  private setAiClass(session: PlayerSession, seatIndex: number, classId: string): void {
+    const { room } = this.hostSeat(session);
+    const seat = room.seats[seatIndex];
+    if (!seat || seat.spec.controller !== 'ai') throw new Refusal('only an AI seat can be given a class this way');
+    this.requireClass(classId);
+    if (seat.classId === classId) return;
+    // Like a deck override: persists for the room's life and clears nobody's ready.
+    Object.assign(seat, this.classLoadout(classId));
     this.sendRoomState(room);
   }
 
@@ -434,6 +459,10 @@ export class RoomRuntime {
   /** A class and its default deck, as a seat takes them. */
   private classLoadout(classId: string): { classId: string; deckId: string } {
     return { classId, deckId: this.catalog.classes.get(classId)!.defaultDeck };
+  }
+
+  private requireClass(classId: string): void {
+    if (!this.catalog.classes.has(classId)) throw new Refusal(`unknown class: ${classId}`);
   }
 
   private requireDeck(deckId: string): void {
@@ -543,6 +572,7 @@ export class RoomRuntime {
       team: seat.spec.team,
       controller: seat.spec.controller,
       occupant: seat.owner ? { displayName: seat.owner.displayName, connected: seat.socket !== undefined } : null,
+      classId: seat.classId,
       deckId: seat.deckId,
       ready: seat.ready,
       added: seat.added

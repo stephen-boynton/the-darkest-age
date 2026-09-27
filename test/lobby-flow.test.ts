@@ -4,15 +4,21 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { initialLobbyFlow, lobbyFlow, projectLobbyView, TOAST_MS, type LobbyFlowEvent, type LobbyFlowState } from '../src/client/lobby-flow.js';
 import type { RoomListEntry, RoomStateMsg, SeatState, ServerMsg } from '../src/net/protocol.js';
+import { classPlaceholder, type CanonicalClass } from '../src/content/classes.js';
 
 const DECKS = new Map([
   ['player_starter', { name: 'Starter', description: 'Basic.', cards: ['attack', 'attack', 'defend'] }],
   ['enemy_starter', { name: 'Enemy Starter', description: 'For the AI.', cards: ['attack'] }],
   ['shared_skirmish', { name: 'Skirmish', description: 'PvP.', cards: ['attack', 'ember'] }]
 ]);
+const CLASSES = new Map<string, CanonicalClass>([
+  ['hero', { name: 'Hero', description: 'Stands firm.', classType: 'player', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 0, defaultDeck: 'player_starter' }],
+  ['brute', { name: 'Brute', description: 'Hits hard.', classType: 'enemy', maxHp: 60, energy: 2, energyName: 'Rage', handDraw: 3, initiativeBonus: -1, defaultDeck: 'enemy_starter', largeImage: 'Attack_Card_1_emblem_text_panel.png' }],
+  ['duelist', { name: 'Duelist', description: 'Either side.', classType: 'both', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 2, defaultDeck: 'shared_skirmish', largeImage: 'duelist.png' }]
+]);
 
 function seat(index: number, overrides: Partial<SeatState> = {}): SeatState {
-  return { index, name: `Seat ${index}`, team: index, controller: 'human', occupant: null, deckId: 'player_starter', ready: false, added: false, ...overrides };
+  return { index, name: `Seat ${index}`, team: index, controller: 'human', occupant: null, classId: 'hero', deckId: 'player_starter', ready: false, added: false, ...overrides };
 }
 
 /** A pve lobby: you (Ann) in seat 0 as host, the AI in seat 1. */
@@ -21,7 +27,7 @@ function pveRoom(overrides: Partial<RoomStateMsg> = {}): RoomStateMsg {
     t: 'room_state', roomId: 'room-1', mode: 'pve', status: 'lobby', hostSeat: 0, you: 0, lastResult: null,
     seats: [
       seat(0, { team: 0, occupant: { displayName: 'Ann', connected: true } }),
-      seat(1, { team: 1, controller: 'ai', deckId: 'enemy_starter' })
+      seat(1, { team: 1, controller: 'ai', classId: 'brute', deckId: 'enemy_starter' })
     ],
     ...overrides
   };
@@ -32,8 +38,8 @@ function pvpRoom(you: number, overrides: Partial<RoomStateMsg> = {}): RoomStateM
   return {
     t: 'room_state', roomId: 'room-2', mode: 'pvp', status: 'lobby', hostSeat: 0, you, lastResult: null,
     seats: [
-      seat(0, { team: 0, occupant: { displayName: 'Ann', connected: true }, deckId: 'shared_skirmish' }),
-      seat(1, { team: 1, occupant: { displayName: 'Bo', connected: false }, deckId: 'shared_skirmish', ready: true })
+      seat(0, { team: 0, occupant: { displayName: 'Ann', connected: true }, classId: 'duelist', deckId: 'shared_skirmish' }),
+      seat(1, { team: 1, occupant: { displayName: 'Bo', connected: false }, classId: 'duelist', deckId: 'shared_skirmish', ready: true })
     ],
     ...overrides
   };
@@ -53,7 +59,7 @@ function browsing(): LobbyFlowState {
 }
 
 function view(state: LobbyFlowState) {
-  return projectLobbyView(state, DECKS);
+  return projectLobbyView(state, { decks: DECKS, classes: CLASSES });
 }
 
 // --- naming, connecting, browsing ---
@@ -106,8 +112,8 @@ test('a lobby room_state seats you: the chip is read-only and the seat strip sho
   const v = view(state);
   assert.equal(v.nameChip.editable, false);
   assert.deepEqual(v.seats, [
-    { index: 0, label: 'Ann', isHost: true, isAi: false, isYou: false, open: false, connected: true, deckName: 'Skirmish', ready: false, selectable: false, selected: false, removable: false },
-    { index: 1, label: 'Bo', isHost: false, isAi: false, isYou: true, open: false, connected: false, deckName: 'Skirmish', ready: true, selectable: true, selected: true, removable: false }
+    { index: 0, label: 'Ann', isHost: true, isAi: false, isYou: false, open: false, connected: true, className: 'Duelist', deckName: null, ready: false, selectable: false, selected: false, removable: false },
+    { index: 1, label: 'Bo', isHost: false, isAi: false, isYou: true, open: false, connected: false, className: 'Duelist', deckName: null, ready: true, selectable: true, selected: true, removable: false }
   ]);
   assert.deepEqual(v.readyButton, { label: 'Unready', ready: true });
   assert.deepEqual(v.start, { visible: false, enabled: false });
@@ -137,24 +143,38 @@ test('Start shows for the host and enables only when every human seat is filled 
   assert.deepEqual(view(run(browsing(), server(empty))).start, { visible: true, enabled: false });
 });
 
-test('the gallery edits your own seat by default, with its deck highlighted', () => {
+test('the gallery edits your own seat by default: every class in file order above every deck, picks highlighted', () => {
   const v = view(run(browsing(), server(pveRoom())));
   assert.deepEqual(v.gallery, {
     seat: 0,
-    heading: 'Choose your deck',
+    heading: 'Choose your class',
+    classes: [
+      { id: 'hero', name: 'Hero', description: 'Stands firm.', classType: 'player', stats: ['HP 40', 'Energy 3', 'Draw 4', 'Initiative +0'], largeImageUrl: null, placeholder: classPlaceholder({ id: 'hero', name: 'Hero' }), picked: true },
+      { id: 'brute', name: 'Brute', description: 'Hits hard.', classType: 'enemy', stats: ['HP 60', 'Rage 2', 'Draw 3', 'Initiative -1'], largeImageUrl: '/art/base_cards/cut/Attack_Card_1_emblem_text_panel.png', placeholder: classPlaceholder({ id: 'brute', name: 'Brute' }), picked: false },
+      { id: 'duelist', name: 'Duelist', description: 'Either side.', classType: 'both', stats: ['HP 40', 'Energy 3', 'Draw 4', 'Initiative +2'], largeImageUrl: null, placeholder: classPlaceholder({ id: 'duelist', name: 'Duelist' }), picked: false }
+    ],
+    deckHeading: 'Deck override (the class default is marked)',
     decks: [
-      { id: 'player_starter', name: 'Starter', description: 'Basic.', cardCount: 3, picked: true },
-      { id: 'enemy_starter', name: 'Enemy Starter', description: 'For the AI.', cardCount: 1, picked: false },
-      { id: 'shared_skirmish', name: 'Skirmish', description: 'PvP.', cardCount: 2, picked: false }
+      { id: 'player_starter', name: 'Starter', description: 'Basic.', cardCount: 3, picked: true, isDefault: true },
+      { id: 'enemy_starter', name: 'Enemy Starter', description: 'For the AI.', cardCount: 1, picked: false, isDefault: false },
+      { id: 'shared_skirmish', name: 'Skirmish', description: 'PvP.', cardCount: 2, picked: false, isDefault: false }
     ]
   });
+});
+
+test('a seat chip shows its class, and its deck only when the deck overrides the class default', () => {
+  const overridden = pveRoom({ seats: [seat(0, { team: 0, occupant: { displayName: 'Ann', connected: true }, deckId: 'shared_skirmish' }), pveRoom().seats[1]!] });
+  const v = view(run(browsing(), server(overridden)));
+  assert.deepEqual(v.seats.map(s => [s.className, s.deckName]), [['Hero', 'Skirmish'], ['Brute', null]]);
+  assert.deepEqual(v.gallery!.decks.map(d => [d.id, d.picked, d.isDefault]), [['player_starter', false, true], ['enemy_starter', false, false], ['shared_skirmish', true, false]]);
 });
 
 test('the host picking an AI chip points the gallery at that seat; a non-host cannot', () => {
   const hosted = run(browsing(), server(pveRoom()), { type: 'pick_seat', seat: 1 });
   const v = view(hosted);
   assert.equal(v.gallery!.seat, 1);
-  assert.equal(v.gallery!.heading, 'Choose the deck for AI seat Seat 1');
+  assert.equal(v.gallery!.heading, 'Choose the class for AI seat Seat 1');
+  assert.deepEqual(v.gallery!.classes.filter(c => c.picked).map(c => c.id), ['brute']);
   assert.deepEqual(v.gallery!.decks.filter(d => d.picked).map(d => d.id), ['enemy_starter']);
   assert.deepEqual(v.seats.map(s => [s.selectable, s.selected]), [[true, false], [true, true]]);
   // Back to your own seat.
@@ -234,8 +254,8 @@ test('room_states during battle_over update the stored lobby silently; Return sh
   const back = run(still, { type: 'return_to_lobby' });
   assert.equal(back.screen, 'lobby');
   const v = view(back);
-  assert.equal(v.seats[1]!.deckName, 'Starter');
-  assert.deepEqual(v.resultStrip, { outcome: 'Victory', tone: 'win', detail: '4 turns. Same seats — change decks or ready up for a rematch.' });
+  assert.deepEqual([v.seats[1]!.className, v.seats[1]!.deckName], ['Hero', null]);
+  assert.deepEqual(v.resultStrip, { outcome: 'Victory', tone: 'win', detail: '4 turns. Same seats — change classes or decks, or ready up for a rematch.' });
   assert.equal(view(run(back, { type: 'dismiss_result' })).resultStrip, null);
 });
 

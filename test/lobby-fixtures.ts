@@ -7,7 +7,8 @@ import { RoomRuntime, type RoomRuntimeOptions, type RoomSocket } from '../src/se
 import { fixtureCatalog } from './content-fixture.js';
 import type { OwnershipSignal } from '../src/server/player-sessions.js';
 import type { RoomListEntry, RoomStateMsg, ServerMsg } from '../src/net/protocol.js';
-import type { Mode } from '../src/rules/types.js';
+import type { BattleState, CardDefinition, Mode } from '../src/rules/types.js';
+import { BattleSession } from '../src/session/battle-session.js';
 
 export const catalog = fixtureCatalog;
 
@@ -116,4 +117,19 @@ export function readyAndStart(runtime: RoomRuntime, host: FakeSocket, ...others:
 /** The last error message text a socket received. */
 export function lastError(socket: FakeSocket): string {
   return socket.last('error').message;
+}
+
+/** A pvp battle one attack from over: combatant 1 has 3 hp and combatant 0 holds a lethal attack. */
+export function oneHitFromVictory(): BattleSession {
+  const attack = { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] } as CardDefinition;
+  const combatant = (i: number, hp: number): BattleState['combatants'][number] => ({
+    id: `c${i}`, name: `C${i}`, team: i, controller: 'human', classId: 'test', handDraw: 4, alive: true,
+    hp, maxHp: 40, energy: 3, maxEnergy: 3, block: 0,
+    deck: ['attack'], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false
+  });
+  const state: BattleState = {
+    phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
+    synergySlots: [null, null], combatants: [combatant(0, 40), combatant(1, 3)]
+  };
+  return new BattleSession(state, new Map([['attack', attack]]));
 }

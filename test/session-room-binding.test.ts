@@ -4,26 +4,9 @@
 // release mid-battle abandons it. Wire messages only.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BattleSession } from '../src/session/battle-session.js';
-import type { BattleState, CardDefinition } from '../src/rules/types.js';
-import { createRoom, FakeSocket, joinRoom, lobbyRuntime, player, readyAndStart } from './lobby-fixtures.js';
+import { createRoom, FakeSocket, joinRoom, lobbyRuntime, oneHitFromVictory, player, readyAndStart } from './lobby-fixtures.js';
 
 const WINDOW = 5 * 60 * 1000;
-
-/** A pvp battle one attack from over: combatant 1 has 3 hp and combatant 0 holds a lethal attack. */
-function oneHitFromVictory(): BattleSession {
-  const attack: CardDefinition = { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] } as CardDefinition;
-  const combatant = (i: number, hp: number): BattleState['combatants'][number] => ({
-    id: `c${i}`, name: `C${i}`, team: i, controller: 'human', classId: 'test', handDraw: 4, alive: true,
-    hp, maxHp: 40, energy: 3, maxEnergy: 3, block: 0,
-    deck: ['attack'], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false
-  });
-  const state: BattleState = {
-    phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
-    synergySlots: [null, null], combatants: [combatant(0, 40), combatant(1, 3)]
-  };
-  return new BattleSession(state, new Map([['attack', attack]]));
-}
 
 function pvpBattle(options: Parameters<typeof lobbyRuntime>[0] = {}) {
   const harness = lobbyRuntime(options);
@@ -49,7 +32,7 @@ test('a disconnect in the lobby holds the seat; resume re-seats the new socket w
   runtime.handleMessage(reloaded, { t: 'session_resume', credential: guest.credential });
   assert.equal(reloaded.room.you, 1);
   // Seat, deck, and ready survive the drop; everyone sees the seat connected again.
-  assert.deepEqual(host.socket.room.seats[1], { index: 1, name: 'Pyre', team: 0, controller: 'human', occupant: { displayName: 'Bo', connected: true }, deckId: 'coop_skirmish', ready: true, added: false });
+  assert.deepEqual(host.socket.room.seats[1], { index: 1, name: 'Pyre', team: 0, controller: 'human', occupant: { displayName: 'Bo', connected: true }, classId: 'skirmisher', deckId: 'coop_skirmish', ready: true, added: false });
   assert.equal(reloaded.of('room_list').length, 0);
   assert.equal(reloaded.of('update').length, 0);
 });

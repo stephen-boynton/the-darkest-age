@@ -11,6 +11,8 @@
  */
 import type { LastResult, RoomListEntry, RoomStateMsg, ServerMsg } from '../net/protocol.js';
 import type { CanonicalDeck } from '../content/catalog.js';
+import { classImageUrl } from '../content/art.js';
+import { classPlaceholder, energyNameOf, type CanonicalClass, type ClassType } from '../content/classes.js';
 
 export type LobbyScreen = 'naming' | 'connecting' | 'reconnecting' | 'browsing' | 'lobby' | 'battle' | 'battle_over';
 
@@ -186,7 +188,9 @@ export interface SeatChip {
   open: boolean;
   /** False only for an occupant whose connection dropped. */
   connected: boolean;
-  deckName: string;
+  className: string;
+  /** The seat's deck, shown only when it overrides the class's default deck. */
+  deckName: string | null;
   /** Ready state of a seated human; null for AI and open seats. */
   ready: boolean | null;
   /** Whether clicking it points the gallery at it. */
@@ -196,12 +200,28 @@ export interface SeatChip {
   removable: boolean;
 }
 
+export interface GalleryClass {
+  id: string;
+  name: string;
+  description: string;
+  classType: ClassType;
+  /** HP, energy (under its flavor name), hand draw, and the signed initiative bonus. */
+  stats: string[];
+  /** The large image, or null when none is served: the placeholder shows without a request. */
+  largeImageUrl: string | null;
+  /** What shows when there is no image, or it fails to load. */
+  placeholder: { initials: string; tint: string };
+  picked: boolean;
+}
+
 export interface GalleryDeck {
   id: string;
   name: string;
   description: string;
   cardCount: number;
   picked: boolean;
+  /** The picked class's default deck. */
+  isDefault: boolean;
 }
 
 export interface LobbyView {
@@ -212,7 +232,7 @@ export interface LobbyView {
   rail: { rooms: RailRoom[]; canCreate: boolean };
   roomTitle: string | null;
   seats: SeatChip[];
-  gallery: { seat: number; heading: string; decks: GalleryDeck[] } | null;
+  gallery: { seat: number; heading: string; classes: GalleryClass[]; deckHeading: string; decks: GalleryDeck[] } | null;
   readyButton: { label: 'Ready' | 'Unready'; ready: boolean } | null;
   start: { visible: boolean; enabled: boolean };
   /** The Host's control for adding an AI enemy seat. */
@@ -226,9 +246,13 @@ export interface LobbyView {
   banner: EndBannerView | null;
 }
 
-type DeckCatalog = ReadonlyMap<string, CanonicalDeck>;
+/** The bundled content the lobby shows: every class and deck, in file order. */
+export interface LobbyContent {
+  decks: ReadonlyMap<string, CanonicalDeck>;
+  classes: ReadonlyMap<string, CanonicalClass>;
+}
 
-export function projectLobbyView(state: LobbyFlowState, decks: DeckCatalog): LobbyView {
+export function projectLobbyView(state: LobbyFlowState, content: LobbyContent): LobbyView {
   const seated = SEATED.has(state.screen) || (state.screen === 'reconnecting' && state.beforeDrop !== null && SEATED.has(state.beforeDrop));
   const room = seated ? state.room : null;
   const inert = state.screen === 'naming' || state.screen === 'connecting' || state.screen === 'reconnecting';
@@ -245,8 +269,8 @@ export function projectLobbyView(state: LobbyFlowState, decks: DeckCatalog): Lob
       canCreate: !inert && room === null
     },
     roomTitle: room ? `${MODE_LABELS[room.mode]} room` : null,
-    seats: room && state.screen !== 'battle' ? seatChips(state, room, decks) : [],
-    gallery: room && state.screen === 'lobby' ? gallery(state, room, decks) : null,
+    seats: room && state.screen !== 'battle' ? seatChips(state, room, content) : [],
+    gallery: room && state.screen === 'lobby' ? gallery(state, room, content) : null,
     readyButton: room && state.screen === 'lobby' ? readyButton(room) : null,
     start: startButton(state, room),
     addEnemy: { visible: room !== null && state.screen === 'lobby' && isHost(room) },
@@ -301,12 +325,13 @@ function editedSeat(state: LobbyFlowState, room: RoomStateMsg): number {
   return state.gallerySeat ?? room.you;
 }
 
-function seatChips(state: LobbyFlowState, room: RoomStateMsg, decks: DeckCatalog): SeatChip[] {
+function seatChips(state: LobbyFlowState, room: RoomStateMsg, { decks, classes }: LobbyContent): SeatChip[] {
   const edited = editedSeat(state, room);
   const lobby = state.screen === 'lobby';
   return room.seats.map(seat => {
     const isAi = seat.controller === 'ai';
     const selectable = lobby && (seat.index === room.you || (isAi && isHost(room)));
+    const klass = classes.get(seat.classId);
     return {
       index: seat.index,
       label: isAi ? seat.name : seat.occupant?.displayName ?? 'Open',
@@ -315,7 +340,8 @@ function seatChips(state: LobbyFlowState, room: RoomStateMsg, decks: DeckCatalog
       isYou: seat.index === room.you,
       open: !isAi && !seat.occupant,
       connected: seat.occupant?.connected ?? true,
-      deckName: decks.get(seat.deckId)?.name ?? seat.deckId,
+      className: klass?.name ?? seat.classId,
+      deckName: seat.deckId === klass?.defaultDeck ? null : decks.get(seat.deckId)?.name ?? seat.deckId,
       ready: !isAi && seat.occupant ? seat.ready : null,
       selectable,
       selected: lobby && seat.index === edited,
@@ -324,16 +350,30 @@ function seatChips(state: LobbyFlowState, room: RoomStateMsg, decks: DeckCatalog
   });
 }
 
-function gallery(state: LobbyFlowState, room: RoomStateMsg, decks: DeckCatalog): LobbyView['gallery'] {
+function gallery(state: LobbyFlowState, room: RoomStateMsg, { decks, classes }: LobbyContent): LobbyView['gallery'] {
   const seatIndex = editedSeat(state, room);
   const seat = room.seats[seatIndex]!;
+  const defaultDeck = classes.get(seat.classId)?.defaultDeck;
   return {
     seat: seatIndex,
-    heading: seatIndex === room.you ? 'Choose your deck' : `Choose the deck for AI seat ${seat.name}`,
+    heading: seatIndex === room.you ? 'Choose your class' : `Choose the class for AI seat ${seat.name}`,
+    classes: [...classes].map(([id, klass]) => ({
+      id, name: klass.name, description: klass.description, classType: klass.classType,
+      stats: [`HP ${klass.maxHp}`, `${energyNameOf(klass)} ${klass.energy}`, `Draw ${klass.handDraw}`, `Initiative ${signed(klass.initiativeBonus)}`],
+      largeImageUrl: classImageUrl(klass.largeImage),
+      placeholder: classPlaceholder({ id, name: klass.name }),
+      picked: id === seat.classId
+    })),
+    deckHeading: 'Deck override (the class default is marked)',
     decks: [...decks].map(([id, deck]) => ({
-      id, name: deck.name, description: deck.description, cardCount: deck.cards.length, picked: id === seat.deckId
+      id, name: deck.name, description: deck.description, cardCount: deck.cards.length, picked: id === seat.deckId, isDefault: id === defaultDeck
     }))
   };
+}
+
+/** "+2", "+0", "-1". */
+function signed(value: number): string {
+  return value < 0 ? String(value) : `+${value}`;
 }
 
 function readyButton(room: RoomStateMsg): LobbyView['readyButton'] {
@@ -376,7 +416,7 @@ function banner(state: LobbyFlowState): LobbyView['banner'] {
 function resultStrip(state: LobbyFlowState): LobbyView['resultStrip'] {
   const result = outcome(state);
   if (!result) return null;
-  const hint = 'Same seats — change decks or ready up for a rematch.';
+  const hint = 'Same seats — change classes or decks, or ready up for a rematch.';
   if (result.tone === 'abandoned') return { outcome: 'Battle abandoned', tone: 'abandoned', detail: `A player left. ${hint}` };
   return { outcome: result.title, tone: result.tone, detail: `${turns(state)}. ${hint}` };
 }
