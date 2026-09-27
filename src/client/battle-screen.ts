@@ -18,6 +18,7 @@
 import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
+import type { CanonicalClass } from '../content/classes.js';
 import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, sameDropTarget, selectCardToPlay, setHoveredCard, setSelectedCard, snapAimTarget, startCardDrag, validDropTargets, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
 
 /**
@@ -122,6 +123,8 @@ export interface BattleScreenOptions {
 	stage: BattleStage;
 	/** Shared canonical content, used for card names, costs, and summaries. */
 	cards: ReadonlyMap<string, CardDefinition>;
+	/** Shared canonical classes, for each panel's class presentation. */
+	classes: ReadonlyMap<string, CanonicalClass>;
 	/** The single exit for player intents; ignored while animation-locked. */
 	onIntent: (intent: Intent) => void;
 	/** The Leave button was clicked; the caller confirms and leaves. */
@@ -152,7 +155,7 @@ export interface BattleScreen {
 const EVENT_LOG_LIMIT = 50;
 
 export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
-	const { stage, cards, onIntent } = options;
+	const { stage, cards, classes, onIntent } = options;
 
 	// --- mutable screen state ---
 
@@ -242,7 +245,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		seat = seatIndex;
 		// A new hand invalidates hover and selection indices.
 		handInteraction = NO_HAND_INTERACTION;
-		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, cards, validActions, handInteraction });
+		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, cards, classes, validActions, handInteraction });
 		current = { view, validActions, model };
 		targeting = NOT_TARGETING;
 

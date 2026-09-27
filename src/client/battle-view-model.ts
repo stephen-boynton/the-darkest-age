@@ -13,6 +13,8 @@
 import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Effect, Intent, RejectReason, StagingCondition, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
+import { classImageUrl } from '../content/art.js';
+import { classPlaceholder, energyNameOf, type CanonicalClass } from '../content/classes.js';
 
 type PlayCardIntent = Extract<Intent, { kind: 'PLAY_CARD' }>;
 
@@ -54,6 +56,14 @@ export interface CombatantPanel {
 	name: string;
 	/** Whether this combatant is this seat. */
 	isOwn: boolean;
+	/** The class it plays as, resolved by `classId` from bundled content; the raw id when unknown. */
+	className: string;
+	/** The class's energy name ("Energy" when it has none). */
+	energyName: string;
+	/** The class's small image, or null when none is served: the placeholder shows without a request. */
+	smallImageUrl: string | null;
+	/** What the medallion shows when there is no image, or it fails to load. */
+	placeholder: { initials: string; tint: string };
 	hp: number;
 	maxHp: number;
 	block: number;
@@ -149,6 +159,8 @@ export interface BattleViewModelInput {
 	lastPlayedCards: LastPlayedCards;
 	/** Catalog for synergy and hand card names, costs, and expiry offsets. */
 	cards: ReadonlyMap<string, CardDefinition>;
+	/** Classes, for each panel's class name, energy name, and image. */
+	classes: ReadonlyMap<string, CanonicalClass>;
 	/** The server's per-card valid actions for this seat's hand. */
 	validActions: readonly ValidAction[];
 	/** Tracked via `setHoveredCard` / `setSelectedCard`. */
@@ -172,7 +184,7 @@ export interface BattleViewModel {
 export function computeBattleViewModel(input: BattleViewModelInput): BattleViewModel {
 	return {
 		turn: computeTurnState(input.view, input.seat, input.turnMsRemaining),
-		panels: computeCombatantPanels(input.view, input.seat),
+		panels: computeCombatantPanels(input.view, input.seat, input.classes),
 		synergySlots: computeSynergySlots(input.view, input.cards),
 		lastPlayedCards: input.lastPlayedCards,
 		centerPlay: computeCenterPlaySlots(input.view, input.lastPlayedCards, input.cards),
@@ -199,19 +211,26 @@ export function computeTurnState(view: BattleView, seat: number, turnMsRemaining
  * Panel data for every living combatant, split by team: the seat's own team
  * (itself plus any coop ally) goes to the own-status cluster, everyone else to
  * the enemy row. A seat with no combatant has no team, so all are enemies.
+ * Each panel resolves its class by the opaque `classId`.
  */
-export function computeCombatantPanels(view: BattleView, seat: number): CombatantPanel[] {
+export function computeCombatantPanels(view: BattleView, seat: number, classes: ReadonlyMap<string, CanonicalClass>): CombatantPanel[] {
 	const ownTeam = view.combatants[seat]?.team ?? -1;
 	const nextSlot: Record<PanelRegionKind, number> = { 'enemy-row': 0, 'own-cluster': 0 };
 	const panels: CombatantPanel[] = [];
 	view.combatants.forEach((combatant, index) => {
 		if (!combatant.alive) return;
 		const kind: PanelRegionKind = combatant.team === ownTeam ? 'own-cluster' : 'enemy-row';
+		const klass = classes.get(combatant.classId);
+		const className = klass?.name ?? combatant.classId;
 		panels.push({
 			index,
 			id: combatant.id,
 			name: combatant.name,
 			isOwn: index === seat,
+			className,
+			energyName: klass ? energyNameOf(klass) : 'Energy',
+			smallImageUrl: classImageUrl(klass?.smallImage),
+			placeholder: classPlaceholder({ id: combatant.classId, name: className }),
 			hp: combatant.hp,
 			maxHp: combatant.maxHp,
 			block: combatant.block,

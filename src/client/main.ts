@@ -41,6 +41,7 @@ const stage = createKonvaBattleStage(stageContainer, window);
 const screen = createBattleScreen({
   stage,
   cards,
+  classes: catalog.classes,
   onIntent: intent => { connection.submitIntent(intent); },
   onLeave: () => {
     if (!window.confirm(LEAVE_CONFIRM)) return;

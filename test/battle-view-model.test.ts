@@ -8,7 +8,8 @@ import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, compute
 import type { BattleView } from '../src/session/battle-session.js';
 import type { CardDefinition, ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
-import { cards, catalog, combatant, makeView, viewWithHand } from './battle-view-fixtures.js';
+import { cards, catalog, classes, combatant, makeView, viewWithHand } from './battle-view-fixtures.js';
+import { classPlaceholder, type CanonicalClass } from '../src/content/classes.js';
 
 // --- turn header ---
 
@@ -42,9 +43,10 @@ test('combatant panels carry name, hp, block, energy, statuses, and deck/discard
 			combatant({ id: 'goblin', name: 'Goblin', team: 1, hp: 15, deckCount: 8, discard: ['x'] })
 		]
 	});
-	const [hero, goblin] = computeCombatantPanels(view, 0);
+	const [hero, goblin] = computeCombatantPanels(view, 0, classes);
 	assert.deepEqual(hero, {
 		index: 0, id: 'hero', name: 'Hero', isOwn: true,
+		className: 'Starter', energyName: 'Energy', smallImageUrl: null, placeholder: classPlaceholder({ id: 'starter', name: 'Starter' }),
 		hp: 22, maxHp: 30, block: 4, energy: 2, maxEnergy: 3,
 		statuses: [{ name: 'poison', amount: 3 }],
 		deckCount: 7, discardCount: 2,
@@ -56,11 +58,29 @@ test('combatant panels carry name, hp, block, energy, statuses, and deck/discard
 	assert.deepEqual(goblin!.statuses, []);
 });
 
+test('a panel resolves its class by classId: name, energy name, small image URL, and placeholder', () => {
+	const flavoured = new Map<string, CanonicalClass>([
+		['brute', { name: 'Brute', description: 'd', classType: 'enemy', maxHp: 60, energy: 2, energyName: 'Rage', handDraw: 3, initiativeBonus: 0, defaultDeck: 'x', smallImage: 'Attack_Card_1_emblem_text_panel.png' }],
+		['shade', { name: 'Shade', description: 'd', classType: 'enemy', maxHp: 60, energy: 2, handDraw: 3, initiativeBonus: 0, defaultDeck: 'x', smallImage: 'shade_small.png' }]
+	]);
+	const view = makeView(0, { combatants: [
+		combatant({ id: 'hero', name: 'Hero', classId: 'brute' }),
+		combatant({ id: 'orc', name: 'Orc', team: 1, classId: 'shade' }),
+		combatant({ id: 'imp', name: 'Imp', team: 1, classId: 'gone' })
+	] });
+	const pick = ({ className, energyName, smallImageUrl, placeholder }: ReturnType<typeof computeCombatantPanels>[number]) => ({ className, energyName, smallImageUrl, placeholder });
+	assert.deepEqual(computeCombatantPanels(view, 0, flavoured).map(pick), [
+		{ className: 'Brute', energyName: 'Rage', smallImageUrl: '/art/base_cards/cut/Attack_Card_1_emblem_text_panel.png', placeholder: classPlaceholder({ id: 'brute', name: 'Brute' }) },
+		{ className: 'Shade', energyName: 'Energy', smallImageUrl: null, placeholder: classPlaceholder({ id: 'shade', name: 'Shade' }) },
+		{ className: 'gone', energyName: 'Energy', smallImageUrl: null, placeholder: classPlaceholder({ id: 'gone', name: 'gone' }) }
+	]);
+});
+
 test('the local seat is distinguished from every other combatant', () => {
-	const [hero, goblin] = computeCombatantPanels(makeView(0), 0);
+	const [hero, goblin] = computeCombatantPanels(makeView(0), 0, classes);
 	assert.equal(hero!.isOwn, true);
 	assert.equal(goblin!.isOwn, false);
-	const [heroFromSeat1, goblinFromSeat1] = computeCombatantPanels(makeView(1), 1);
+	const [heroFromSeat1, goblinFromSeat1] = computeCombatantPanels(makeView(1), 1, classes);
 	assert.equal(heroFromSeat1!.isOwn, false);
 	assert.equal(goblinFromSeat1!.isOwn, true);
 });
@@ -74,7 +94,7 @@ test('enemies fill the enemy row and the own team fills the own-status cluster, 
 			combatant({ id: 'ally', name: 'Ally', team: 0 })
 		]
 	});
-	const regions = computeCombatantPanels(view, 1).map(panel => [panel.id, panel.region]);
+	const regions = computeCombatantPanels(view, 1, classes).map(panel => [panel.id, panel.region]);
 	assert.deepEqual(regions, [
 		['orc', { kind: 'enemy-row', slot: 0 }],
 		['hero', { kind: 'own-cluster', slot: 0 }],
@@ -91,20 +111,20 @@ test('dead combatants get no panel and take no region slot', () => {
 			combatant({ id: 'orc', name: 'Orc', team: 1 })
 		]
 	});
-	const panels = computeCombatantPanels(view, 0);
+	const panels = computeCombatantPanels(view, 0, classes);
 	assert.deepEqual(panels.map(panel => panel.id), ['hero', 'orc']);
 	assert.deepEqual(panels[1]!.region, { kind: 'enemy-row', slot: 0 });
 });
 
 test('a seat with no combatant sees every living combatant in the enemy row', () => {
-	const panels = computeCombatantPanels(makeView(0), 5);
+	const panels = computeCombatantPanels(makeView(0), 5, classes);
 	assert.deepEqual(panels.map(panel => panel.region.kind), ['enemy-row', 'enemy-row']);
 	assert.ok(panels.every(panel => !panel.isOwn));
 });
 
 test('the screen view-model carries the combatant panels for the committed seat', () => {
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, validActions: [], handInteraction: NO_HAND_INTERACTION });
-	assert.deepEqual(model.panels, computeCombatantPanels(makeView(0), 0));
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
+	assert.deepEqual(model.panels, computeCombatantPanels(makeView(0), 0, classes));
 });
 
 // --- center play area: last played card per combatant ---
@@ -162,24 +182,24 @@ function damage(targetIndex: number, amount: number, blocked: number) {
 const blockedGoblinView = makeView(0, { combatants: [makeView(0).combatants[0]!, combatant({ id: 'goblin', name: 'Goblin', team: 1, controller: 'ai', hp: 20, block: 4 })] });
 
 test('played damage lowers its target panel\'s HP by the amount and block by the block consumed', () => {
-	const panels = applyPlayedEventToPanels(computeCombatantPanels(blockedGoblinView, 0), played(damage(1, 5, 3)));
+	const panels = applyPlayedEventToPanels(computeCombatantPanels(blockedGoblinView, 0, classes), played(damage(1, 5, 3)));
 	assert.deepEqual(panels.map(panel => [panel.index, panel.hp, panel.block]), [[0, 30, 0], [1, 15, 1]]);
 });
 
 test('played damage clamps HP and block at 0', () => {
-	const panels = applyPlayedEventToPanels(computeCombatantPanels(blockedGoblinView, 0), played(damage(1, 25, 9)));
-	assert.deepEqual(panels.find(panel => panel.index === 1), { ...computeCombatantPanels(blockedGoblinView, 0)[1]!, hp: 0, block: 0 });
+	const panels = applyPlayedEventToPanels(computeCombatantPanels(blockedGoblinView, 0, classes), played(damage(1, 25, 9)));
+	assert.deepEqual(panels.find(panel => panel.index === 1), { ...computeCombatantPanels(blockedGoblinView, 0, classes)[1]!, hp: 0, block: 0 });
 });
 
 test('played damage does not mutate the prior panels', () => {
-	const before = computeCombatantPanels(blockedGoblinView, 0);
+	const before = computeCombatantPanels(blockedGoblinView, 0, classes);
 	applyPlayedEventToPanels(before, played(damage(1, 5, 3)));
-	assert.deepEqual(before, computeCombatantPanels(blockedGoblinView, 0));
+	assert.deepEqual(before, computeCombatantPanels(blockedGoblinView, 0, classes));
 });
 
 test('events other than damage, or damage to a combatant with no panel, return the same panels', () => {
 	const goblinDead = makeView(0, { combatants: [makeView(0).combatants[0]!, combatant({ id: 'goblin', name: 'Goblin', team: 1, alive: false })] });
-	const panels = computeCombatantPanels(goblinDead, 0);
+	const panels = computeCombatantPanels(goblinDead, 0, classes);
 	for (const event of [
 		cardPlayed(0, 'strike'),
 		{ type: 'BlockGained', targetId: 'hero', amount: 4 },
@@ -195,7 +215,7 @@ test('events other than damage, or damage to a combatant with no panel, return t
 
 test('the screen view-model carries the last played card per combatant', () => {
 	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, 'strike')));
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards, validActions: [], handInteraction: NO_HAND_INTERACTION });
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.lastPlayedCards, { 1: 'strike' });
 });
 
@@ -232,7 +252,7 @@ test('dead combatants keep their center play slot', () => {
 
 test('the screen view-model carries the center play slots', () => {
 	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, catalog.cards[0]!.id)));
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards, validActions: [], handInteraction: NO_HAND_INTERACTION });
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.centerPlay, computeCenterPlaySlots(makeView(0), lastPlayedCards, cards));
 });
 
@@ -264,7 +284,7 @@ test('a synergy slot with an unknown owner or card falls back to placeholders an
 
 test('the screen view-model carries the synergy strip', () => {
 	const view = makeView(0, { synergySlots: [{ cardId: 'ember', ownerIndex: 1, colour: 'red', stagedTurn: 1 }, null] });
-	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, validActions: [], handInteraction: NO_HAND_INTERACTION });
+	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.synergySlots, computeSynergySlots(view, cards));
 });
 
@@ -386,7 +406,7 @@ test('hover and selection transitions do not mutate the prior interaction state'
 test('the screen view-model carries the hand cards', () => {
 	const view = viewWithHand(['ember']);
 	const validActions: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] }];
-	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, validActions, handInteraction: NO_HAND_INTERACTION });
+	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, classes, validActions, handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.hand, handCards(view, validActions));
 });
 
@@ -542,7 +562,7 @@ test('end turn is unavailable once the battle is over', () => {
 // --- event feedback ---
 
 function effectsFor(event: unknown, view: BattleView = makeView(0)): VisualEffectRequest[] {
-	return computeVisualEffects({ event, index: 1, batchIndex: 3 }, computeCombatantPanels(view, 0));
+	return computeVisualEffects({ event, index: 1, batchIndex: 3 }, computeCombatantPanels(view, 0, classes));
 }
 
 const heroTarget = { index: 0, region: { kind: 'own-cluster', slot: 0 } } as const;

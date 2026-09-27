@@ -6,10 +6,11 @@ import type { BattleView, PublicCombatantView, OwnCombatantView } from '../src/s
 
 export const catalog = fixtureCatalog;
 export const cards = new Map(catalog.cards.map(card => [card.id, card]));
+export const classes = catalog.classes;
 
 export function combatant(overrides: Partial<PublicCombatantView> & { id: string; name: string }): PublicCombatantView {
 	return {
-		team: 0, controller: 'human', alive: true,
+		team: 0, controller: 'human', alive: true, classId: 'starter',
 		hp: 30, maxHp: 30, energy: 3, maxEnergy: 3, block: 0,
 		hand: null, deckCount: 10, handCount: 5, discard: [], exhaust: [],
 		statuses: {}, defended: false, defendedLastTurn: false,

@@ -50,10 +50,19 @@ const FLOAT_SECONDS = 0.5;
 const REACTION_FLASH_OPACITY = 0.35;
 const REACTION_SECONDS = 0.3;
 const REACTION_SHAKE = 8;
-/** How long a changed HP or energy bar takes to slide its fill to the new value. */
+/** How long a changed HP bar takes to slide its fill to the new value. */
 const BAR_SECONDS = 0.4;
-/** HP and energy bars sit between their numeric values and the block count on the panel. */
-const BAR = { x: 112, width: 100, height: 10, track: '#2a2a36', hp: '#c0392b', energy: '#2980b9' };
+/** The HP bar runs the panel's full width, under the HP and block counts. */
+const BAR = { x: 12, y: 76, height: 10, track: '#2a2a36', hp: '#c0392b' };
+/** One energy pip per max energy, filled up to the current energy, after the energy name. */
+const PIP = { y: 99, radius: 8, spacing: 22, gap: 12, fill: '#2980b9', stroke: '#111' };
+/**
+ * The class medallion overhangs the panel's top-left corner. It rises only as
+ * far as the header's bottom edge, so it never covers the turn header.
+ */
+const MEDALLION = { x: -8, y: REGIONS.header.y + REGIONS.header.height - REGIONS.enemyRow.y, size: 60, stroke: '#111' };
+/** Where the title block starts, clear of the medallion. */
+const TITLE_X = 62;
 /** How far the card being played rises out of the hand. */
 const SELECTED_LIFT = 14;
 const HAND_ROW_WIDTH = HAND_CARD_WIDTH - 12;
@@ -138,11 +147,12 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	win.addEventListener('resize', fit);
 
 	const cardArt = createCardArtNodes();
+	const medallions = createMedallionNodes();
 	let handInput: HandInput = NO_HAND_INPUT;
 
 	/** The drawn panel group per combatant index, where its floats attach. */
 	let panelGroups = new Map<number, Konva.Group>();
-	/** The HP and energy each panel's bars last showed, by combatant id, so a change tweens from there. */
+	/** The HP each panel's bar last showed, by combatant id, so a change tweens from there. */
 	let drawnBars = new Map<string, PanelBars>();
 
 	/** The hand as last drawn, redrawn once a dragged card settles. */
@@ -170,7 +180,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		const previousBars = drawnBars;
 		drawnBars = new Map();
 		for (const panel of shown) {
-			const { group, fills } = panelNode(panel, slotCounts[panel.region.kind], previousBars.get(panel.id));
+			const { group, fills } = panelNode(panel, slotCounts[panel.region.kind], previousBars.get(panel.id), medallions);
 			panelGroups.set(panel.index, group);
 			drawnBars.set(panel.id, panelBars(panel));
 			(panel.region.kind === 'enemy-row' ? enemyRow : ownCluster).add(group);
@@ -482,21 +492,19 @@ function buttonNode(container: HTMLDivElement, rect: Rect, label: string, fontSi
 	return group;
 }
 
-/** The values a panel's bars show. */
+/** The values a panel's HP bar shows. */
 interface PanelBars {
 	hp: number;
 	maxHp: number;
-	energy: number;
-	maxEnergy: number;
 }
 
 function panelBars(panel: CombatantPanel): PanelBars {
-	return { hp: panel.hp, maxHp: panel.maxHp, energy: panel.energy, maxEnergy: panel.maxEnergy };
+	return { hp: panel.hp, maxHp: panel.maxHp };
 }
 
-/** A bar's fill width for `value` out of `max`, clamped to the bar. */
-function barFillWidth(value: number, max: number): number {
-	return max > 0 ? BAR.width * Math.min(1, Math.max(0, value / max)) : 0;
+/** A bar's fill width for `value` out of `max`, clamped to a bar `width` wide. */
+function barFillWidth(width: number, value: number, max: number): number {
+	return max > 0 ? width * Math.min(1, Math.max(0, value / max)) : 0;
 }
 
 /** A bar fill as drawn, and the width it should end at. */
@@ -506,11 +514,13 @@ interface BarFill {
 }
 
 /**
- * A combatant's panel. Its HP and energy bar fills draw at the `previous`
- * values, if any, for the caller to tween to their current width; with no
- * previous values they draw at their current width.
+ * A combatant's panel: its class medallion over the top-left corner, the seat
+ * name with the class name beneath, HP and block over a full-width HP bar,
+ * energy as pips under the class's energy name, statuses, and the pile
+ * counts. The HP fill draws at the `previous` value, if any, for the caller
+ * to tween to its current width; with none it draws at its current width.
  */
-function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars | undefined): { group: Konva.Group; fills: BarFill[] } {
+function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars | undefined, medallions: MedallionNodes): { group: Konva.Group; fills: BarFill[] } {
 	const rect = panelRect(panel.region, slotCount);
 	const group = new Konva.Group({ name: 'panel', x: rect.x, y: rect.y, width: rect.width, height: rect.height });
 	group.setAttr('combatantIndex', panel.index);
@@ -524,26 +534,80 @@ function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars
 			fill: PANEL_FILL,
 			stroke: panel.isOwn ? GOLD : STROKE, strokeWidth: panel.isOwn ? 3 : 1
 		}),
-		text({ y: 12, text: `${panel.name}${panel.isOwn ? ' (you)' : ''}`, fontSize: 18, fontStyle: 'bold' }),
-		text({ y: 42, text: `HP ${panel.hp}/${panel.maxHp}` }),
-		text({ y: 43, x: BAR.x + BAR.width + 8, width: rect.width - 12 - (BAR.x + BAR.width + 8), text: `Block ${panel.block}`, fontSize: 14, align: 'right' }),
-		text({ y: 66, text: `Energy ${panel.energy}/${panel.maxEnergy}` }),
-		text({ y: 90, text: statuses === '' ? '' : `Status: ${statuses}`, fontSize: 14, fill: MUTED, height: 34, ellipsis: true, wrap: 'word' }),
-		text({ y: rect.height - 22, text: `deck ${panel.deckCount} · discard ${panel.discardCount}`, fontSize: 12, fill: MUTED, align: 'right' })
+		medallions(panel, MEDALLION.x, MEDALLION.y, MEDALLION.size),
+		text({ x: TITLE_X, width: rect.width - TITLE_X - 12, y: 10, text: `${panel.name}${panel.isOwn ? ' (you)' : ''}`, fontSize: 18, fontStyle: 'bold', wrap: 'none', ellipsis: true }),
+		text({ x: TITLE_X, width: rect.width - TITLE_X - 12, y: 31, text: panel.className, fontSize: 13, fontStyle: 'italic', fill: GOLD, wrap: 'none', ellipsis: true }),
+		text({ y: 56, text: `HP ${panel.hp}/${panel.maxHp}`, fontSize: 14 }),
+		text({ y: 56, text: `Block ${panel.block}`, fontSize: 14, align: 'right' }),
+		text({ y: 118, text: statuses === '' ? '' : `Status: ${statuses}`, fontSize: 12, fill: MUTED, wrap: 'none', ellipsis: true }),
+		text({ y: rect.height - 20, text: `deck ${panel.deckCount} · discard ${panel.discardCount}`, fontSize: 12, fill: MUTED, align: 'right' })
 	);
+	// Sized to its text, so the pips start right after the energy name.
+	const energyLabel = new Konva.Text({ x: 12, y: 92, text: panel.energyName, fontFamily: FONT, fill: TEXT, fontSize: 14 });
+	group.add(energyLabel);
+	const pipsX = 12 + energyLabel.width() + PIP.gap + PIP.radius;
+	for (let i = 0; i < panel.maxEnergy; i++) {
+		group.add(new Konva.Circle({ x: pipsX + i * PIP.spacing, y: PIP.y, radius: PIP.radius, fill: i < panel.energy ? PIP.fill : BAR.track, stroke: PIP.stroke, strokeWidth: 1, listening: false }));
+	}
+	const barWidth = rect.width - 2 * BAR.x;
 	const from = previous ?? panelBars(panel);
-	const fills = [
-		barNode(group, 45, BAR.hp, barFillWidth(from.hp, from.maxHp), barFillWidth(panel.hp, panel.maxHp)),
-		barNode(group, 69, BAR.energy, barFillWidth(from.energy, from.maxEnergy), barFillWidth(panel.energy, panel.maxEnergy))
-	];
+	const fills = [barNode(group, barWidth, BAR.hp, barFillWidth(barWidth, from.hp, from.maxHp), barFillWidth(barWidth, panel.hp, panel.maxHp))];
 	return { group, fills };
 }
 
 /** Adds a bar's track and fill to a panel, the fill drawn at `fromWidth`. */
-function barNode(group: Konva.Group, y: number, colour: string, fromWidth: number, width: number): BarFill {
-	const fill = new Konva.Rect({ x: BAR.x, y, width: fromWidth, height: BAR.height, cornerRadius: 3, fill: colour, listening: false });
-	group.add(new Konva.Rect({ x: BAR.x, y, width: BAR.width, height: BAR.height, cornerRadius: 3, fill: BAR.track, listening: false }), fill);
+function barNode(group: Konva.Group, barWidth: number, colour: string, fromWidth: number, width: number): BarFill {
+	const fill = new Konva.Rect({ x: BAR.x, y: BAR.y, width: fromWidth, height: BAR.height, cornerRadius: 3, fill: colour, listening: false });
+	group.add(new Konva.Rect({ x: BAR.x, y: BAR.y, width: barWidth, height: BAR.height, cornerRadius: 3, fill: BAR.track, listening: false }), fill);
 	return { fill, width };
+}
+
+/** Builds a panel's class medallion at a position and diameter. */
+type MedallionNodes = (panel: CombatantPanel, x: number, y: number, size: number) => Konva.Group;
+
+/**
+ * Class medallions: a round small image, or the class placeholder (a tinted
+ * circle with its initials). The placeholder draws first; a served image
+ * replaces it once loaded, and a failed load leaves it in place, so the swap
+ * happens exactly once. Loads are shared per URL, so redraws never reload.
+ */
+function createMedallionNodes(): MedallionNodes {
+	const loads = new Map<string, Promise<HTMLImageElement | null>>();
+
+	function load(url: string): Promise<HTMLImageElement | null> {
+		let pending = loads.get(url);
+		if (!pending) {
+			pending = new Promise(resolve => {
+				const image = new Image();
+				image.onload = () => resolve(image);
+				image.onerror = () => resolve(null);
+				image.src = url;
+			});
+			loads.set(url, pending);
+		}
+		return pending;
+	}
+
+	return (panel, x, y, size) => {
+		const radius = size / 2;
+		const group = new Konva.Group({ x, y, listening: false });
+		group.add(
+			new Konva.Circle({ x: radius, y: radius, radius, fill: panel.placeholder.tint, stroke: MEDALLION.stroke, strokeWidth: 2 }),
+			new Konva.Text({ width: size, height: size, text: panel.placeholder.initials, fontFamily: FONT, fontSize: size * 0.36, fontStyle: 'bold', fill: 'rgba(255, 255, 255, 0.75)', align: 'center', verticalAlign: 'middle' })
+		);
+		if (panel.smallImageUrl === null) return group;
+		void load(panel.smallImageUrl).then(image => {
+			// The panel may have been redrawn (and this node destroyed) meanwhile.
+			const layer = group.getLayer();
+			if (!image || !layer) return;
+			const clipped = new Konva.Group({ clipFunc: context => { context.arc(radius, radius, radius, 0, Math.PI * 2, false); } });
+			clipped.add(new Konva.Image({ image, width: size, height: size }));
+			group.destroyChildren();
+			group.add(clipped, new Konva.Circle({ x: radius, y: radius, radius, stroke: MEDALLION.stroke, strokeWidth: 2 }));
+			layer.batchDraw();
+		});
+		return group;
+	};
 }
 
 /**

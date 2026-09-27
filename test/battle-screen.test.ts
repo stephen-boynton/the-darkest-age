@@ -16,7 +16,7 @@ import type { CenterPlaySlot, CombatantPanel, DropTarget, FloatEffect, HandCardS
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
 import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
-import { cards, catalog, combatant, makeView, ownHand, viewWithHand } from './battle-view-fixtures.js';
+import { cards, catalog, classes, combatant, makeView, ownHand, viewWithHand } from './battle-view-fixtures.js';
 
 /**
  * Records what the screen draws on the stage; `click`, `play`, `enter`,
@@ -116,7 +116,7 @@ function makeScreen(view: BattleView, validActions: ValidAction[] = []): Harness
 	const exits: string[] = [];
 	const stage = fakeStage();
 	const screen = createBattleScreen({
-		cards, stage,
+		cards, classes, stage,
 		onIntent: intent => intents.push(intent),
 		onLeave: () => exits.push('leave'),
 		onReturnToLobby: () => exits.push('return')
