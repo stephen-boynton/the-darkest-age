@@ -151,9 +151,11 @@ export function saveCanonicalDeck(
 
 /**
  * Removes a deck entry from the canonical decks.json. Operates on the same
- * canonical boundary as saving — there is no per-deck file to orphan.
+ * canonical boundary as saving — there is no per-deck file to orphan. With a
+ * `classFile`, a deck some class uses as its default deck can't go: every
+ * class's default deck must resolve.
  */
-export function deleteCanonicalDeck(deckFile: string, id: string): CanonicalDeckDeleteResult {
+export function deleteCanonicalDeck(deckFile: string, id: string, opts: { classFile?: string } = {}): CanonicalDeckDeleteResult {
 	if (!isValidId(id)) return { status: 'error', error: 'Missing or invalid id' };
 	let current: Record<string, CanonicalDeckEntry>;
 	try {
@@ -162,6 +164,17 @@ export function deleteCanonicalDeck(deckFile: string, id: string): CanonicalDeck
 		return { status: 'error', error: (e as Error).message };
 	}
 	if (!(id in current)) return { status: 'missing' };
+	if (opts.classFile && existsSync(opts.classFile)) {
+		try {
+			const classes = JSON.parse(readFileSync(opts.classFile, 'utf-8')) as Record<string, { defaultDeck?: unknown }>;
+			const users = Object.entries(classes).filter(([, klass]) => klass?.defaultDeck === id).map(([classId]) => classId);
+			if (users.length > 0) {
+				return { status: 'error', error: `Deck "${id}" is the default deck of class(es): ${users.join(', ')}; pick another default deck first` };
+			}
+		} catch {
+			// Unreadable class file: let the deletion proceed; the catalog fails fast at startup.
+		}
+	}
 	const next: Record<string, CanonicalDeckEntry> = { ...current };
 	delete next[id];
 	try {

@@ -12,6 +12,7 @@ import type { CanonicalClassEntry } from './types.js';
 import { hashText, serializeTabIndented } from './content-serialize.js';
 import { loadCanonicalDecks } from './canonical-deck-store.js';
 import { validateClass } from '../../../content/classes.js';
+import { ADDED_ENEMY_CLASS, modeSpecs } from '../../../content/modes.js';
 
 export interface CanonicalClassSnapshot {
 	classes: Record<string, CanonicalClassEntry>;
@@ -25,6 +26,19 @@ export interface CanonicalClassSaveOptions {
 	/** Expected hash of the file as the caller last saw it (stale detection). */
 	expectedHash?: string;
 }
+
+export type CanonicalClassDeleteResult =
+	| { status: 'deleted'; hash: string }
+	| { status: 'missing' }
+	| { status: 'error'; error: string };
+
+/** Who names classes in code: every mode's seats, and the class an added enemy plays as. */
+export interface ClassReferrers {
+	modeSpecs: Record<string, readonly { id: string; classId: string }[]>;
+	addedEnemyClass: string;
+}
+
+const SHIPPED_REFERRERS: ClassReferrers = { modeSpecs, addedEnemyClass: ADDED_ENEMY_CLASS };
 
 export function loadCanonicalClasses(file: string): CanonicalClassSnapshot {
 	const text = existsSync(file) ? readFileSync(file, 'utf-8') : '{}';
@@ -89,5 +103,36 @@ export function saveCanonicalClass(
 		return { status: 'saved', id: classId, hash: hashText(text) };
 	} catch (e) {
 		return { status: 'error', id: classId, error: (e as Error).message };
+	}
+}
+
+/**
+ * Removes a class from the canonical classes.json. A class that a mode seat
+ * or the added-enemy default names can't go: those references live in code
+ * (src/content/modes.ts) and must resolve, with no fallback class.
+ */
+export function deleteCanonicalClass(classFile: string, id: string, referrers: ClassReferrers = SHIPPED_REFERRERS): CanonicalClassDeleteResult {
+	if (!isValidId(id)) return { status: 'error', error: 'Missing or invalid id' };
+	let current: Record<string, CanonicalClassEntry>;
+	try {
+		current = loadCanonicalClasses(classFile).classes;
+	} catch (e) {
+		return { status: 'error', error: (e as Error).message };
+	}
+	if (!(id in current)) return { status: 'missing' };
+	const users = Object.entries(referrers.modeSpecs).flatMap(([mode, seats]) =>
+		seats.filter((seat) => seat.classId === id).map((seat) => `mode ${mode} (seat ${seat.id})`));
+	if (referrers.addedEnemyClass === id) users.push('the added-enemy default');
+	if (users.length > 0) {
+		return { status: 'error', error: `Class "${id}" is used by ${users.join(', ')}; change src/content/modes.ts first` };
+	}
+	const next: Record<string, CanonicalClassEntry> = { ...current };
+	delete next[id];
+	try {
+		const text = serializeTabIndented(next);
+		writeFileSync(classFile, text);
+		return { status: 'deleted', hash: hashText(text) };
+	} catch (e) {
+		return { status: 'error', error: (e as Error).message };
 	}
 }

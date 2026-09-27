@@ -33,6 +33,7 @@ beforeEach(() => {
 		if (init?.method === 'POST' && String(url).includes('delete-deck')) return respond(200, { status: 'deleted', hash: 'deck456' });
 		if (String(url).includes('/api/decks')) return respond(200, { decks: { starter: { name: 'Starter', description: 'Holy.', cards: ['holy_wrath'] } }, hash: 'deckhash' });
 		if (init?.method === 'POST' && String(url).includes('save-class')) return respond(200, { status: 'saved', id: 'x', hash: 'class456' });
+		if (init?.method === 'POST' && String(url).includes('delete-class')) return respond(400, { status: 'error', error: 'Class "warden" is used by mode pve (seat player); change src/content/modes.ts first' });
 		if (String(url).includes('/api/classes')) return respond(200, CLASSES_RESPONSE);
 		if (String(url).includes('/api/art-families')) return respond(200, []);
 		if (String(url).includes('/api/cards')) return respond(200, CARDS_RESPONSE);
@@ -159,5 +160,21 @@ describe('class authoring (Classes ticket 18)', () => {
 		expect(preview.textContent).toContain('not served: shows placeholder');
 		await fireEvent.input(screen.getByLabelText('Large image'), { target: { value: 'Attack_Card_1_emblem_text_panel.png' } });
 		expect(screen.getByTestId('class-largeImage-preview').querySelector('img')?.getAttribute('src')).toBe('/art/base_cards/cut/Attack_Card_1_emblem_text_panel.png');
+	});
+});
+
+describe('class and deck delete guards (Classes ticket 19)', () => {
+	it('a deck row shows which classes use it as their default deck', async () => {
+		render(App);
+		const row = await screen.findByTestId('edit-deck-starter');
+		await waitFor(() => expect(row.parentElement!.textContent).toContain('(starter · 1 cards · default for: Warden)'));
+	});
+
+	it('a refused class delete shows the server\'s reason in the status line', async () => {
+		vi.stubGlobal('confirm', vi.fn(() => true));
+		render(App);
+		await fireEvent.click(await screen.findByTestId('delete-class-warden'));
+		expect(confirm).toHaveBeenCalledWith("Delete class 'warden'? This removes it from classes.json and cannot be undone.");
+		expect((await screen.findByTestId('list-status')).textContent).toBe('Delete failed: Class "warden" is used by mode pve (seat player); change src/content/modes.ts first');
 	});
 });

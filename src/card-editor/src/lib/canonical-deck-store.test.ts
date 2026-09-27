@@ -2,7 +2,7 @@
 // decks.json on the same boundary the game's content catalog validates.
 // All tests run against OS temp directories; the real src/content/data
 // directory is never touched.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -149,5 +149,21 @@ describe('deleteCanonicalDeck', () => {
 
 	it('rejects invalid ids', () => {
 		expect(deleteCanonicalDeck(deckFile, '../escape')).toEqual({ status: 'error', error: 'Missing or invalid id' });
+	});
+});
+
+describe('the default-deck guard on deleting a deck', () => {
+	it('refuses a deck some class uses as its default deck, naming those classes, and writes nothing', () => {
+		const classFile = join(dir, 'classes.json');
+		const klass = (name: string, defaultDeck: string) => ({ name, description: 'd', classType: 'player', maxHp: 1, energy: 1, handDraw: 1, initiativeBonus: 0, defaultDeck });
+		writeFileSync(classFile, JSON.stringify({ warden: klass('Warden', 'starter'), pyrotechnik: klass('Pyrotechnik', 'starter'), brute: klass('Brute', 'other') }));
+		const before = readFileSync(deckFile, 'utf-8');
+		expect(deleteCanonicalDeck(deckFile, 'starter', { classFile })).toEqual({
+			status: 'error',
+			error: 'Deck "starter" is the default deck of class(es): warden, pyrotechnik; pick another default deck first',
+		});
+		expect(readFileSync(deckFile, 'utf-8')).toBe(before);
+		writeFileSync(classFile, JSON.stringify({ brute: klass('Brute', 'other') }));
+		expect(deleteCanonicalDeck(deckFile, 'starter', { classFile }).status).toBe('deleted');
 	});
 });

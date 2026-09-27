@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { loadCanonicalClasses, saveCanonicalClass } from './canonical-class-store';
+import { deleteCanonicalClass, loadCanonicalClasses, saveCanonicalClass } from './canonical-class-store';
 
 const wardenEntry = { name: 'Warden', description: 'Stands firm.', classType: 'player', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 0, defaultDeck: 'starter' };
 const brute = { id: 'brute', name: 'Brute', description: 'Hits hard.', classType: 'enemy', maxHp: 60, energy: 2, energyName: 'Rage', handDraw: 3, initiativeBonus: -1, defaultDeck: 'starter' };
@@ -86,5 +86,44 @@ describe('saveCanonicalClass', () => {
 		const result = saveCanonicalClass(classFile, brute, deckFile, { expectedHash: hash });
 		expect(result.status).toBe('conflict');
 		expect(saveCanonicalClass(classFile, brute, deckFile, { expectedHash: loadCanonicalClasses(classFile).hash }).status).toBe('saved');
+	});
+});
+
+describe('deleteCanonicalClass', () => {
+	const noReferrers = { modeSpecs: { pve: [], coop: [], pvp: [] }, addedEnemyClass: 'nobody' };
+
+	it('removes an unreferenced class and returns the new hash', () => {
+		saveCanonicalClass(classFile, brute, deckFile);
+		const result = deleteCanonicalClass(classFile, 'brute', noReferrers);
+		expect(result).toEqual({ status: 'deleted', hash: loadCanonicalClasses(classFile).hash });
+		expect(Object.keys(loadCanonicalClasses(classFile).classes)).toEqual(['warden']);
+	});
+
+	it('reports a missing class and an invalid id', () => {
+		expect(deleteCanonicalClass(classFile, 'ghost', noReferrers)).toEqual({ status: 'missing' });
+		expect(deleteCanonicalClass(classFile, '../x', noReferrers).status).toBe('error');
+	});
+
+	it('refuses a class a mode seat or the added-enemy default names, naming each referrer, and writes nothing', () => {
+		const before = readFileSync(classFile, 'utf-8');
+		const referrers = {
+			modeSpecs: {
+				pve: [{ id: 'player', classId: 'warden' }],
+				coop: [{ id: 'warden', classId: 'warden' }, { id: 'queen', classId: 'brute' }],
+				pvp: [],
+			},
+			addedEnemyClass: 'warden',
+		};
+		expect(deleteCanonicalClass(classFile, 'warden', referrers)).toEqual({
+			status: 'error',
+			error: 'Class "warden" is used by mode pve (seat player), mode coop (seat warden), the added-enemy default; change src/content/modes.ts first',
+		});
+		expect(readFileSync(classFile, 'utf-8')).toBe(before);
+	});
+
+	it('guards the shipped modes by default', () => {
+		writeFileSync(classFile, JSON.stringify({ spider_queen: { ...wardenEntry, name: 'Spider Queen' } }, null, '\t') + '\n');
+		const result = deleteCanonicalClass(classFile, 'spider_queen');
+		expect((result as { error: string }).error).toBe('Class "spider_queen" is used by mode pve (seat enemy), mode coop (seat queen); change src/content/modes.ts first');
 	});
 });

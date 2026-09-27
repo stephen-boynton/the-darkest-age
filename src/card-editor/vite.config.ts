@@ -24,6 +24,7 @@ import {
   saveCanonicalDeck,
 } from './src/lib/canonical-deck-store.ts'
 import {
+  deleteCanonicalClass,
   loadCanonicalClasses,
   saveCanonicalClass,
 } from './src/lib/canonical-class-store.ts'
@@ -173,7 +174,8 @@ const APIMiddleware = (): Plugin => ({
       }
     })
 
-    // POST /api/delete-deck — remove the deck entry from canonical decks.json
+    // POST /api/delete-deck — remove the deck entry from canonical decks.json,
+    // refused while some class uses it as its default deck
     server.middlewares.use('/api/delete-deck', async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
       if (req.method !== 'POST') return next()
       try {
@@ -182,7 +184,24 @@ const APIMiddleware = (): Plugin => ({
           emitJSON(res, 400, { status: 'error', error: 'Missing or invalid id' })
           return
         }
-        const result = deleteCanonicalDeck(DECKS_FILE, id)
+        const result = deleteCanonicalDeck(DECKS_FILE, id, { classFile: CLASSES_FILE })
+        emitJSON(res, result.status === 'missing' ? 404 : result.status === 'error' ? 400 : 200, result)
+      } catch (e) {
+        emitJSON(res, 400, { status: 'error', error: (e as Error).message })
+      }
+    })
+
+    // POST /api/delete-class — remove a class from canonical classes.json,
+    // refused while a mode seat or the added-enemy default names it
+    server.middlewares.use('/api/delete-class', async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
+      if (req.method !== 'POST') return next()
+      try {
+        const { id } = JSON.parse(await readBody(req))
+        if (!id || typeof id !== 'string') {
+          emitJSON(res, 400, { status: 'error', error: 'Missing or invalid id' })
+          return
+        }
+        const result = deleteCanonicalClass(CLASSES_FILE, id)
         emitJSON(res, result.status === 'missing' ? 404 : result.status === 'error' ? 400 : 200, result)
       } catch (e) {
         emitJSON(res, 400, { status: 'error', error: (e as Error).message })

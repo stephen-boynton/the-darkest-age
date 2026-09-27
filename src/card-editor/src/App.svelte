@@ -61,6 +61,13 @@
 		}),
 	});
 	const deckOptions = $derived(Object.entries(decks.decks).map(([id, deck]) => ({ id, name: deck.name })));
+	/** The classes using each deck as their default, by name: the deck delete guard, visible before a click. */
+	const defaultFor = $derived(Object.values(classes.classes).reduce<Record<string, string[]>>((users, klass) => {
+		(users[klass.defaultDeck] ??= []).push(klass.name);
+		return users;
+	}, {}));
+	/** The home list's status line: the latest delete outcome or refusal. */
+	let listStatus = $state('');
 
 	let showDiff = $state(false);
 	let deckBuilderVersion = $state(0); // bump to remount DeckBuilder with fresh state
@@ -163,10 +170,10 @@
 		const body = await res.json();
 		if (res.ok && body.status === 'deleted') cardFile.hash = body.hash;
 		else if (!res.ok && body.status !== 'missing') {
-			cardSession.status = `Delete failed: ${body.error ?? res.statusText}`;
+			listStatus = `Delete failed: ${body.error ?? res.statusText}`;
 			return;
 		}
-		cardSession.status = `Deleted ${canonical.id} from cards.json`;
+		listStatus = `Deleted ${canonical.id} from cards.json`;
 		await reload();
 	}
 
@@ -187,16 +194,33 @@
 		const body = await res.json();
 		if (res.ok && body.status === 'deleted') decks.hash = body.hash;
 		else if (!res.ok && body.status !== 'missing') {
-			deckSession.status = `Delete failed: ${body.error ?? res.statusText}`;
+			listStatus = `Delete failed: ${body.error ?? res.statusText}`;
 			return;
 		}
-		deckSession.status = `Deleted deck "${deckId}" from decks.json`;
+		listStatus = `Deleted deck "${deckId}" from decks.json`;
 		await reload();
 	}
 
 	// ------------------------------------------------------------------
 	// Class editor flow
 	// ------------------------------------------------------------------
+	async function deleteClassEntry(classId: string) {
+		if (!confirm(`Delete class '${classId}'? This removes it from classes.json and cannot be undone.`)) return;
+		const res = await fetch('/api/delete-class', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ id: classId }),
+		});
+		const body = await res.json();
+		if (res.ok && body.status === 'deleted') classes.hash = body.hash;
+		else if (!res.ok && body.status !== 'missing') {
+			listStatus = `Delete failed: ${body.error ?? res.statusText}`;
+			return;
+		}
+		listStatus = `Deleted class "${classId}" from classes.json`;
+		await reload();
+	}
+
 	async function saveClassDoc(): Promise<boolean> {
 		classSession.status = '';
 		if (classSession.errors.length > 0) {
@@ -243,7 +267,7 @@
 <main class="mx-auto max-w-7xl p-6">
 	<header class="mb-6 flex items-center justify-between">
 		<h1 class="text-2xl font-bold">Card Editor</h1>
-		{#if cardSession.status && !cardSession.active && !deckSession.active && !classSession.active}<p class="text-sm text-amber-400">{cardSession.status}</p>{/if}
+		{#if listStatus && !cardSession.active && !deckSession.active && !classSession.active}<p class="text-sm text-amber-400" data-testid="list-status">{listStatus}</p>{/if}
 		<div class="flex items-center gap-2">
 			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="deck-builder-nav" onclick={() => { cardSession.active = false; classSession.active = false; deckSession.active = true; }}>
 				Deck Builder
@@ -288,6 +312,7 @@
 					<li class="flex items-center gap-2">
 						<span>{klass.name} <span class="text-gray-600">({classId} · {klass.classType} · {klass.maxHp}/{klass.energy}/{klass.handDraw} · {decks.decks[klass.defaultDeck]?.name ?? klass.defaultDeck})</span></span>
 						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-class-{classId}" onclick={() => classSession.edit(canonicalClassToDefinition(classId, klass), classes.hash)}>Edit</button>
+						<button class="rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/20 hover:text-red-300" title="Delete class {classId}" data-testid="delete-class-{classId}" onclick={() => void deleteClassEntry(classId)}>🗑</button>
 					</li>
 				{/each}
 			</ul>
@@ -301,7 +326,7 @@
 			<ul class="list-inside list-disc text-sm text-gray-400">
 				{#each Object.entries(decks.decks) as [deckId, deck], i (deckId)}
 					<li class="flex items-center gap-2">
-						<span>{deck.name} <span class="text-gray-600">({deckId} · {deck.cards.length} cards)</span></span>
+						<span>{deck.name} <span class="text-gray-600">({deckId} · {deck.cards.length} cards{defaultFor[deckId] ? ` · default for: ${defaultFor[deckId].join(', ')}` : ''})</span></span>
 						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-deck-{deckId}" onclick={() => { deckSession.edit(canonicalDeckToDefinition(deckId, deck), decks.hash); deckBuilderVersion++; }}>Edit</button>
 					<button class="rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/20 hover:text-red-300" title="Delete deck {deckId}" data-testid="delete-deck-{deckId}" onclick={() => void deleteDeckEntry(deckId)}>🗑</button>
 					</li>
