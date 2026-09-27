@@ -23,7 +23,7 @@ import assert from 'node:assert/strict';
 import { loadCanonicalCards, saveCanonicalCard } from '../src/card-editor/src/lib/canonical-store.js';
 import { saveCanonicalDeck } from '../src/card-editor/src/lib/canonical-deck-store.js';
 import { validateContent, type RawContent } from '../src/content/catalog.js';
-import { createBattle } from '../src/rules/battle.js';
+import { createBattleSession } from '../src/session/index.js';
 import { cardIndex } from '../src/rules/content.js';
 import { resolve } from '../src/rules/index.js';
 import { resolveCardArt } from '../src/client/card-art.js';
@@ -99,8 +99,8 @@ test('editor-saved card and deck resolve through the validated catalog, a mode s
 		assert.ok(catalog.decks.get('hero_deck')!.cards.includes('storm_banner'), 'editor-saved deck resolves in the catalog');
 
 		// 3. A runtime mode specification resolves the deck into a battle.
-		const battle = createBattle('pve', 7, catalog);
-		// The card may already be in the starting hand (createBattle deals one from the shuffled deck),
+		const battle = createBattleSession('pve', 7, catalog).state;
+		// The card may already be in the starting hand (battle creation deals one from the shuffled deck),
 		// so it's the combatant's deck+hand together that must resolve from the editor-saved deck.
 		assert.ok(
 			battle.combatants[0]!.deck.includes('storm_banner') || battle.combatants[0]!.hand.includes('storm_banner'),

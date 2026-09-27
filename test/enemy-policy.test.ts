@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chooseEnemyIntent, createBattle } from '../src/rules/index.js';
-import { BattleSession, replay } from '../src/session/index.js';
+import { chooseEnemyIntent } from '../src/rules/index.js';
+import { BattleSession, createBattleSession, replay } from '../src/session/index.js';
 import { fixtureCatalog } from './content-fixture.js';
 import type { BattleEvent, BattleState, CardDefinition, Combatant, RulesConfig} from '../src/rules/types.js';
 
@@ -103,7 +103,7 @@ test('Session plays AI turns through submitIntent with no rejections', () => {
 
 test('a full seeded AI vs player battle completes without human input for the AI side', () => {
   const run = () => {
-    const battle = createBattle('pve', 42, catalog);
+    const battle = createBattleSession('pve', 42, catalog).state;
     // Deterministic deck composition so the battle can run to completion: the enemy holds
     // repeated attacks, the player a mixed hand; no mid-battle randomness is exercised.
     battle.combatants[0]!.hand = ['defend', 'defend', 'defend', 'ember'];

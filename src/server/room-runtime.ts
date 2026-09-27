@@ -6,7 +6,6 @@ import { BattleSession, redactEventsForViewer } from '../session/battle-session.
 import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions.js';
 import type { PlayerSession, OwnershipSignal, SeatReleaseReason } from './player-sessions.js';
 import type { BattleCatalog } from '../session/index.js';
-import type { BattleFactory } from '../rules/battle.js';
 import type { BattleEvent, CardDefinition, CombatantSpec, Intent, Mode } from '../rules/types.js';
 
 /** Socket-like surface the room runtime needs; the ws adapter maps onto this. */
@@ -24,7 +23,7 @@ export interface Clock {
 
 export interface RoomRuntimeOptions {
   /** Content catalog: mode combatant specs, decks, and card definitions. */
-  catalog: BattleFactory & { cards: readonly CardDefinition[] };
+  catalog: BattleCatalog;
   clock?: Clock;
   /** Server-generated battle seed; injectable for deterministic tests. */
   seed?: () => number;

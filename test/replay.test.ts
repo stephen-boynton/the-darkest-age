@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBattle, type BattleFactory } from '../src/rules/index.js';
-import type { BattleState, CardDefinition } from '../src/rules/types.js';
+import { createBattleFromSpecs } from '../src/rules/index.js';
+import type { BattleState, CardDefinition, CombatantSpec } from '../src/rules/types.js';
 import { BattleSession, replay, type RecordedIntent, type ReplayResult } from '../src/session/index.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
@@ -18,16 +18,11 @@ const cards = new Map([
   card('ward', { action: [{ kind: 'shieldTeam', amount: 4 }] })
 ]);
 
-const catalog: BattleFactory = {
-  modeSpecs: {
-    pve: [{ id: 'player', name: 'Player', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'duel' },
-          { id: 'enemy', name: 'Enemy', team: 1, controller: 'ai', maxHp: 40, energy: 3, deck: 'duel' }],
-    coop: [{ id: 'warden', name: 'Warden', team: 0, controller: 'human', maxHp: 35, energy: 3, deck: 'duel' }],
-    pvp: [{ id: 'north', name: 'North', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'duel' },
-          { id: 'south', name: 'South', team: 1, controller: 'human', maxHp: 40, energy: 3, deck: 'duel' }]
-  },
-  decks: new Map([['duel', { cards: ['scout', 'attack', 'defend', 'venom', 'heavy', 'ember', 'heavy', 'attack', 'defend', 'ward'] }]])
-};
+const duelSpecs: CombatantSpec[] = [
+  { id: 'north', name: 'North', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'duel' },
+  { id: 'south', name: 'South', team: 1, controller: 'human', maxHp: 40, energy: 3, deck: 'duel' }
+];
+const decks = new Map([['duel', { cards: ['scout', 'attack', 'defend', 'venom', 'heavy', 'ember', 'heavy', 'attack', 'defend', 'ward'] }]]);
 
 /** Plays every available card each turn (targeting the first suggested enemy), then ends the turn. */
 function drive(session: BattleSession): RecordedIntent[] {
@@ -49,8 +44,8 @@ function drive(session: BattleSession): RecordedIntent[] {
 }
 
 const initialBattle = (): BattleState => {
-  const state = createBattle('pvp', 42, catalog);
-  // createBattle now deals a starting hand off the shuffled deck's end; undo that split (deck ++
+  const state = createBattleFromSpecs(duelSpecs, 42, decks);
+  // Battle creation deals a starting hand off the shuffled deck's end; undo that split (deck ++
   // reverse(hand) reconstructs the pre-deal shuffled order, since drawCards pops from the end) before
   // overriding the hand with this scenario's hand-picked cards, so the driven playthrough still draws
   // through the same shuffled pool it always did.
@@ -89,8 +84,8 @@ test('the same replay also produces a byte-identical event sequence', () => {
 });
 
 test('different seeds shuffle the decks differently while each seed replays identically', () => {
-  const seedA = createBattle('pvp', 42, catalog);
-  const seedB = createBattle('pvp', 99, catalog);
+  const seedA = createBattleFromSpecs(duelSpecs, 42, decks);
+  const seedB = createBattleFromSpecs(duelSpecs, 99, decks);
   assert.notDeepEqual(seedA.combatants[0]!.deck, seedB.combatants[0]!.deck);
   for (const state of [seedA, seedB]) {
     state.combatants[0]!.hand = ['scout'];
@@ -132,7 +127,7 @@ test('replay coverage reaches deck reshuffle, effects, statuses, targeting, deat
   assert.ok(state.combatants[0]!.deck.length < 10 || state.combatants[0]!.discard.length > 0 || state.combatants[0]!.exhaust.length > 0, 'deck flow exercised');
 });
 test('an empty-deck reshuffle replays identically', () => {
-  const initial = createBattle('pvp', 7, catalog);
+  const initial = createBattleFromSpecs(duelSpecs, 7, decks);
   initial.combatants[0]!.hand = ['scout'];
   initial.combatants[0]!.deck = [];
   initial.combatants[0]!.discard = ['attack', 'ember', 'heavy', 'venom'];

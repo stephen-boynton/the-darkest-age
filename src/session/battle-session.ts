@@ -1,5 +1,5 @@
 import { playGate, resolve } from '../rules/resolve.js';
-import { createBattle, createBattleFromSpecs } from '../rules/battle.js';
+import { createBattleFromSpecs } from '../rules/battle.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
 import { defaultComboScope } from '../rules/types.js';
 import { computeValidActions } from '../rules/valid-actions.js';
@@ -61,8 +61,9 @@ export interface BattleCatalog {
  * apply when omitted.
  */
 export function createBattleSession(mode: Mode, seed: number, catalog: BattleCatalog, cards?: ReadonlyMap<string, CardDefinition>, deckIds?: readonly string[]): BattleSession {
-  const cardMap = cards ?? new Map(catalog.cards.map(card => [card.id, card]));
-  return new BattleSession(createBattle(mode, seed, catalog, deckIds), cardMap);
+  const specs = catalog.modeSpecs[mode];
+  if (!specs || specs.length === 0) throw new Error(`Unknown mode: ${mode}`);
+  return createBattleSessionFromSpecs(specs.map((spec, index) => ({ ...spec, deck: deckIds?.[index] ?? spec.deck })), seed, catalog, cards);
 }
 
 /**

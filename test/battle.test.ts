@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBattle } from '../src/rules/battle.js';
 import { fixtureCatalog } from './content-fixture.js';
 import { shuffle } from '../src/rules/rng.js';
 import { createBattleSession, replay } from '../src/session/index.js';
-import type { Mode } from '../src/rules/types.js';
+import type { BattleState, Mode } from '../src/rules/types.js';
 
 const catalog = fixtureCatalog;
 
+/** A fresh battle for a mode, built through the session seam (the only place a mode becomes specs). */
+const battleFor = (mode: Mode, seed: number, deckIds?: readonly string[]): BattleState =>
+  createBattleSession(mode, seed, catalog, undefined, deckIds).state;
+
 test('pve constructs the expected combatants, teams, controllers, stats, and deck assignments', () => {
-  const battle = createBattle('pve', 1, catalog);
+  const battle = battleFor('pve', 1);
   assert.deepEqual(battle.combatants.map(c => ({ id: c.id, team: c.team, controller: c.controller, hp: c.hp, maxHp: c.maxHp, energy: c.energy, maxEnergy: c.maxEnergy })), [
     { id: 'player', team: 0, controller: 'human', hp: 40, maxHp: 40, energy: 3, maxEnergy: 3 },
     { id: 'enemy', team: 1, controller: 'ai', hp: 40, maxHp: 40, energy: 3, maxEnergy: 3 }
@@ -19,7 +22,7 @@ test('pve constructs the expected combatants, teams, controllers, stats, and dec
 });
 
 test('coop constructs three combatants across two teams with correct stats', () => {
-  const battle = createBattle('coop', 7, catalog);
+  const battle = battleFor('coop', 7);
   assert.deepEqual(battle.combatants.map(c => c.team), [0, 0, 1]);
   assert.deepEqual(battle.combatants.map(c => c.controller), ['human', 'human', 'ai']);
   assert.deepEqual(battle.combatants.map(c => [c.hp, c.maxHp, c.energy, c.maxEnergy]), [[35, 35, 3, 3], [35, 35, 3, 3], [90, 90, 4, 4]]);
@@ -27,14 +30,14 @@ test('coop constructs three combatants across two teams with correct stats', () 
 });
 
 test('pvp constructs two human combatants on opposing teams', () => {
-  const battle = createBattle('pvp', 42, catalog);
+  const battle = battleFor('pvp', 42);
   assert.deepEqual(battle.combatants.map(c => [c.id, c.team, c.controller]), [['north', 0, 'human'], ['south', 1, 'human']]);
   assert.deepEqual(battle.combatants[0]!.deck.length + battle.combatants[0]!.hand.length, catalog.decks.get('shared_skirmish')!.cards.length);
 });
 
 test('initial state starts at MAIN, combatant 0, turn 1, with full energy', () => {
   for (const mode of ['pve', 'coop', 'pvp'] as Mode[]) {
-    const battle = createBattle(mode, 5, catalog);
+    const battle = battleFor(mode, 5);
     assert.equal(battle.phase, 'MAIN');
     assert.equal(battle.activeIndex, 0);
     assert.equal(battle.turnNumber, 1);
@@ -46,7 +49,7 @@ test('initial state starts at MAIN, combatant 0, turn 1, with full energy', () =
 
 test('every combatant starts a fresh battle with a non-empty hand dealt from their own shuffled deck', () => {
   for (const mode of ['pve', 'coop', 'pvp'] as Mode[]) {
-    const battle = createBattle(mode, 5, catalog);
+    const battle = battleFor(mode, 5);
     for (const combatant of battle.combatants) {
       const fullDeck = catalog.decks.get(catalog.modeSpecs[mode].find(spec => spec.id === combatant.id)!.deck)!.cards;
       assert.ok(combatant.hand.length > 0, `${mode}/${combatant.id} should start with a playable hand`);
@@ -65,7 +68,7 @@ test('decks are shuffled with the seeded battle rng in specification order', () 
     state = result.state;
     return result.items;
   });
-  const battle = createBattle('pve', 123, catalog);
+  const battle = battleFor('pve', 123);
   // The starting hand is dealt off the top (the end) of each shuffled deck, so the remaining deck is
   // the shuffled order with the dealt cards popped off, and the hand is those popped cards in draw order.
   const expectedHands = expectedDecks.map(deck => deck.slice(deck.length - battle.combatants[0]!.hand.length).reverse());
@@ -77,13 +80,13 @@ test('decks are shuffled with the seeded battle rng in specification order', () 
 
 test('the same mode and seed produce byte-identical initial states and identical rng state', () => {
   for (const mode of ['pve', 'coop', 'pvp'] as Mode[]) {
-    const a = createBattle(mode, 99, catalog);
-    const b = createBattle(mode, 99, catalog);
+    const a = battleFor(mode, 99);
+    const b = battleFor(mode, 99);
     assert.equal(JSON.stringify(a), JSON.stringify(b));
     assert.equal(a.rngState, b.rngState);
   }
   // Different seeds produce different shuffles.
-  assert.notEqual(JSON.stringify(createBattle('pve', 1, catalog)), JSON.stringify(createBattle('pve', 2, catalog)));
+  assert.notEqual(JSON.stringify(battleFor('pve', 1)), JSON.stringify(battleFor('pve', 2)));
 });
 
 test('createBattleSession deals each combatant from its chosen deck, keeping mode-spec stats and teams', () => {
@@ -107,7 +110,7 @@ test('the same seed and the same chosen decks produce byte-identical battles', (
 });
 
 test('an unknown chosen deck id still throws as a guard', () => {
-  assert.throws(() => createBattle('pve', 1, catalog, ['player_starter', 'nope']), /unknown deck: nope/);
+  assert.throws(() => battleFor('pve', 1, ['player_starter', 'nope']), /unknown deck: nope/);
 });
 
 test('a battle dealt from chosen decks replays byte-identically from its initial state and intent log', () => {
@@ -115,6 +118,6 @@ test('a battle dealt from chosen decks replays byte-identically from its initial
   const session = createBattleSession('pvp', 21, catalog, undefined, decks);
   for (let turn = 0; turn < 4; turn++) session.submitIntent(session.state.activeIndex, { kind: 'END_TURN' });
   const cards = new Map(catalog.cards.map(card => [card.id, card]));
-  const replayed = replay(createBattle('pvp', 21, catalog, decks), cards, session.intentLog);
+  const replayed = replay(battleFor('pvp', 21, decks), cards, session.intentLog);
   assert.equal(JSON.stringify(replayed.state), JSON.stringify(session.state));
 });

@@ -15,7 +15,7 @@ import { test } from 'node:test';
 import { RoomRuntime, type Clock, type RoomSocket } from '../src/server/room-runtime.js';
 import { fixtureCatalog } from './content-fixture.js';
 import { replay, BattleSession, redactEventsForViewer } from '../src/session/index.js';
-import { createBattle, createBattleFromSpecs } from '../src/rules/index.js';
+import { createBattleFromSpecs } from '../src/rules/index.js';
 import type { BattleCatalog } from '../src/session/index.js';
 import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, Intent, Mode } from '../src/rules/types.js';
 import type { ServerMsg } from '../src/net/protocol.js';
@@ -57,7 +57,7 @@ const testCatalog = { modeSpecs, decks, cards: [...cards.values()] } as unknown 
  * Session replay comparison, so both sides stay byte-identical.
  */
 function makeInjectedSession(from: Mode | readonly CombatantSpec[], seed: number): BattleSession {
-  const state: BattleState = typeof from === 'string' ? createBattle(from, seed, { modeSpecs, decks }) : createBattleFromSpecs(from, seed, decks);
+  const state: BattleState = createBattleFromSpecs(typeof from === 'string' ? modeSpecs[from] : from, seed, decks);
   for (const combatant of state.combatants) combatant.hand = ['attack', 'fire_strike', 'focus', 'defend'];
   return new BattleSession(state, cards);
 }
@@ -507,7 +507,7 @@ test('deterministic replay: byte-identical state and events through the Session-
   );
 
   // And the recorded-log replay entry point agrees with the live session.
-  const initial = createBattle('pve', seed, { modeSpecs, decks });
+  const initial = createBattleFromSpecs(modeSpecs.pve, seed, decks);
   for (const combatant of initial.combatants) combatant.hand = ['attack', 'fire_strike', 'focus', 'defend'];
   // replay() prefixes its own copy of the opening events; the room stream
   // starts at the first accepted intent, so skip the replay opening event.

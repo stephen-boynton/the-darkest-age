@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBattle } from '../src/rules/battle.js';
+import { createBattleSession } from '../src/session/index.js';
 import { resolve } from '../src/rules/resolve.js';
 import type { BattleEvent, BattleState, CardDefinition, Intent } from '../src/rules/types.js';
 import { fixtureCatalog } from './content-fixture.js';
@@ -19,7 +19,7 @@ test('shipped content defines the Ember and Mend synergy cards and the coop_skir
 
 /**
  * Replaces the combatant's dealt starting hand with exactly the wanted cards, drawn from whichever of
- * their own hand/deck currently holds each one (createBattle deals a starting hand, so a wanted card
+ * their own hand/deck currently holds each one (battle creation deals a starting hand, so a wanted card
  * may already be in hand rather than the deck).
  */
 function dealHand(state: BattleState, index: number, wanted: string[]): void {
@@ -51,7 +51,7 @@ const SEED = 7;
 
 /** Runs the seeded coop demonstration; returns the final state and the full event log. */
 function runCoopBattle(): { state: BattleState; events: BattleEvent[] } {
-  const initial = createBattle('coop', SEED, catalog);
+  const initial = createBattleSession('coop', SEED, catalog).state;
   // Seeded scenario adjustments: pyre starts wounded so the Mend combo heal is observable, and each
   // ally is dealt the cards they need from their own shuffled deck. Wight keeps its shipped deck.
   initial.combatants[1]!.hp = 30;
