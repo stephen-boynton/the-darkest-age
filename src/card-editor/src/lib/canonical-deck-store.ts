@@ -1,12 +1,13 @@
 // Canonical deck store (ticket 02): save/delete against the single canonical
 // deck catalog file (src/content/data/decks.json,
-// `{ deckId: { name, description, deckType, cards } }`).
+// `{ deckId: { name, description, cards } }`).
 // Node-only: wired into vite.config.ts dev middleware and unit-tested against
 // OS temp directories — never the real src/content/data directory.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { SaveResult } from './api.js';
 import { isValidId } from './api.js';
-import { DECK_TYPES, type CanonicalDeckEntry, type DeckDefinition } from './types.js';
+import type { CanonicalDeckEntry, DeckDefinition } from './types.js';
+import { retiredDeckTypeError } from '../../../content/decks.js';
 import { hashText, serializeTabIndented } from './content-serialize.js';
 import { loadCanonicalCards } from './canonical-store.js';
 
@@ -36,7 +37,10 @@ export function loadCanonicalDecks(file: string): CanonicalDeckSnapshot {
 	}
 	for (const [deckId, entry] of Object.entries(decks as Record<string, unknown>)) {
 		if (Array.isArray(entry)) {
-			throw new Error(`Canonical deck "${deckId}" uses the legacy bare card list; migrate it to { name, description, deckType, cards }`);
+			throw new Error(`Canonical deck "${deckId}" uses the legacy bare card list; migrate it to { name, description, cards }`);
+		}
+		if (typeof entry === 'object' && entry !== null && Object.hasOwn(entry, 'deckType')) {
+			throw new Error(retiredDeckTypeError(deckId));
 		}
 		const cards = (entry as { cards?: unknown } | null)?.cards;
 		if (!Array.isArray(cards) || cards.some((c) => typeof c !== 'string')) {
@@ -73,9 +77,6 @@ export function validateCanonicalDeck(
 		if (clash) errors.push(`Duplicate deck name "${d.name!.trim()}": already used by deck ${clash[0]}`);
 	}
 	if (isBlank(d.description)) errors.push('Deck is missing description');
-	if (typeof d.deckType !== 'string' || !DECK_TYPES.includes(d.deckType as never)) {
-		errors.push(`Deck has an invalid deckType: ${String(d.deckType)} (expected one of ${DECK_TYPES.join(', ')})`);
-	}
 	if (!Array.isArray(d.cards) || d.cards.length === 0) {
 		errors.push('Deck must contain at least one card');
 	} else {
@@ -137,7 +138,7 @@ export function saveCanonicalDeck(
 	}
 
 	const d = deck as DeckDefinition;
-	const entry: CanonicalDeckEntry = { name: d.name.trim(), description: d.description.trim(), deckType: d.deckType, cards: [...d.cards] };
+	const entry: CanonicalDeckEntry = { name: d.name.trim(), description: d.description.trim(), cards: [...d.cards] };
 	const next = { ...current, [deckId]: entry };
 	try {
 		const text = serializeTabIndented(next);

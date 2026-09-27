@@ -30,7 +30,7 @@ describe('canonical card catalog conforms to the canonical contract', () => {
 });
 
 describe('canonical deck catalog has the required shape', () => {
-	const decks = JSON.parse(readFileSync(join(dataDir, 'decks.json'), 'utf8')) as Record<string, { name: string; description: string; deckType: string; cards: string[] }>;
+	const decks = JSON.parse(readFileSync(join(dataDir, 'decks.json'), 'utf8')) as Record<string, { name: string; description: string; cards: string[] }>;
 	const cardIds = new Set(
 		(JSON.parse(readFileSync(join(dataDir, 'cards.json'), 'utf8')) as Array<{ id: string }>).map((c) => c.id),
 	);
@@ -44,7 +44,7 @@ describe('canonical deck catalog has the required shape', () => {
 			expect(typeof deckId).toBe('string');
 			expect(deck.name.trim()).not.toBe('');
 			expect(deck.description.trim()).not.toBe('');
-			expect(['player', 'enemy', 'both']).toContain(deck.deckType);
+			expect(deck).not.toHaveProperty('deckType');
 			const cardList = deck.cards;
 			expect(Array.isArray(cardList)).toBe(true);
 			expect(cardList.length).toBeGreaterThan(0);

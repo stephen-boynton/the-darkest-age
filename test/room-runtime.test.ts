@@ -260,7 +260,7 @@ test('a player picks any canonical deck for their own seat, which clears only th
   joinRoom(runtime, guest, roomId);
   runtime.handleMessage(host, { t: 'set_ready', ready: true });
   runtime.handleMessage(guest, { t: 'set_ready', ready: true });
-  // Any deck, whatever its deck type or the mode.
+  // Any deck, whatever the mode.
   runtime.handleMessage(guest, { t: 'select_deck', deckId: 'enemy_starter' });
   assert.deepEqual(host.room.seats.map(seat => [seat.deckId, seat.ready]), [['coop_skirmish', true], ['enemy_starter', false], ['enemy_starter', false]]);
 });

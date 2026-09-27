@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { ContentCatalogCache, loadContentCatalog, resetContentCatalogForTests, validateContent, type RawContent } from '../src/content/catalog.js';
 import { cards as tsCards } from '../src/content/data/cards.js';
 import { combatantSpecFor } from '../src/content/classes.js';
+import { retiredDeckTypeError } from '../src/content/decks.js';
 import type { BattleEvent, BattleState } from '../src/rules/index.js';
 import { referencedArtFilenames, validateArtPackaging } from '../src/server/art-serving.js';
 
@@ -16,7 +17,7 @@ const validContent = (): RawContent => ({
     { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] },
     { id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, synergyCost: 1, action: [{ kind: 'defend', amount: 5 }] }
   ],
-  decks: { starter: { name: 'Starter', description: 'Attack and defend.', deckType: 'player', cards: ['attack', 'defend'] } },
+  decks: { starter: { name: 'Starter', description: 'Attack and defend.', cards: ['attack', 'defend'] } },
   classes: {
     hero: { name: 'Hero', description: 'Stands firm.', classType: 'player', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 0, defaultDeck: 'starter' }
   },
@@ -243,13 +244,13 @@ test('every shipped deck carries player-facing metadata', () => {
   assert.ok(catalog.decks.size > 0);
   for (const [id, deck] of catalog.decks) {
     assert.ok(deck.name.trim() && deck.description.trim(), `${id} has a name and description`);
-    assert.ok(['player', 'enemy', 'both'].includes(deck.deckType), `${id} has a deck type`);
+    assert.ok(!('deckType' in deck), `${id} carries no deck type`);
   }
 });
 
-test('valid decks keep their name, description, deck type, and cards in the catalog', () => {
+test('valid decks keep their name, description, and cards in the catalog', () => {
   const catalog = validateContent(validContent());
-  assert.deepEqual(catalog.decks.get('starter'), { name: 'Starter', description: 'Attack and defend.', deckType: 'player', cards: ['attack', 'defend'] });
+  assert.deepEqual(catalog.decks.get('starter'), { name: 'Starter', description: 'Attack and defend.', cards: ['attack', 'defend'] });
 });
 
 test('decks referencing unknown cards fail', () => {
@@ -275,18 +276,18 @@ test('a deck with a missing or empty name or description fails', () => {
   }
 });
 
-test('a deck type outside player, enemy, or both fails', () => {
-  const content = validContent();
-  (content.decks.starter as Record<string, unknown>).deckType = 'boss';
-  assert.throws(() => validateContent(content), /Deck starter .*deckType/);
-  const missing = validContent();
-  delete (missing.decks.starter as Record<string, unknown>).deckType;
-  assert.throws(() => validateContent(missing), /Deck starter .*deckType/);
+test('a deck still carrying the retired deckType fails with a migration message', () => {
+  for (const deckType of ['player', 'enemy', 'both', 'boss']) {
+    const content = validContent();
+    (content.decks.starter as Record<string, unknown>).deckType = deckType;
+    assert.throws(() => validateContent(content), { message: retiredDeckTypeError('starter') });
+  }
+  assert.match(retiredDeckTypeError('starter'), /Deck starter .*deckType.*retired.*remove it/);
 });
 
 test('two decks with the same name, ignoring case and surrounding space, fail', () => {
   const content = validContent();
-  content.decks.other = { name: '  STARTER ', description: 'Another.', deckType: 'enemy', cards: ['attack'] };
+  content.decks.other = { name: '  STARTER ', description: 'Another.', cards: ['attack'] };
   assert.throws(() => validateContent(content), /duplicate deck name/i);
 });
 

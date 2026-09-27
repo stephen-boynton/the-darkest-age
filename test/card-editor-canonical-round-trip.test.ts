@@ -28,7 +28,7 @@ const BASE: RawContent = {
 			action: [{ kind: 'damage', amount: 6 }],
 		},
 	],
-	decks: { starter: { name: 'Starter', description: 'Attacks.', deckType: 'player', cards: ['attack'] } },
+	decks: { starter: { name: 'Starter', description: 'Attacks.', cards: ['attack'] } },
 	classes: { hero: classFor('starter') },
 	modes: {
 		pve: [{ id: 'hero', name: 'Hero', team: 0, controller: 'human', classId: 'hero' }],
@@ -139,7 +139,6 @@ test('editor-saved deck round-trips and resolves via a runtime mode specificatio
 			id: 'storm_deck',
 			name: 'Storm Deck',
 			description: 'Thunder and steel.',
-			deckType: 'both',
 			cards: ['attack', 'storm_banner'],
 		};
 		assert.equal(saveCanonicalDeck(decksFile, deck, cardsFile, { mode: 'create' }).status, 'saved');
@@ -158,7 +157,7 @@ test('editor-saved deck round-trips and resolves via a runtime mode specificatio
 		const validated = validateContent({ cards: cards as RawContent['cards'], decks, classes, modes: modes as unknown as RawContent['modes'], addedEnemyClass: 'storm' });
 		assert.ok(validated.decks.has('storm_deck'));
 		// The metadata the editor authored is what a player will see in the lobby.
-		assert.deepEqual(validated.decks.get('storm_deck'), { name: 'Storm Deck', description: 'Thunder and steel.', deckType: 'both', cards: ['attack', 'storm_banner'] });
+		assert.deepEqual(validated.decks.get('storm_deck'), { name: 'Storm Deck', description: 'Thunder and steel.', cards: ['attack', 'storm_banner'] });
 		assert.equal(validated.classes.get(validated.modeSpecs.pve[0]!.classId)?.defaultDeck, 'storm_deck');
 
 		// Unknown card references are rejected before the catalog ever sees them.

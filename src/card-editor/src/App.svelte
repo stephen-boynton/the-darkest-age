@@ -15,7 +15,7 @@
 	import CardPreview from './lib/components/CardPreview.svelte';
 
 	let cardFile = $state<{ cards: CanonicalCard[]; hash: string }>({ cards: [], hash: '' });
-	// Canonical deck catalog: { deckId: { name, description, deckType, cards } } plus the file content hash.
+	// Canonical deck catalog: { deckId: { name, description, cards } } plus the file content hash.
 	let decks = $state<{ decks: Record<string, CanonicalDeckEntry>; hash: string }>({ decks: {}, hash: '' });
 	let families: ArtTuple[] = $state([]);
 
@@ -239,7 +239,7 @@
 			<ul class="list-inside list-disc text-sm text-gray-400">
 				{#each Object.entries(decks.decks) as [deckId, deck], i (deckId)}
 					<li class="flex items-center gap-2">
-						<span>{deck.name} <span class="text-gray-600">({deckId} · {deck.deckType} · {deck.cards.length} cards)</span></span>
+						<span>{deck.name} <span class="text-gray-600">({deckId} · {deck.cards.length} cards)</span></span>
 						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-deck-{deckId}" onclick={() => { deckSession.edit(canonicalDeckToDefinition(deckId, deck), decks.hash); deckBuilderVersion++; }}>Edit</button>
 					<button class="rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/20 hover:text-red-300" title="Delete deck {deckId}" data-testid="delete-deck-{deckId}" onclick={() => void deleteDeckEntry(deckId)}>🗑</button>
 					</li>

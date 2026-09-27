@@ -1,7 +1,7 @@
 // Deck builder draft model. Bridges between the DeckDefinition JSON shape
 // (src/lib/types.ts) and the interactive deck builder UI. Pure functions so
 // the logic is unit-testable without a browser.
-import type { CanonicalDeckEntry, DeckDefinition, DeckType, FieldError } from './types';
+import type { CanonicalDeckEntry, DeckDefinition, FieldError } from './types';
 export type { FieldError } from './types';
 
 export interface DeckEntry {
@@ -14,7 +14,6 @@ export interface DeckDraft {
 	/** True once the user has edited the id manually; stops auto-slug on blur. */
 	idEdited: boolean;
 	name: string;
-	deckType: DeckType;
 	description: string;
 	/** Card counts in first-added order. Duplicate card IDs are represented as counts. */
 	entries: DeckEntry[];
@@ -27,7 +26,7 @@ export interface DeckSummary {
 }
 
 export function emptyDeckDraft(): DeckDraft {
-	return { id: '', idEdited: false, name: '', deckType: 'player', description: '', entries: [] };
+	return { id: '', idEdited: false, name: '', description: '', entries: [] };
 }
 
 /** Adds one copy of cardId, incrementing an existing entry if present. Returns a new array. */
@@ -79,7 +78,6 @@ export function deckDraftToDefinition(draft: DeckDraft): DeckDefinition {
 	return {
 		id: draft.id,
 		name: draft.name.trim(),
-		deckType: draft.deckType,
 		description: draft.description.trim(),
 		cards: entriesToCardIds(draft.entries),
 	};
@@ -87,7 +85,7 @@ export function deckDraftToDefinition(draft: DeckDraft): DeckDefinition {
 
 /** Builds an editable document from a canonical decks.json entry, metadata and all. */
 export function canonicalDeckToDefinition(deckId: string, deck: CanonicalDeckEntry): DeckDefinition {
-	return { id: deckId, name: deck.name, deckType: deck.deckType, description: deck.description, cards: [...deck.cards] };
+	return { id: deckId, name: deck.name, description: deck.description, cards: [...deck.cards] };
 }
 
 export function deckDefinitionToDraft(def: DeckDefinition): DeckDraft {
@@ -95,7 +93,6 @@ export function deckDefinitionToDraft(def: DeckDefinition): DeckDraft {
 		id: def.id,
 		idEdited: true, // existing decks keep their id; don't regenerate on name blur
 		name: def.name,
-		deckType: def.deckType,
 		description: def.description,
 		entries: countsToEntries(def.cards),
 	};

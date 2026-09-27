@@ -189,15 +189,10 @@ export interface CardDefinition {
 // Deck definition
 // ---------------------------------------------------------------------------
 
-export type DeckType = 'player' | 'enemy' | 'both';
-
-export const DECK_TYPES: DeckType[] = ['player', 'enemy', 'both'];
-
 /** One canonical deck as decks.json stores it, keyed by its id. */
 export interface CanonicalDeckEntry {
 	name: string;
 	description: string;
-	deckType: DeckType;
 	cards: string[]; // card IDs, duplicates allowed
 }
 

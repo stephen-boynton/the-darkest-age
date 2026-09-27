@@ -7,8 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { deleteCanonicalDeck, loadCanonicalDecks, saveCanonicalDeck } from './canonical-deck-store';
+import { retiredDeckTypeError } from '../../../content/decks.js';
 
-const starterEntry = { name: 'Starter', description: 'Just attacks.', deckType: 'player', cards: ['attack'] };
+const starterEntry = { name: 'Starter', description: 'Just attacks.', cards: ['attack'] };
 
 let dir: string;
 let deckFile: string;
@@ -29,8 +30,8 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-const deck = { id: 'skirmish', name: 'Skirmish', description: 'Attack and defend.', deckType: 'both', cards: ['attack', 'defend'] };
-const skirmishEntry = { name: 'Skirmish', description: 'Attack and defend.', deckType: 'both', cards: ['attack', 'defend'] };
+const deck = { id: 'skirmish', name: 'Skirmish', description: 'Attack and defend.', cards: ['attack', 'defend'] };
+const skirmishEntry = { name: 'Skirmish', description: 'Attack and defend.', cards: ['attack', 'defend'] };
 
 describe('loadCanonicalDecks', () => {
 	it('loads the deck record with its content hash', () => {
@@ -85,11 +86,20 @@ describe('saveCanonicalDeck', () => {
 		expect(saveCanonicalDeck(deckFile, { ...deck, id: '' }, cardsFile).status).toBe('error');
 	});
 
-	it('rejects a missing name or description and an invalid deckType', () => {
-		const bad = saveCanonicalDeck(deckFile, { ...deck, name: '', description: ' ', deckType: 'banana' }, cardsFile);
+	it('rejects a missing name or description', () => {
+		const bad = saveCanonicalDeck(deckFile, { ...deck, name: '', description: ' ' }, cardsFile);
 		expect((bad as { error: string }).error).toContain('name');
 		expect((bad as { error: string }).error).toContain('description');
-		expect((bad as { error: string }).error).toContain('deckType');
+	});
+
+	it('never writes a deckType, even when the saved document carries one', () => {
+		expect(saveCanonicalDeck(deckFile, { ...deck, deckType: 'both' }, cardsFile).status).toBe('saved');
+		expect(loadCanonicalDecks(deckFile).decks.skirmish).toEqual(skirmishEntry);
+	});
+
+	it('rejects a legacy deckType on load with the catalog\'s migration message', () => {
+		writeFileSync(deckFile, JSON.stringify({ starter: { ...starterEntry, deckType: 'player' } }));
+		expect(() => loadCanonicalDecks(deckFile)).toThrow(retiredDeckTypeError('starter'));
 	});
 
 	it('rejects a name another deck already uses, ignoring case and surrounding space', () => {

@@ -16,7 +16,6 @@
 		type DeckDraft,
 	} from '../deck-draft';
 	import { cardThumbUrl } from '../art';
-	import { DECK_TYPES } from '../types';
 	import type { CanonicalCard } from '../canonical-card';
 
 	let { cards, draft, onupdate }: { cards: CanonicalCard[]; draft: DeckDraft; onupdate: (d: DeckDraft) => void } = $props();
@@ -31,12 +30,10 @@
 	// svelte-ignore state_referenced_locally
 	let idEdited = $state(draft.idEdited);
 	// svelte-ignore state_referenced_locally
-	let deckType = $state(draft.deckType);
-	// svelte-ignore state_referenced_locally
 	let description = $state(draft.description);
 
 	function emit() {
-		onupdate({ id, idEdited, name, deckType, description, entries });
+		onupdate({ id, idEdited, name, description, entries });
 	}
 
 	function add(cardId: string) {
@@ -134,15 +131,6 @@
 					oninput={() => (idEdited = id !== '')}
 				/>
 			</div>
-			<fieldset class="flex gap-4 text-sm">
-				<legend class="mb-1 text-xs text-gray-400">Deck type</legend>
-				{#each DECK_TYPES as type}
-					<label class="flex items-center gap-1">
-						<input type="radio" name="deck-type" value={type} bind:group={deckType} onchange={emit} />
-						{type}
-					</label>
-				{/each}
-			</fieldset>
 			<div>
 				<label class="block text-xs text-gray-400" for="deck-description">Description</label>
 				<textarea id="deck-description" class="w-full rounded border border-gray-700 bg-gray-900 px-3 py-1.5 text-sm" rows="2" bind:value={description} oninput={emit}></textarea>

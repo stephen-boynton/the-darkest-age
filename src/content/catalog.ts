@@ -3,12 +3,13 @@ import decksJson from './data/decks.json' with { type: 'json' };
 import classesJson from './data/classes.json' with { type: 'json' };
 import { ADDED_ENEMY_CLASS, modeSpecs, type ModeSeat } from './modes.js';
 import { validateClass, type CanonicalClass } from './classes.js';
+import { retiredDeckTypeError } from './decks.js';
 import type { CardDefinition, Controller, Effect, Mode, StagingCondition, SynergyDefinition } from '../rules/types.js';
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
 export type RawEffect = { kind: string; amount?: unknown; duration?: unknown };
 export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; exhaust?: unknown; action?: RawEffect[]; synergy?: { conditions?: unknown; fallback?: unknown; effect: RawEffect; expiresAfterTurn?: unknown }; art_family?: unknown; art_tier?: unknown };
-export type RawDeck = { name?: unknown; description?: unknown; deckType?: unknown; cards?: unknown };
+export type RawDeck = { name?: unknown; description?: unknown; cards?: unknown };
 export type RawContent = {
   cards: RawCard[];
   decks: Record<string, RawDeck>;
@@ -19,15 +20,10 @@ export type RawContent = {
   addedEnemyClass: string;
 };
 
-/** A playtesting label for who a deck is meant for; nothing filters or restricts by it. */
-export type DeckType = 'player' | 'enemy' | 'both';
-export const DECK_TYPES: readonly DeckType[] = ['player', 'enemy', 'both'];
-
 /** A canonical deck: its player-facing metadata and the card ids it deals. */
 export interface CanonicalDeck {
   readonly name: string;
   readonly description: string;
-  readonly deckType: DeckType;
   readonly cards: readonly string[];
 }
 
@@ -162,16 +158,16 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 function validateDeck(deckId: string, deck: RawDeck, cardIds: Set<string>): CanonicalDeck {
-  if (Array.isArray(deck)) throw new Error(`Deck ${deckId} uses the legacy bare card list; migrate it to { name, description, deckType, cards }`);
+  if (Array.isArray(deck)) throw new Error(`Deck ${deckId} uses the legacy bare card list; migrate it to { name, description, cards }`);
   if (!isObject(deck)) throw new Error(`Deck ${deckId} is not an object`);
+  if (Object.hasOwn(deck, 'deckType')) throw new Error(retiredDeckTypeError(deckId));
   if (!isNonEmptyString(deck.name)) throw new Error(`Deck ${deckId} is missing name`);
   if (!isNonEmptyString(deck.description)) throw new Error(`Deck ${deckId} is missing description`);
-  if (!DECK_TYPES.includes(deck.deckType as DeckType)) throw new Error(`Deck ${deckId} has an invalid deckType: ${String(deck.deckType)}`);
   if (!Array.isArray(deck.cards) || deck.cards.length === 0) throw new Error(`Deck ${deckId} is empty`);
   for (const cardId of deck.cards) {
     if (!cardIds.has(cardId as string)) throw new Error(`Deck ${deckId} references unknown card: ${String(cardId)}`);
   }
-  return { name: deck.name, description: deck.description, deckType: deck.deckType as DeckType, cards: [...(deck.cards as string[])] };
+  return { name: deck.name, description: deck.description, cards: [...(deck.cards as string[])] };
 }
 
 /** Validates the full content catalog: cards, decks, classes, and every mode spec. Throws on the first problem. */

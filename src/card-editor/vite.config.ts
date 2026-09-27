@@ -115,7 +115,7 @@ const APIMiddleware = (): Plugin => ({
     })
 
     // POST /api/save-deck — validate and upsert a deck into the canonical
-    // src/content/data/decks.json ({ deckId: { name, description, deckType, cards } }),
+    // src/content/data/decks.json ({ deckId: { name, description, cards } }),
     // checked against the canonical card catalog (missing metadata, duplicate
     // names, empty decks, and unknown card refs rejected).
     // Body: { deck, mode?: 'create'|'upsert', _hash? }.

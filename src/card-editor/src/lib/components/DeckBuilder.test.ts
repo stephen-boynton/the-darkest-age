@@ -17,7 +17,6 @@ describe('DeckBuilder', () => {
 				id: '',
 				idEdited: false,
 				name: '',
-				deckType: 'player',
 				description: '',
 					entries: [],
 				},

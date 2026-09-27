@@ -6,9 +6,9 @@ import { initialLobbyFlow, lobbyFlow, projectLobbyView, TOAST_MS, type LobbyFlow
 import type { RoomListEntry, RoomStateMsg, SeatState, ServerMsg } from '../src/net/protocol.js';
 
 const DECKS = new Map([
-  ['player_starter', { name: 'Starter', description: 'Basic.', deckType: 'player' as const, cards: ['attack', 'attack', 'defend'] }],
-  ['enemy_starter', { name: 'Enemy Starter', description: 'For the AI.', deckType: 'enemy' as const, cards: ['attack'] }],
-  ['shared_skirmish', { name: 'Skirmish', description: 'PvP.', deckType: 'both' as const, cards: ['attack', 'ember'] }]
+  ['player_starter', { name: 'Starter', description: 'Basic.', cards: ['attack', 'attack', 'defend'] }],
+  ['enemy_starter', { name: 'Enemy Starter', description: 'For the AI.', cards: ['attack'] }],
+  ['shared_skirmish', { name: 'Skirmish', description: 'PvP.', cards: ['attack', 'ember'] }]
 ]);
 
 function seat(index: number, overrides: Partial<SeatState> = {}): SeatState {
@@ -143,9 +143,9 @@ test('the gallery edits your own seat by default, with its deck highlighted', ()
     seat: 0,
     heading: 'Choose your deck',
     decks: [
-      { id: 'player_starter', name: 'Starter', description: 'Basic.', deckType: 'player', cardCount: 3, picked: true },
-      { id: 'enemy_starter', name: 'Enemy Starter', description: 'For the AI.', deckType: 'enemy', cardCount: 1, picked: false },
-      { id: 'shared_skirmish', name: 'Skirmish', description: 'PvP.', deckType: 'both', cardCount: 2, picked: false }
+      { id: 'player_starter', name: 'Starter', description: 'Basic.', cardCount: 3, picked: true },
+      { id: 'enemy_starter', name: 'Enemy Starter', description: 'For the AI.', cardCount: 1, picked: false },
+      { id: 'shared_skirmish', name: 'Skirmish', description: 'PvP.', cardCount: 2, picked: false }
     ]
   });
 });

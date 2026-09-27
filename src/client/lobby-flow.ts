@@ -10,7 +10,7 @@
  * the end banner until the player returns to the lobby).
  */
 import type { LastResult, RoomListEntry, RoomStateMsg, ServerMsg } from '../net/protocol.js';
-import type { CanonicalDeck, DeckType } from '../content/catalog.js';
+import type { CanonicalDeck } from '../content/catalog.js';
 
 export type LobbyScreen = 'naming' | 'connecting' | 'reconnecting' | 'browsing' | 'lobby' | 'battle' | 'battle_over';
 
@@ -200,7 +200,6 @@ export interface GalleryDeck {
   id: string;
   name: string;
   description: string;
-  deckType: DeckType;
   cardCount: number;
   picked: boolean;
 }
@@ -332,7 +331,7 @@ function gallery(state: LobbyFlowState, room: RoomStateMsg, decks: DeckCatalog):
     seat: seatIndex,
     heading: seatIndex === room.you ? 'Choose your deck' : `Choose the deck for AI seat ${seat.name}`,
     decks: [...decks].map(([id, deck]) => ({
-      id, name: deck.name, description: deck.description, deckType: deck.deckType, cardCount: deck.cards.length, picked: id === seat.deckId
+      id, name: deck.name, description: deck.description, cardCount: deck.cards.length, picked: id === seat.deckId
     }))
   };
 }

@@ -83,7 +83,7 @@ test('editor-saved card and deck resolve through the validated catalog, a mode s
 		assert.equal(
 			saveCanonicalDeck(
 				decksFile,
-				{ id: 'hero_deck', name: 'Hero Deck', description: 'Attack and storm.', deckType: 'player', cards: ['attack', 'storm_banner'] },
+				{ id: 'hero_deck', name: 'Hero Deck', description: 'Attack and storm.', cards: ['attack', 'storm_banner'] },
 				cardsFile,
 				{ mode: 'create' },
 			).status,

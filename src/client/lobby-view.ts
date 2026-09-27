@@ -258,7 +258,7 @@ export function createLobbyDom(parent: HTMLElement, actions: LobbyActions): Lobb
       for (const deck of view.gallery.decks) {
         const card = el('div', `deck${deck.picked ? ' picked' : ''}`);
         const meta = el('div', 'meta');
-        meta.append(el('span', undefined, deck.deckType), el('span', undefined, `${deck.cardCount} cards`));
+        meta.append(el('span', undefined, `${deck.cardCount} cards`));
         card.append(el('div', 't', deck.name), el('div', 'ds', deck.description), meta);
         card.addEventListener('click', () => actions.pickDeck(deck.id));
         gallery.append(card);

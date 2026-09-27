@@ -26,7 +26,7 @@ beforeEach(() => {
 		fetchCalls.push({ url, init });
 		if (init?.method === 'POST' && String(url).includes('delete-card')) return respond(200, { status: 'deleted', hash: 'def456' });
 		if (init?.method === 'POST' && String(url).includes('delete-deck')) return respond(200, { status: 'deleted', hash: 'deck456' });
-		if (String(url).includes('/api/decks')) return respond(200, { decks: { starter: { name: 'Starter', description: 'Holy.', deckType: 'player', cards: ['holy_wrath'] } }, hash: 'deckhash' });
+		if (String(url).includes('/api/decks')) return respond(200, { decks: { starter: { name: 'Starter', description: 'Holy.', cards: ['holy_wrath'] } }, hash: 'deckhash' });
 		if (String(url).includes('/api/art-families')) return respond(200, []);
 		if (String(url).includes('/api/cards')) return respond(200, CARDS_RESPONSE);
 		return respond(400, { error: 'unexpected fetch in test: ' + url });

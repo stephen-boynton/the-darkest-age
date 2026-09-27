@@ -52,7 +52,7 @@ describe('deckSummary', () => {
 });
 
 describe('validateDeckDraft', () => {
-	const complete: DeckDraft = { ...emptyDeckDraft(), id: 'test_deck', name: 'Test', deckType: 'player', description: 'A test deck.', entries: [{ cardId: 'attack', count: 2 }] };
+	const complete: DeckDraft = { ...emptyDeckDraft(), id: 'test_deck', name: 'Test', description: 'A test deck.', entries: [{ cardId: 'attack', count: 2 }] };
 
 	it('accepts a complete draft', () => {
 		expect(validateDeckDraft(complete)).toEqual([]);
@@ -72,13 +72,13 @@ describe('validateDeckDraft', () => {
 
 describe('round-trip', () => {
 	it('converts a draft to a definition with the canonical keys and duplicate card ids', () => {
-		const draft: DeckDraft = { ...emptyDeckDraft(), id: 'd', name: ' D ', deckType: 'both', description: ' Desc. ', entries: [{ cardId: 'attack', count: 3 }] };
-		expect(deckDraftToDefinition(draft)).toEqual({ id: 'd', name: 'D', deckType: 'both', description: 'Desc.', cards: ['attack', 'attack', 'attack'] });
+		const draft: DeckDraft = { ...emptyDeckDraft(), id: 'd', name: ' D ', description: ' Desc. ', entries: [{ cardId: 'attack', count: 3 }] };
+		expect(deckDraftToDefinition(draft)).toEqual({ id: 'd', name: 'D', description: 'Desc.', cards: ['attack', 'attack', 'attack'] });
 	});
 
 	it('loads a canonical deck with its real metadata', () => {
-		const def = canonicalDeckToDefinition('starter', { name: 'Starter', description: 'Basic.', deckType: 'enemy', cards: ['attack', 'attack'] });
-		expect(def).toEqual({ id: 'starter', name: 'Starter', description: 'Basic.', deckType: 'enemy', cards: ['attack', 'attack'] });
-		expect(deckDefinitionToDraft(def)).toMatchObject({ id: 'starter', name: 'Starter', description: 'Basic.', deckType: 'enemy', entries: [{ cardId: 'attack', count: 2 }] });
+		const def = canonicalDeckToDefinition('starter', { name: 'Starter', description: 'Basic.', cards: ['attack', 'attack'] });
+		expect(def).toEqual({ id: 'starter', name: 'Starter', description: 'Basic.', cards: ['attack', 'attack'] });
+		expect(deckDefinitionToDraft(def)).toMatchObject({ id: 'starter', name: 'Starter', description: 'Basic.', entries: [{ cardId: 'attack', count: 2 }] });
 	});
 });

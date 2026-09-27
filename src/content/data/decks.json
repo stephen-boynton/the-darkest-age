@@ -2,7 +2,6 @@
 	"warden": {
 		"name": "Warden",
 		"description": "A protector against the dark.",
-		"deckType": "player",
 		"cards": [
 			"attack",
 			"attack",
@@ -19,7 +18,6 @@
 	"pyrotechnik": {
 		"name": "Pyrotechnik",
 		"description": "Firestarter!",
-		"deckType": "player",
 		"cards": [
 			"attack",
 			"attack",
@@ -37,7 +35,6 @@
 	"spider_queen": {
 		"name": "Spider Queen",
 		"description": "Queen of spiders....",
-		"deckType": "enemy",
 		"cards": [
 			"attack",
 			"attack",
@@ -54,7 +51,6 @@
 	"baby_spider": {
 		"name": "Baby Spider",
 		"description": "Follows the Queen around.",
-		"deckType": "enemy",
 		"cards": [
 			"weak_attack",
 			"weak_attack",
