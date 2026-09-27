@@ -1,0 +1,42 @@
+{
+	"warden": {
+		"name": "Warden",
+		"description": "A protector against the dark.",
+		"classType": "player",
+		"maxHp": 40,
+		"energy": 3,
+		"handDraw": 4,
+		"initiativeBonus": 0,
+		"defaultDeck": "warden"
+	},
+	"pyrotechnik": {
+		"name": "Pyrotechnik",
+		"description": "Firestarter!",
+		"classType": "player",
+		"maxHp": 40,
+		"energy": 3,
+		"handDraw": 4,
+		"initiativeBonus": 0,
+		"defaultDeck": "pyrotechnik"
+	},
+	"spider_queen": {
+		"name": "Spider Queen",
+		"description": "Queen of spiders....",
+		"classType": "enemy",
+		"maxHp": 40,
+		"energy": 3,
+		"handDraw": 4,
+		"initiativeBonus": 0,
+		"defaultDeck": "spider_queen"
+	},
+	"baby_spider": {
+		"name": "Baby Spider",
+		"description": "Follows the Queen around.",
+		"classType": "enemy",
+		"maxHp": 20,
+		"energy": 3,
+		"handDraw": 4,
+		"initiativeBonus": 0,
+		"defaultDeck": "baby_spider"
+	}
+}

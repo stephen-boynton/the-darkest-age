@@ -46,7 +46,11 @@ export interface SynergyDefinition {
 
 export interface Combatant {
   id: string; name: string; team: number; controller: Controller; alive: boolean;
+  /** The class this combatant plays as: opaque to rules, which never read class content. */
+  classId: string;
   hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
+  /** Cards drawn at the start of each of this combatant's own turns. */
+  handDraw: number;
   deck: string[]; hand: string[]; discard: string[]; exhaust: string[];
   statuses: Record<string, Status>;
   /** Whether the combatant applied a defend effect during their current own turn (shieldTeam does not count). */
@@ -89,5 +93,6 @@ export type BattleEvent =
   | { type: 'ActorDied'; combatantIndex: number }
   | { type: 'BattleEnded'; /** The sole surviving team, or -1 when all teams were eliminated simultaneously. */ winnerTeam: number };
 
-export interface CombatantSpec { id: string; name: string; team: number; controller: Controller; maxHp: number; energy: number; deck: string; }
+/** A combatant flattened from its seat, class, and chosen deck: everything rules need to build it. */
+export interface CombatantSpec { id: string; name: string; team: number; controller: Controller; classId: string; maxHp: number; energy: number; handDraw: number; deck: string; }
 

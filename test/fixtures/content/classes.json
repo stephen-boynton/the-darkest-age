@@ -1,0 +1,62 @@
+{
+	"starter": {
+		"name": "Starter",
+		"description": "The default solo player.",
+		"classType": "player",
+		"maxHp": 40,
+		"energy": 3,
+		"handDraw": 4,
+		"initiativeBonus": 0,
+		"defaultDeck": "player_starter"
+	},
+	"brute": {
+		"name": "Brute",
+		"description": "The default AI opponent.",
+		"classType": "enemy",
+		"maxHp": 40,
+		"energy": 3,
+		"handDraw": 4,
+		"initiativeBonus": 0,
+		"defaultDeck": "enemy_starter"
+	},
+	"skirmisher": {
+		"name": "Skirmisher",
+		"description": "A co-op hero.",
+		"classType": "player",
+		"maxHp": 35,
+		"energy": 3,
+		"handDraw": 4,
+		"initiativeBonus": 0,
+		"defaultDeck": "coop_skirmish"
+	},
+	"wight": {
+		"name": "Wight",
+		"description": "The co-op boss.",
+		"classType": "enemy",
+		"maxHp": 90,
+		"energy": 4,
+		"handDraw": 4,
+		"initiativeBonus": 0,
+		"defaultDeck": "enemy_starter"
+	},
+	"duelist": {
+		"name": "Duelist",
+		"description": "The default PvP fighter.",
+		"classType": "both",
+		"maxHp": 40,
+		"energy": 3,
+		"handDraw": 4,
+		"initiativeBonus": 0,
+		"defaultDeck": "shared_skirmish"
+	},
+	"minion": {
+		"name": "Minion",
+		"description": "What the Host adds.",
+		"classType": "enemy",
+		"maxHp": 20,
+		"energy": 3,
+		"handDraw": 4,
+		"initiativeBonus": 0,
+		"defaultDeck": "enemy_starter"
+	}
+}

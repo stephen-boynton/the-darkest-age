@@ -14,7 +14,7 @@ const WINDOW = 5 * 60 * 1000;
 function oneHitFromVictory(): BattleSession {
   const attack: CardDefinition = { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] } as CardDefinition;
   const combatant = (i: number, hp: number): BattleState['combatants'][number] => ({
-    id: `c${i}`, name: `C${i}`, team: i, controller: 'human', alive: true,
+    id: `c${i}`, name: `C${i}`, team: i, controller: 'human', classId: 'test', handDraw: 4, alive: true,
     hp, maxHp: 40, energy: 3, maxEnergy: 3, block: 0,
     deck: ['attack'], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false
   });

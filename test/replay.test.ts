@@ -19,8 +19,8 @@ const cards = new Map([
 ]);
 
 const duelSpecs: CombatantSpec[] = [
-  { id: 'north', name: 'North', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'duel' },
-  { id: 'south', name: 'South', team: 1, controller: 'human', maxHp: 40, energy: 3, deck: 'duel' }
+  { id: 'north', name: 'North', team: 0, controller: 'human', classId: 'duelist', maxHp: 40, energy: 3, handDraw: 4, deck: 'duel' },
+  { id: 'south', name: 'South', team: 1, controller: 'human', classId: 'duelist', maxHp: 40, energy: 3, handDraw: 4, deck: 'duel' }
 ];
 const decks = new Map([['duel', { cards: ['scout', 'attack', 'defend', 'venom', 'heavy', 'ember', 'heavy', 'attack', 'defend', 'ward'] }]]);
 

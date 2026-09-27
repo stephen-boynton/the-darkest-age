@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBattleSessionFromSpecs } from '../src/session/index.js';
+import type { CombatantSpec } from '../src/rules/types.js';
 import { createRoom, FakeSocket, joinRoom, lastError, lobbyRuntime, player, readyAndStart } from './lobby-fixtures.js';
 
 // --- browsing and the room list ---
@@ -134,7 +135,7 @@ test('leave releases the seat at once and returns the socket to browsing', () =>
   assert.equal(lastError(guest), 'you are not seated in a room');
 });
 
-test('a released seat resets to the mode-default deck for its next occupant', () => {
+test('a released seat resets to its mode class\'s default deck for its next occupant', () => {
   const { runtime } = lobbyRuntime();
   const host = player(runtime, 'Ann').socket;
   const guest = player(runtime, 'Bo').socket;
@@ -325,32 +326,55 @@ test('each combatant is dealt from its seat\'s selected deck when the battle sta
 
 // --- added enemies ---
 
-test('the Host adds enemy seats that copy the last seat\'s deck and join the enemy team', () => {
+test('battle start flattens each seat\'s class and chosen deck into its combatant', () => {
+  const specs: CombatantSpec[][] = [];
+  const { runtime } = lobbyRuntime({
+    sessionFor: (given, seed, cat) => {
+      specs.push([...given]);
+      return createBattleSessionFromSpecs(given, seed, cat);
+    }
+  });
+  const host = player(runtime, 'Ann').socket;
+  createRoom(runtime, host, 'coop');
+  const guest = player(runtime, 'Bo').socket;
+  joinRoom(runtime, guest, host.room.roomId);
+  runtime.handleMessage(guest, { t: 'select_deck', deckId: 'shared_skirmish' });
+  readyAndStart(runtime, host, guest);
+  assert.deepEqual(specs[0], [
+    { id: 'warden', name: 'Warden', team: 0, controller: 'human', classId: 'skirmisher', maxHp: 35, energy: 3, handDraw: 4, deck: 'coop_skirmish' },
+    { id: 'pyre', name: 'Pyre', team: 0, controller: 'human', classId: 'skirmisher', maxHp: 35, energy: 3, handDraw: 4, deck: 'shared_skirmish' },
+    { id: 'wight', name: 'Wight', team: 1, controller: 'ai', classId: 'wight', maxHp: 90, energy: 4, handDraw: 4, deck: 'enemy_starter' }
+  ]);
+});
+
+test('the Host adds enemy seats that play the added-enemy class with its default deck', () => {
   const { runtime } = lobbyRuntime();
   const host = player(runtime, 'Ann').socket;
   createRoom(runtime, host, 'pve');
   runtime.handleMessage(host, { t: 'set_ai_deck', seat: 1, deckId: 'shared_skirmish' });
   runtime.handleMessage(host, { t: 'add_enemy' });
   runtime.handleMessage(host, { t: 'add_enemy' });
-  assert.deepEqual(host.room.seats.slice(1), [
-    { index: 1, name: 'Enemy', team: 1, controller: 'ai', occupant: null, deckId: 'shared_skirmish', ready: false, added: false },
-    { index: 2, name: 'Enemy 2', team: 1, controller: 'ai', occupant: null, deckId: 'shared_skirmish', ready: false, added: true },
-    { index: 3, name: 'Enemy 3', team: 1, controller: 'ai', occupant: null, deckId: 'shared_skirmish', ready: false, added: true }
+  assert.deepEqual(host.room.seats.slice(1).map(seat => [seat.index, seat.name, seat.team, seat.controller, seat.deckId, seat.added]), [
+    [1, 'Enemy', 1, 'ai', 'shared_skirmish', false],
+    [2, 'Enemy 2', 1, 'ai', 'enemy_starter', true],
+    [3, 'Enemy 3', 1, 'ai', 'enemy_starter', true]
   ]);
   // An added enemy's deck is overridden like any AI seat's.
-  runtime.handleMessage(host, { t: 'set_ai_deck', seat: 3, deckId: 'enemy_starter' });
-  assert.equal(host.room.seats[3]!.deckId, 'enemy_starter');
+  runtime.handleMessage(host, { t: 'set_ai_deck', seat: 3, deckId: 'coop_skirmish' });
+  assert.equal(host.room.seats[3]!.deckId, 'coop_skirmish');
 });
 
-test('added enemies fight in the battle with the added-enemy stats and their own decks', () => {
+test('added enemies fight in the battle with the added-enemy class\'s stats, and a deck override wins', () => {
   const { runtime } = lobbyRuntime();
   const host = player(runtime, 'Ann').socket;
   createRoom(runtime, host, 'pve');
   runtime.handleMessage(host, { t: 'add_enemy' });
   runtime.handleMessage(host, { t: 'set_ai_deck', seat: 2, deckId: 'coop_skirmish' });
   readyAndStart(runtime, host);
-  const view = host.last('update').view as { combatants: { name: string; team: number; controller: string; maxHp: number; handCount: number; deckCount: number }[] };
-  assert.deepEqual(view.combatants.map(c => [c.name, c.team, c.controller, c.maxHp]), [['Player', 0, 'human', 40], ['Enemy', 1, 'ai', 40], ['Enemy 2', 1, 'ai', 40]]);
+  const view = host.last('update').view as { combatants: { name: string; team: number; controller: string; classId: string; maxHp: number; handCount: number; deckCount: number }[] };
+  assert.deepEqual(view.combatants.map(c => [c.name, c.team, c.controller, c.classId, c.maxHp]), [
+    ['Player', 0, 'human', 'starter', 40], ['Enemy', 1, 'ai', 'brute', 40], ['Enemy 2', 1, 'ai', 'minion', 20]
+  ]);
   assert.equal(view.combatants[2]!.handCount + view.combatants[2]!.deckCount, 7);
 });
 

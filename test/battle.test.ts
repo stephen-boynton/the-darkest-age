@@ -51,7 +51,7 @@ test('every combatant starts a fresh battle with a non-empty hand dealt from the
   for (const mode of ['pve', 'coop', 'pvp'] as Mode[]) {
     const battle = battleFor(mode, 5);
     for (const combatant of battle.combatants) {
-      const fullDeck = catalog.decks.get(catalog.modeSpecs[mode].find(spec => spec.id === combatant.id)!.deck)!.cards;
+      const fullDeck = catalog.decks.get(catalog.classes.get(combatant.classId)!.defaultDeck)!.cards;
       assert.ok(combatant.hand.length > 0, `${mode}/${combatant.id} should start with a playable hand`);
       assert.equal(combatant.hand.length + combatant.deck.length, fullDeck.length, `${mode}/${combatant.id} hand+deck should still total the full deck`);
       for (const cardId of combatant.hand) assert.ok(fullDeck.includes(cardId), `${mode}/${combatant.id} hand card ${cardId} should come from their own deck`);
@@ -64,7 +64,7 @@ test('decks are shuffled with the seeded battle rng in specification order', () 
   // Replay the chained shuffle manually: each combatant's deck shuffles from the previous state.
   let state = 123 >>> 0;
   const expectedDecks = specs.map(spec => {
-    const result = shuffle(catalog.decks.get(spec.deck)!.cards, state);
+    const result = shuffle(catalog.decks.get(catalog.classes.get(spec.classId)!.defaultDeck)!.cards, state);
     state = result.state;
     return result.items;
   });
@@ -120,4 +120,12 @@ test('a battle dealt from chosen decks replays byte-identically from its initial
   const cards = new Map(catalog.cards.map(card => [card.id, card]));
   const replayed = replay(battleFor('pvp', 21, decks), cards, session.intentLog);
   assert.equal(JSON.stringify(replayed.state), JSON.stringify(session.state));
+});
+
+test('each combatant carries its class id and hand draw, and the class id reaches every seat\'s view', () => {
+  const session = createBattleSession('coop', 3, catalog);
+  assert.deepEqual(session.state.combatants.map(c => [c.classId, c.handDraw]), [['skirmisher', 4], ['skirmisher', 4], ['wight', 4]]);
+  for (const viewer of [0, 2, -1]) {
+    assert.deepEqual(session.viewForSeat(viewer).combatants.map(c => c.classId), ['skirmisher', 'skirmisher', 'wight']);
+  }
 });

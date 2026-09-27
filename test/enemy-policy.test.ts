@@ -19,7 +19,7 @@ const cards = new Map([
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
-  id, name: id, team, controller: 'ai', alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
+  id, name: id, team, controller: 'ai', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
   block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, ...overrides
 });
 

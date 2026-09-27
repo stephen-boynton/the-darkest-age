@@ -1,19 +1,15 @@
-import type { CombatantSpec, Mode } from '../rules/types.js';
-export type { CombatantSpec };
+import type { CombatantSeat } from './classes.js';
+import type { Mode } from '../rules/types.js';
 
-/**
- * A mode's combatant as authored. `deck` is optional and only a preference:
- * decks come and go in the card editor, so an absent or deleted deck falls
- * back to a default chosen from whatever decks exist (see `defaultDeckFor`).
- */
-export type ModeCombatantSpec = Omit<CombatantSpec, 'deck'> & { deck?: string };
+/** A mode's seat as authored: who sits there and which class it plays as. Stats and deck come from the class. */
+export interface ModeSeat extends CombatantSeat { classId: string }
 
-export const modeSpecs: Record<Mode, ModeCombatantSpec[]> = {
-  pve: [{ id: 'player', name: 'Player', team: 0, controller: 'human', maxHp: 40, energy: 3 }, { id: 'enemy', name: 'Enemy', team: 1, controller: 'ai', maxHp: 40, energy: 3 }],
-  coop: [{ id: 'warden', name: 'Warden', team: 0, controller: 'human', maxHp: 35, energy: 3 }, { id: 'pyre', name: 'Pyre', team: 0, controller: 'human', maxHp: 35, energy: 3 }, { id: 'wight', name: 'Wight', team: 1, controller: 'ai', maxHp: 90, energy: 4 }],
-  pvp: [{ id: 'north', name: 'North', team: 0, controller: 'human', maxHp: 40, energy: 3 }, { id: 'south', name: 'South', team: 1, controller: 'human', maxHp: 40, energy: 3 }]
+export const modeSpecs: Record<Mode, ModeSeat[]> = {
+  pve: [{ id: 'player', name: 'Player', team: 0, controller: 'human', classId: 'warden' }, { id: 'enemy', name: 'Enemy', team: 1, controller: 'ai', classId: 'spider_queen' }],
+  coop: [{ id: 'warden', name: 'Warden', team: 0, controller: 'human', classId: 'warden' }, { id: 'pyre', name: 'Pyre', team: 0, controller: 'human', classId: 'pyrotechnik' }, { id: 'queen', name: 'Queen', team: 1, controller: 'ai', classId: 'spider_queen' }],
+  pvp: [{ id: 'north', name: 'North', team: 0, controller: 'human', classId: 'warden' }, { id: 'south', name: 'South', team: 1, controller: 'human', classId: 'warden' }]
 };
 
-/** Enemies the Host adds in the room lobby join the enemy team with these stats. */
+/** Enemies the Host adds in the room lobby join the enemy team as this class, with its default deck. */
 export const ADDED_ENEMY_TEAM = 1;
-export const ADDED_ENEMY_STATS = { maxHp: 40, energy: 3 } as const;
+export const ADDED_ENEMY_CLASS = 'baby_spider';

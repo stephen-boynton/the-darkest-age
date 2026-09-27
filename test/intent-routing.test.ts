@@ -114,7 +114,7 @@ function sessionWithHands(hands: string[][], decks: string[][] = [], activeIndex
     cardDef('scout', { action: [{ kind: 'draw', amount: 2 }] })
   ];
   const combatant = (i: number, team: number): BattleState['combatants'][number] => ({
-    id: `c${i}`, name: `C${i}`, team, controller: 'human', alive: true,
+    id: `c${i}`, name: `C${i}`, team, controller: 'human', classId: 'test', handDraw: 4, alive: true,
     hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0,
     deck: decks[i] ?? ['ember'], hand: hands[i] ?? [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false
   });

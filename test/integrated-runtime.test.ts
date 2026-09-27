@@ -17,6 +17,8 @@ import { fixtureCatalog } from './content-fixture.js';
 import { replay, BattleSession, redactEventsForViewer } from '../src/session/index.js';
 import { createBattleFromSpecs } from '../src/rules/index.js';
 import type { BattleCatalog } from '../src/session/index.js';
+import { combatantSpecFor, type CanonicalClass } from '../src/content/classes.js';
+import type { ModeSeat } from '../src/content/modes.js';
 import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, Intent, Mode } from '../src/rules/types.js';
 import type { ServerMsg } from '../src/net/protocol.js';
 import type { BatchUpdate } from '../src/client/event-batch-animator.js';
@@ -35,20 +37,31 @@ const cards = new Map<string, CardDefinition>(
 );
 const brawl: readonly string[] = ['attack', 'attack', 'attack', 'fire_strike', 'focus', 'focus'];
 const aiCast: readonly string[] = ['attack', 'focus', 'focus'];
-const modeSpecs = {
+const testClass = (name: string, maxHp: number, energy: number, defaultDeck: string): CanonicalClass =>
+  ({ name, description: name, classType: 'both', maxHp, energy, handDraw: 4, initiativeBonus: 0, defaultDeck });
+const classes = new Map<string, CanonicalClass>([
+  ...shipped.classes,
+  ['brawler', testClass('Brawler', 40, 3, 'brawl')],
+  ['caster', testClass('Caster', 40, 3, 'ai_cast')],
+  ['coop_brawler', testClass('Coop Brawler', 35, 3, 'brawl')],
+  ['boss_caster', testClass('Boss Caster', 60, 4, 'ai_cast')]
+]);
+const modeSpecs: Record<Mode, readonly ModeSeat[]> = {
   ...shipped.modeSpecs,
   pve: [
-    { id: 'player', name: 'Player', team: 0, controller: 'human' as const, maxHp: 40, energy: 3, deck: 'brawl' },
-    { id: 'enemy', name: 'Enemy', team: 1, controller: 'ai' as const, maxHp: 40, energy: 3, deck: 'ai_cast' }
+    { id: 'player', name: 'Player', team: 0, controller: 'human', classId: 'brawler' },
+    { id: 'enemy', name: 'Enemy', team: 1, controller: 'ai', classId: 'caster' }
   ],
   coop: [
-    { id: 'warden', name: 'Warden', team: 0, controller: 'human' as const, maxHp: 35, energy: 3, deck: 'brawl' },
-    { id: 'pyre', name: 'Pyre', team: 0, controller: 'human' as const, maxHp: 35, energy: 3, deck: 'brawl' },
-    { id: 'wight', name: 'Wight', team: 1, controller: 'ai' as const, maxHp: 60, energy: 4, deck: 'ai_cast' }
+    { id: 'warden', name: 'Warden', team: 0, controller: 'human', classId: 'coop_brawler' },
+    { id: 'pyre', name: 'Pyre', team: 0, controller: 'human', classId: 'coop_brawler' },
+    { id: 'wight', name: 'Wight', team: 1, controller: 'ai', classId: 'boss_caster' }
   ]
 };
+/** A mode's seats flattened with their classes' default decks. */
+const flatSpecs = (mode: Mode): CombatantSpec[] => modeSpecs[mode].map(seat => combatantSpecFor(seat, seat.classId, classes.get(seat.classId)!));
 const decks = new Map<string, { readonly cards: readonly string[] }>([...shipped.decks, ['brawl', { cards: brawl }], ['ai_cast', { cards: aiCast }]]);
-const testCatalog = { modeSpecs, decks, cards: [...cards.values()] } as unknown as BattleCatalog;
+const testCatalog: BattleCatalog & { addedEnemyClass: string } = { modeSpecs, classes, decks, cards: [...cards.values()], addedEnemyClass: shipped.addedEnemyClass };
 
 /**
  * The documented test-only session factory seam: the production Session over
@@ -57,7 +70,7 @@ const testCatalog = { modeSpecs, decks, cards: [...cards.values()] } as unknown 
  * Session replay comparison, so both sides stay byte-identical.
  */
 function makeInjectedSession(from: Mode | readonly CombatantSpec[], seed: number): BattleSession {
-  const state: BattleState = createBattleFromSpecs(typeof from === 'string' ? modeSpecs[from] : from, seed, decks);
+  const state: BattleState = createBattleFromSpecs(typeof from === 'string' ? flatSpecs(from) : from, seed, decks);
   for (const combatant of state.combatants) combatant.hand = ['attack', 'fire_strike', 'focus', 'defend'];
   return new BattleSession(state, cards);
 }
@@ -507,7 +520,7 @@ test('deterministic replay: byte-identical state and events through the Session-
   );
 
   // And the recorded-log replay entry point agrees with the live session.
-  const initial = createBattleFromSpecs(modeSpecs.pve, seed, decks);
+  const initial = createBattleFromSpecs(flatSpecs('pve'), seed, decks);
   for (const combatant of initial.combatants) combatant.hand = ['attack', 'fire_strike', 'focus', 'defend'];
   // replay() prefixes its own copy of the opening events; the room stream
   // starts at the first accepted intent, so skip the replay opening event.

@@ -12,6 +12,11 @@ import { blankCard, draftToCanonicalCard, validateDraft } from '../src/card-edit
 import { validateContent, type RawContent } from '../src/content/catalog.js';
 import type { Mode } from '../src/rules/types.js';
 
+/** A minimal class playing the given deck. */
+function classFor(defaultDeck: string): Record<string, unknown> {
+	return { name: 'Hero', description: 'A hero.', classType: 'player', maxHp: 30, energy: 3, handDraw: 4, initiativeBonus: 0, defaultDeck };
+}
+
 const BASE: RawContent = {
 	cards: [
 		{
@@ -24,19 +29,21 @@ const BASE: RawContent = {
 		},
 	],
 	decks: { starter: { name: 'Starter', description: 'Attacks.', deckType: 'player', cards: ['attack'] } },
+	classes: { hero: classFor('starter') },
 	modes: {
-		pve: [{ id: 'hero', name: 'Hero', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'starter' }],
+		pve: [{ id: 'hero', name: 'Hero', team: 0, controller: 'human', classId: 'hero' }],
 		coop: [],
 		pvp: [],
 	} as unknown as RawContent['modes'],
+	addedEnemyClass: 'hero',
 };
 
 function minimalContent(cards: unknown): RawContent {
 	// Fill all modes with valid single-combatant specs using the starter deck.
 	const modes: Record<Mode, Array<Record<string, unknown>>> = {
-		pve: [{ id: 'a', name: 'A', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'starter' }],
-		coop: [{ id: 'b', name: 'B', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'starter' }],
-		pvp: [{ id: 'c', name: 'C', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'starter' }],
+		pve: [{ id: 'a', name: 'A', team: 0, controller: 'human', classId: 'hero' }],
+		coop: [{ id: 'b', name: 'B', team: 0, controller: 'human', classId: 'hero' }],
+		pvp: [{ id: 'c', name: 'C', team: 0, controller: 'human', classId: 'hero' }],
 	};
 	return { ...(BASE as RawContent), cards: cards as RawContent['cards'], modes: modes as unknown as RawContent['modes'] };
 }
@@ -137,21 +144,22 @@ test('editor-saved deck round-trips and resolves via a runtime mode specificatio
 		};
 		assert.equal(saveCanonicalDeck(decksFile, deck, cardsFile, { mode: 'create' }).status, 'saved');
 
-		// A runtime mode spec references the new deck id.
+		// A runtime mode spec plays a class whose default deck is the new deck.
 		const modes: Record<Mode, Array<Record<string, unknown>>> = {
-			pve: [{ id: 'a', name: 'A', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'storm_deck' }],
-			coop: [{ id: 'b', name: 'B', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'storm_deck' }],
-			pvp: [{ id: 'c', name: 'C', team: 0, controller: 'human', maxHp: 30, energy: 3, deck: 'storm_deck' }],
+			pve: [{ id: 'a', name: 'A', team: 0, controller: 'human', classId: 'storm' }],
+			coop: [{ id: 'b', name: 'B', team: 0, controller: 'human', classId: 'storm' }],
+			pvp: [{ id: 'c', name: 'C', team: 0, controller: 'human', classId: 'storm' }],
 		};
 
 		// The game catalog loads the same files — no conversion step.
 		const { cards } = loadCanonicalCards(cardsFile);
 		const { decks } = loadCanonicalDecks(decksFile);
-		const validated = validateContent({ cards: cards as RawContent['cards'], decks, modes: modes as unknown as RawContent['modes'] });
+		const classes = { storm: classFor('storm_deck') };
+		const validated = validateContent({ cards: cards as RawContent['cards'], decks, classes, modes: modes as unknown as RawContent['modes'], addedEnemyClass: 'storm' });
 		assert.ok(validated.decks.has('storm_deck'));
 		// The metadata the editor authored is what a player will see in the lobby.
 		assert.deepEqual(validated.decks.get('storm_deck'), { name: 'Storm Deck', description: 'Thunder and steel.', deckType: 'both', cards: ['attack', 'storm_banner'] });
-		assert.equal(validated.modeSpecs.pve[0]?.deck, 'storm_deck');
+		assert.equal(validated.classes.get(validated.modeSpecs.pve[0]!.classId)?.defaultDeck, 'storm_deck');
 
 		// Unknown card references are rejected before the catalog ever sees them.
 		assert.equal(

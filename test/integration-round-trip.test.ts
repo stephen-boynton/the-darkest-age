@@ -44,17 +44,19 @@ const BASE_CARDS: RawContent['cards'] = [
 ];
 
 function modeContent(cards: RawContent['cards'], decks: RawContent['decks']): RawContent {
-	const combatant = (id: string, team: number, deck: string) => ({
-		id, name: id, team, controller: 'human' as const, maxHp: 30, energy: 3, deck,
+	const combatant = (id: string, team: number) => ({
+		id, name: id, team, controller: 'human' as const, classId: 'hero',
 	});
 	return {
 		cards,
 		decks,
+		classes: { hero: { name: 'Hero', description: 'A hero.', classType: 'player', maxHp: 30, energy: 3, handDraw: 4, initiativeBonus: 0, defaultDeck: 'hero_deck' } },
 		modes: {
-			pve: [combatant('hero', 0, 'hero_deck'), combatant('enemy', 1, 'hero_deck')],
-			coop: [combatant('warden', 0, 'hero_deck')],
-			pvp: [combatant('north', 0, 'hero_deck')],
+			pve: [combatant('hero', 0), combatant('enemy', 1)],
+			coop: [combatant('warden', 0)],
+			pvp: [combatant('north', 0)],
 		},
+		addedEnemyClass: 'hero',
 	};
 }
 

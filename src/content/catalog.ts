@@ -1,6 +1,8 @@
 import cardsJson from './data/cards.json' with { type: 'json' };
 import decksJson from './data/decks.json' with { type: 'json' };
-import { modeSpecs, type CombatantSpec } from './modes.js';
+import classesJson from './data/classes.json' with { type: 'json' };
+import { ADDED_ENEMY_CLASS, modeSpecs, type ModeSeat } from './modes.js';
+import { validateClass, type CanonicalClass } from './classes.js';
 import type { CardDefinition, Controller, Effect, Mode, StagingCondition, SynergyDefinition } from '../rules/types.js';
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
@@ -10,7 +12,11 @@ export type RawDeck = { name?: unknown; description?: unknown; deckType?: unknow
 export type RawContent = {
   cards: RawCard[];
   decks: Record<string, RawDeck>;
-  modes: Record<Mode, Array<{ id?: string; name?: string; team?: number; controller?: string; maxHp?: number; energy?: number; deck?: string }>>;
+  /** `classes.json`; absent when the file is missing. */
+  classes?: Record<string, unknown>;
+  modes: Record<Mode, Array<{ id?: string; name?: string; team?: number; controller?: string; classId?: string }>>;
+  /** The class an enemy the Host adds in the lobby plays as. */
+  addedEnemyClass: string;
 };
 
 /** A playtesting label for who a deck is meant for; nothing filters or restricts by it. */
@@ -28,7 +34,11 @@ export interface CanonicalDeck {
 export interface ContentCatalog {
   cards: readonly CardDefinition[];
   decks: ReadonlyMap<string, CanonicalDeck>;
-  modeSpecs: Readonly<Record<Mode, readonly CombatantSpec[]>>;
+  /** Classes in file order. */
+  classes: ReadonlyMap<string, CanonicalClass>;
+  /** Mode seats as class references, never pre-resolved: the lobby can switch a seat's class. */
+  modeSpecs: Readonly<Record<Mode, readonly ModeSeat[]>>;
+  addedEnemyClass: string;
 }
 
 const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'damageAll']);
@@ -131,36 +141,20 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
   } as CardDefinition;
 }
 
-function validateCombatantSpec(spec: RawContent['modes'][Mode][number], mode: Mode, seen: Set<string>, decks: ReadonlyMap<string, CanonicalDeck>): CombatantSpec {
-  if (!isObject(spec)) throw new Error(`Mode ${mode} has a non-object combatant spec`);
-  if (typeof spec.id !== 'string' || spec.id === '') throw new Error(`Mode ${mode} combatant is missing id`);
-  if (seen.has(spec.id)) throw new Error(`Mode ${mode} has duplicate combatant id: ${spec.id}`);
-  seen.add(spec.id);
-  if (typeof spec.name !== 'string' || spec.name === '') throw new Error(`Mode ${mode} combatant ${spec.id} is missing name`);
-  if (typeof spec.team !== 'number' || spec.team < 0) throw new Error(`Mode ${mode} combatant ${spec.id} has an invalid team`);
-  if (spec.controller !== 'human' && spec.controller !== 'ai') throw new Error(`Mode ${mode} combatant ${spec.id} has an invalid controller: ${String(spec.controller)}`);
-  if (typeof spec.maxHp !== 'number' || spec.maxHp <= 0) throw new Error(`Mode ${mode} combatant ${spec.id} has invalid maxHp`);
-  if (typeof spec.energy !== 'number' || spec.energy <= 0) throw new Error(`Mode ${mode} combatant ${spec.id} has invalid energy`);
-  if (spec.deck !== undefined && typeof spec.deck !== 'string') throw new Error(`Mode ${mode} combatant ${spec.id} has an invalid deck`);
-  const controller = spec.controller as Controller;
-  const deck = spec.deck !== undefined && decks.has(spec.deck) ? spec.deck : defaultDeckFor(controller, decks);
-  return { id: spec.id, name: spec.name, team: spec.team, controller, maxHp: spec.maxHp, energy: spec.energy, deck };
-}
+const MODE_SEAT_FIELDS: ReadonlySet<string> = new Set(['id', 'name', 'team', 'controller', 'classId']);
 
-/**
- * The deck a seat starts with when its mode spec names none, or names one the
- * card editor has since deleted: the first deck whose deck type suits the
- * controller (player or both for humans, enemy or both for AI), else the first
- * deck of all. Deck type only orders the preference; it never restricts.
- */
-export function defaultDeckFor(controller: Controller, decks: ReadonlyMap<string, CanonicalDeck>): string {
-  const suits: DeckType = controller === 'human' ? 'player' : 'enemy';
-  for (const [deckId, deck] of decks) {
-    if (deck.deckType === suits || deck.deckType === 'both') return deckId;
-  }
-  const first = decks.keys().next();
-  if (first.done) throw new Error('No decks: add at least one deck in the card editor');
-  return first.value;
+function validateModeSeat(seat: RawContent['modes'][Mode][number], mode: Mode, seen: Set<string>, classes: ReadonlyMap<string, CanonicalClass>): ModeSeat {
+  if (!isObject(seat)) throw new Error(`Mode ${mode} has a non-object combatant spec`);
+  if (typeof seat.id !== 'string' || seat.id === '') throw new Error(`Mode ${mode} combatant is missing id`);
+  if (seen.has(seat.id)) throw new Error(`Mode ${mode} has duplicate combatant id: ${seat.id}`);
+  seen.add(seat.id);
+  const extra = Object.keys(seat).find(key => !MODE_SEAT_FIELDS.has(key));
+  if (extra !== undefined) throw new Error(`Mode ${mode} combatant ${seat.id} has an unexpected field: ${extra}`);
+  if (typeof seat.name !== 'string' || seat.name === '') throw new Error(`Mode ${mode} combatant ${seat.id} is missing name`);
+  if (typeof seat.team !== 'number' || seat.team < 0) throw new Error(`Mode ${mode} combatant ${seat.id} has an invalid team`);
+  if (seat.controller !== 'human' && seat.controller !== 'ai') throw new Error(`Mode ${mode} combatant ${seat.id} has an invalid controller: ${String(seat.controller)}`);
+  if (typeof seat.classId !== 'string' || !classes.has(seat.classId)) throw new Error(`Mode ${mode} combatant ${seat.id} references unknown class: ${String(seat.classId)}`);
+  return { id: seat.id, name: seat.name, team: seat.team, controller: seat.controller as Controller, classId: seat.classId };
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -180,8 +174,8 @@ function validateDeck(deckId: string, deck: RawDeck, cardIds: Set<string>): Cano
   return { name: deck.name, description: deck.description, deckType: deck.deckType as DeckType, cards: [...(deck.cards as string[])] };
 }
 
-/** Validates the full content catalog: cards, decks, and every mode spec. Throws on the first problem. */
-export function validateContent(content: RawContent): { cards: CardDefinition[]; decks: Map<string, CanonicalDeck>; modeSpecs: Record<Mode, CombatantSpec[]> } {
+/** Validates the full content catalog: cards, decks, classes, and every mode spec. Throws on the first problem. */
+export function validateContent(content: RawContent): { cards: CardDefinition[]; decks: Map<string, CanonicalDeck>; classes: Map<string, CanonicalClass>; modeSpecs: Record<Mode, ModeSeat[]>; addedEnemyClass: string } {
   const ids = new Set<string>();
   const cards = content.cards.map(card => validateCard(card, ids));
   const decks = new Map<string, CanonicalDeck>();
@@ -194,22 +188,46 @@ export function validateContent(content: RawContent): { cards: CardDefinition[];
     deckNames.set(key, deckId);
     decks.set(deckId, deck);
   }
+  if (decks.size === 0) throw new Error('No decks: add at least one deck in the card editor');
+  const classes = validateClasses(content.classes, decks);
   const expectedModes: Mode[] = ['pve', 'coop', 'pvp'];
-  const validatedSpecs = new Map<Mode, CombatantSpec[]>();
+  const validatedSpecs = new Map<Mode, ModeSeat[]>();
   for (const mode of expectedModes) {
     const specs = content.modes[mode];
     if (!Array.isArray(specs) || specs.length === 0) throw new Error(`Mode ${mode} has no combatant specs`);
     const seen = new Set<string>();
-    validatedSpecs.set(mode, specs.map(spec => validateCombatantSpec(spec, mode, seen, decks)));
+    validatedSpecs.set(mode, specs.map(spec => validateModeSeat(spec, mode, seen, classes)));
   }
-  const modeSpecs = Object.fromEntries(validatedSpecs) as Record<Mode, CombatantSpec[]>;
-  return { cards, decks, modeSpecs };
+  const modeSpecs = Object.fromEntries(validatedSpecs) as Record<Mode, ModeSeat[]>;
+  if (!classes.has(content.addedEnemyClass)) throw new Error(`The added enemy references unknown class: ${String(content.addedEnemyClass)}`);
+  return { cards, decks, classes, modeSpecs, addedEnemyClass: content.addedEnemyClass };
+}
+
+function validateClasses(raw: RawContent['classes'], decks: ReadonlyMap<string, CanonicalDeck>): Map<string, CanonicalClass> {
+  if (!isObject(raw) || Array.isArray(raw) || Object.keys(raw).length === 0) throw new Error('No classes: add at least one class in the card editor');
+  const classes = new Map<string, CanonicalClass>();
+  const names = new Map<string, string>();
+  for (const [classId, entry] of Object.entries(raw)) {
+    const klass = validateClass(classId, entry, decks);
+    const key = klass.name.trim().toLowerCase();
+    const clash = names.get(key);
+    if (clash !== undefined) throw new Error(`Duplicate class name "${klass.name.trim()}": classes ${clash} and ${classId}`);
+    names.set(key, classId);
+    classes.set(classId, klass);
+  }
+  return classes;
 }
 
 /** Validates raw content and freezes it into a catalog. Throws on the first problem. */
 export function createContentCatalog(content: RawContent): ContentCatalog {
   const validated = validateContent(content);
-  return Object.freeze({ cards: Object.freeze(validated.cards), decks: validated.decks, modeSpecs: Object.fromEntries(Object.entries(validated.modeSpecs).map(([mode, specs]) => [mode, Object.freeze(specs)])) as Record<Mode, readonly CombatantSpec[]> });
+  return Object.freeze({
+    cards: Object.freeze(validated.cards),
+    decks: validated.decks,
+    classes: validated.classes,
+    modeSpecs: Object.fromEntries(Object.entries(validated.modeSpecs).map(([mode, specs]) => [mode, Object.freeze(specs)])) as Record<Mode, readonly ModeSeat[]>,
+    addedEnemyClass: validated.addedEnemyClass
+  });
 }
 
 /** The injectable collaborator `loadContentCatalog` caches into — see its own doc comment. */
@@ -242,7 +260,7 @@ const defaultCache = new ContentCatalogCache();
 export function loadContentCatalog(cache: ContentCatalogCache = defaultCache): ContentCatalog {
   const cached = cache.get();
   if (cached) return cached;
-  return cache.set(createContentCatalog({ cards: cardsJson as RawCard[], decks: decksJson as Record<string, RawDeck>, modes: modeSpecs }));
+  return cache.set(createContentCatalog({ cards: cardsJson as RawCard[], decks: decksJson as Record<string, RawDeck>, classes: classesJson, modes: modeSpecs, addedEnemyClass: ADDED_ENEMY_CLASS }));
 }
 
 /** Test-only: clears the cached catalog so the next loadContentCatalog() call re-validates. */

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { ContentCatalogCache, loadContentCatalog, resetContentCatalogForTests, validateContent, type RawContent } from '../src/content/catalog.js';
 import { cards as tsCards } from '../src/content/data/cards.js';
+import { combatantSpecFor } from '../src/content/classes.js';
 import type { BattleEvent, BattleState } from '../src/rules/index.js';
 import { referencedArtFilenames, validateArtPackaging } from '../src/server/art-serving.js';
 
@@ -16,23 +17,55 @@ const validContent = (): RawContent => ({
     { id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, synergyCost: 1, action: [{ kind: 'defend', amount: 5 }] }
   ],
   decks: { starter: { name: 'Starter', description: 'Attack and defend.', deckType: 'player', cards: ['attack', 'defend'] } },
+  classes: {
+    hero: { name: 'Hero', description: 'Stands firm.', classType: 'player', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 0, defaultDeck: 'starter' }
+  },
   modes: {
-    pve: [{ id: 'player', name: 'Player', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'starter' }],
-    coop: [{ id: 'warden', name: 'Warden', team: 0, controller: 'human', maxHp: 35, energy: 3, deck: 'starter' }],
-    pvp: [{ id: 'north', name: 'North', team: 0, controller: 'human', maxHp: 40, energy: 3, deck: 'starter' }]
-  }
+    pve: [{ id: 'player', name: 'Player', team: 0, controller: 'human', classId: 'hero' }],
+    coop: [{ id: 'warden', name: 'Warden', team: 0, controller: 'human', classId: 'hero' }],
+    pvp: [{ id: 'north', name: 'North', team: 0, controller: 'human', classId: 'hero' }]
+  },
+  addedEnemyClass: 'hero'
 });
+
+/** The raw test class, for editing field by field. */
+const heroOf = (content: RawContent): Record<string, unknown> => content.classes!.hero as Record<string, unknown>;
 
 test('catalog loads shipped content without throwing', () => {
   const catalog = loadContentCatalog();
   const ids = new Set(catalog.cards.map(c => c.id));
   assert.ok(ids.has('attack'));
   for (const mode of ['pve', 'coop', 'pvp'] as const) {
-    for (const spec of catalog.modeSpecs[mode]) {
-      assert.ok(catalog.decks.has(spec.deck), `${mode} deck ${spec.deck} resolves`);
-      for (const cardId of catalog.decks.get(spec.deck)!.cards) assert.ok(ids.has(cardId));
+    for (const seat of catalog.modeSpecs[mode]) {
+      const deck = catalog.classes.get(seat.classId)!.defaultDeck;
+      for (const cardId of catalog.decks.get(deck)!.cards) assert.ok(ids.has(cardId));
     }
   }
+});
+
+test('the shipped class roster is Warden, Pyrotechnik, Spider Queen and Baby Spider', () => {
+  const catalog = loadContentCatalog();
+  const roster = [...catalog.classes].map(([id, c]) => [id, c.name, c.classType, c.maxHp, c.energy, c.handDraw, c.initiativeBonus, c.defaultDeck]);
+  assert.deepEqual(roster, [
+    ['warden', 'Warden', 'player', 40, 3, 4, 0, 'warden'],
+    ['pyrotechnik', 'Pyrotechnik', 'player', 40, 3, 4, 0, 'pyrotechnik'],
+    ['spider_queen', 'Spider Queen', 'enemy', 40, 3, 4, 0, 'spider_queen'],
+    ['baby_spider', 'Baby Spider', 'enemy', 20, 3, 4, 0, 'baby_spider']
+  ]);
+  for (const [id, c] of catalog.classes) {
+    assert.equal(c.description, catalog.decks.get(c.defaultDeck)!.description, `${id} reuses its deck's description`);
+    assert.deepEqual([c.energyName, c.smallImage, c.largeImage], [undefined, undefined, undefined]);
+  }
+});
+
+test('shipped mode seats name classes: coop fields a Warden, a Pyrotechnik and a Spider Queen', () => {
+  const catalog = loadContentCatalog();
+  const seats = (mode: 'pve' | 'coop' | 'pvp') => catalog.modeSpecs[mode].map(seat => [seat.id, seat.classId]);
+  assert.deepEqual(seats('pve'), [['player', 'warden'], ['enemy', 'spider_queen']]);
+  assert.deepEqual(seats('coop'), [['warden', 'warden'], ['pyre', 'pyrotechnik'], ['queen', 'spider_queen']]);
+  assert.deepEqual(seats('pvp'), [['north', 'warden'], ['south', 'warden']]);
+  assert.deepEqual(Object.keys(catalog.modeSpecs.coop[0]!).sort(), ['classId', 'controller', 'id', 'name', 'team']);
+  assert.equal(catalog.addedEnemyClass, 'baby_spider');
 });
 
 test('the shipped catalog carries the Sharpshot and Fireball reference Synergy cards', () => {
@@ -263,41 +296,6 @@ test('a legacy bare card-list deck fails with an error naming the deck', () => {
   assert.throws(() => validateContent(content), /Deck starter .*legacy/i);
 });
 
-/** Content with one deck of each type, in the order player, enemy, both. */
-const contentWithDeckTypes = (): RawContent => {
-  const content = validContent();
-  content.decks = {
-    hero: { name: 'Hero', description: 'For humans.', deckType: 'player', cards: ['attack'] },
-    brute: { name: 'Brute', description: 'For the AI.', deckType: 'enemy', cards: ['defend'] },
-    either: { name: 'Either', description: 'For anyone.', deckType: 'both', cards: ['attack', 'defend'] }
-  };
-  content.modes.pve = [
-    { id: 'player', name: 'Player', team: 0, controller: 'human', maxHp: 40, energy: 3 },
-    { id: 'enemy', name: 'Enemy', team: 1, controller: 'ai', maxHp: 40, energy: 3 }
-  ];
-  return content;
-};
-
-test('a mode spec naming no deck defaults to the first deck whose type suits its controller', () => {
-  const catalog = validateContent(contentWithDeckTypes());
-  assert.deepEqual(catalog.modeSpecs.pve.map(spec => spec.deck), ['hero', 'brute']);
-});
-
-test('a mode spec naming a deck that no longer exists falls back to the default instead of failing', () => {
-  const content = contentWithDeckTypes();
-  content.modes.pve[0]!.deck = 'deleted_deck';
-  content.modes.pve[1]!.deck = 'either';
-  assert.deepEqual(validateContent(content).modeSpecs.pve.map(spec => spec.deck), ['hero', 'either']);
-});
-
-test('with no deck of a suitable type, the default is a both deck, then any deck at all', () => {
-  const content = contentWithDeckTypes();
-  delete content.decks.brute;
-  assert.equal(validateContent(content).modeSpecs.pve[1]!.deck, 'either');
-  delete content.decks.either;
-  assert.equal(validateContent(content).modeSpecs.pve[1]!.deck, 'hero');
-});
-
 test('content with no decks at all fails with a pointer to the card editor', () => {
   const content = validContent();
   content.decks = {};
@@ -311,19 +309,138 @@ test('duplicate combatant ids within a mode fail', () => {
   assert.throws(() => validateContent(content), /duplicate combatant id/i);
 });
 
-test('non-positive hp or energy fails', () => {
+test('a mode seat carries no stats or deck of its own', () => {
+  for (const [field, value] of [['maxHp', 40], ['energy', 3], ['deck', 'starter']] as const) {
+    const content = validContent();
+    (content.modes.pve[0] as Record<string, unknown>)[field] = value;
+    assert.throws(() => validateContent(content), new RegExp(`Mode pve combatant player .*unexpected field: ${field}`));
+  }
+});
+
+test('valid classes keep every field in the catalog, optional ones only when present', () => {
   const content = validContent();
-  content.modes.pve[0]!.maxHp = 0;
-  assert.throws(() => validateContent(content), /maxHp/i);
-  const content2 = validContent();
-  content2.modes.pve[0]!.energy = -1;
-  assert.throws(() => validateContent(content2), /energy/i);
+  Object.assign(heroOf(content), { energyName: 'Rage', smallImage: 'hero_small.png', largeImage: 'hero_large.png', initiativeBonus: -2 });
+  assert.deepEqual(validateContent(content).classes.get('hero'), {
+    name: 'Hero', description: 'Stands firm.', classType: 'player', maxHp: 40, energy: 3, energyName: 'Rage',
+    handDraw: 4, initiativeBonus: -2, defaultDeck: 'starter', smallImage: 'hero_small.png', largeImage: 'hero_large.png'
+  });
+  assert.deepEqual(Object.keys(validateContent(validContent()).classes.get('hero')!).sort(),
+    ['classType', 'defaultDeck', 'description', 'energy', 'handDraw', 'initiativeBonus', 'maxHp', 'name']);
+});
+
+test('a class with a missing or blank name or description fails', () => {
+  for (const field of ['name', 'description']) {
+    const missing = validContent();
+    delete heroOf(missing)[field];
+    assert.throws(() => validateContent(missing), new RegExp(`Class hero .*${field}`));
+    const blank = validContent();
+    heroOf(blank)[field] = '  ';
+    assert.throws(() => validateContent(blank), new RegExp(`Class hero .*${field}`));
+  }
+});
+
+test('a class type outside player, enemy, or both fails', () => {
+  for (const value of ['boss', undefined]) {
+    const content = validContent();
+    heroOf(content).classType = value;
+    assert.throws(() => validateContent(content), /Class hero .*classType/);
+  }
+});
+
+test('maxHp, energy and handDraw must be integers of at least 1', () => {
+  for (const field of ['maxHp', 'energy', 'handDraw']) {
+    for (const value of [0, -1, 1.5, '3', undefined]) {
+      const content = validContent();
+      heroOf(content)[field] = value;
+      assert.throws(() => validateContent(content), new RegExp(`Class hero .*${field}`), `${field} = ${String(value)}`);
+    }
+  }
+  const big = validContent();
+  Object.assign(heroOf(big), { maxHp: 999, energy: 12, handDraw: 10 });
+  assert.doesNotThrow(() => validateContent(big), 'there is no cap');
+});
+
+test('initiativeBonus must be an integer of any sign', () => {
+  for (const value of [-5, 0, 7]) {
+    const content = validContent();
+    heroOf(content).initiativeBonus = value;
+    assert.doesNotThrow(() => validateContent(content));
+  }
+  for (const value of [1.5, '1', undefined]) {
+    const content = validContent();
+    heroOf(content).initiativeBonus = value;
+    assert.throws(() => validateContent(content), /Class hero .*initiativeBonus/);
+  }
+});
+
+test('an energy name, when present, must be non-empty', () => {
+  const content = validContent();
+  heroOf(content).energyName = ' ';
+  assert.throws(() => validateContent(content), /Class hero .*energyName/);
+});
+
+test('class image filenames must be filename-safe pngs', () => {
+  for (const field of ['smallImage', 'largeImage']) {
+    for (const value of ['', 'art/hero.png', 'a\\b.png', '..hero.png', 'c:hero.png', 'hero.jpg', 3]) {
+      const content = validContent();
+      heroOf(content)[field] = value;
+      assert.throws(() => validateContent(content), new RegExp(`Class hero .*${field}`), `${field} = ${String(value)}`);
+    }
+  }
+});
+
+test('an unknown class field fails', () => {
+  const content = validContent();
+  heroOf(content).speed = 3;
+  assert.throws(() => validateContent(content), /Class hero .*unexpected field: speed/);
+});
+
+test('a class whose default deck does not resolve fails', () => {
+  const content = validContent();
+  heroOf(content).defaultDeck = 'deleted_deck';
+  assert.throws(() => validateContent(content), /Class hero .*unknown default deck: deleted_deck/);
+});
+
+test('two classes with the same name, ignoring case and surrounding space, fail', () => {
+  const content = validContent();
+  content.classes!.other = { ...heroOf(content), name: ' HERO  ' };
+  assert.throws(() => validateContent(content), /duplicate class name/i);
+});
+
+test('a missing or empty classes file fails with a pointer to the card editor', () => {
+  const missing = validContent();
+  delete missing.classes;
+  assert.throws(() => validateContent(missing), /no classes: add at least one class in the card editor/i);
+  const empty = validContent();
+  empty.classes = {};
+  assert.throws(() => validateContent(empty), /no classes: add at least one class in the card editor/i);
+});
+
+test('a mode seat or the added-enemy default naming an unknown class fails, with no fallback', () => {
+  const seat = validContent();
+  seat.modes.coop[0]!.classId = 'wight';
+  assert.throws(() => validateContent(seat), /Mode coop combatant warden .*unknown class: wight/);
+  const added = validContent();
+  added.addedEnemyClass = 'wight';
+  assert.throws(() => validateContent(added), /added enemy .*unknown class: wight/i);
+});
+
+test('a seat, its class and a deck flatten into the combatant spec rules consume, without the initiative bonus', () => {
+  const content = validContent();
+  heroOf(content).initiativeBonus = 5;
+  const catalog = validateContent(content);
+  const seat = catalog.modeSpecs.pve[0]!;
+  const hero = catalog.classes.get('hero')!;
+  assert.deepEqual(combatantSpecFor(seat, 'hero', hero), {
+    id: 'player', name: 'Player', team: 0, controller: 'human', classId: 'hero', maxHp: 40, energy: 3, handDraw: 4, deck: 'starter'
+  });
+  assert.equal(combatantSpecFor(seat, 'hero', hero, 'other_deck').deck, 'other_deck', 'a chosen deck overrides the default');
 });
 
 test('rules structures carry the multi-combatant contract', () => {
   const state: BattleState = {
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: [null, null],
-    combatants: [{ id: 'a', name: 'A', team: 0, controller: 'human', alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false }]
+    combatants: [{ id: 'a', name: 'A', team: 0, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false }]
   };
   assert.equal(typeof state.rngState, 'number');
   assert.equal(state.winnerTeam, null);

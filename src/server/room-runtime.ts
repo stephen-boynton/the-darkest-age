@@ -1,7 +1,8 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { parseClientMsg, type ClientMsg, type LastResult, type LobbyMsg, type RoomListEntry, type RoomStateMsg, type RoomStatus, type ServerMsg } from '../net/protocol.js';
 import { createBattleSessionFromSpecs } from '../session/index.js';
-import { ADDED_ENEMY_STATS, ADDED_ENEMY_TEAM } from '../content/modes.js';
+import { ADDED_ENEMY_TEAM, type ModeSeat } from '../content/modes.js';
+import { combatantSpecFor } from '../content/classes.js';
 import { BattleSession, redactEventsForViewer } from '../session/battle-session.js';
 import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions.js';
 import type { PlayerSession, OwnershipSignal, SeatReleaseReason } from './player-sessions.js';
@@ -22,8 +23,8 @@ export interface Clock {
 }
 
 export interface RoomRuntimeOptions {
-  /** Content catalog: mode combatant specs, decks, and card definitions. */
-  catalog: BattleCatalog;
+  /** Content catalog: mode seats, classes, decks, card definitions, and the added-enemy class. */
+  catalog: BattleCatalog & { addedEnemyClass: string };
   clock?: Clock;
   /** Server-generated battle seed; injectable for deterministic tests. */
   seed?: () => number;
@@ -68,10 +69,13 @@ function isHumanTurn(view: { phase: string; activeIndex: number; combatants: Rea
 
 /** One combatant index of a room. Human seats may be owned; AI seats never are. */
 interface Seat {
-  /** The combatant this seat fights as; its `deck` is the seat's default deck. */
-  spec: CombatantSpec;
+  /** Who sits here; its `classId` is the class the seat resets to on release. */
+  spec: ModeSeat;
   /** An enemy the Host added in the lobby, which the Host may remove again. */
   added: boolean;
+  /** The class this seat plays as. */
+  classId: string;
+  /** The deck this seat brings: the class's default deck unless overridden. */
   deckId: string;
   ready: boolean;
   /** The Player session holding this seat, connected or not. */
@@ -299,7 +303,7 @@ export class RoomRuntime {
       mode,
       status: 'lobby',
       hostSeat: specs.findIndex(spec => spec.controller === 'human'),
-      seats: specs.map(spec => ({ spec, added: false, deckId: spec.deck, ready: false })),
+      seats: specs.map(spec => ({ spec, added: false, ...this.classLoadout(spec.classId), ready: false })),
       lastResult: null,
       battles: 0,
       enemiesAdded: 0
@@ -355,7 +359,7 @@ export class RoomRuntime {
 
   /**
    * The Host adds an AI enemy seat, for playtesting fights against more foes.
-   * It copies the last seat's deck, so adding several of one enemy is quick.
+   * It plays the added-enemy class with that class's default deck.
    */
   private addEnemy(session: PlayerSession): void {
     const { room } = this.hostSeat(session);
@@ -363,16 +367,15 @@ export class RoomRuntime {
       throw new Refusal(`the enemy team is full (${MAX_ENEMY_TEAM_SIZE} at most)`);
     }
     room.enemiesAdded += 1;
-    const spec: CombatantSpec = {
+    const spec: ModeSeat = {
       id: `added-enemy-${room.enemiesAdded}`,
       name: `Enemy ${room.enemiesAdded + 1}`,
       team: ADDED_ENEMY_TEAM,
       controller: 'ai',
-      ...ADDED_ENEMY_STATS,
-      deck: room.seats[room.seats.length - 1]!.deckId
+      classId: this.catalog.addedEnemyClass
     };
     // AI seats sit after every human seat, so human seat indices never move.
-    room.seats.push({ spec, added: true, deckId: spec.deck, ready: false });
+    room.seats.push({ spec, added: true, ...this.classLoadout(spec.classId), ready: false });
     this.sendRoomState(room);
   }
 
@@ -394,7 +397,8 @@ export class RoomRuntime {
     const { room } = this.hostSeat(session);
     const humans = room.seats.filter(seat => seat.spec.controller === 'human');
     if (!humans.every(seat => seat.owner && seat.ready)) throw new Refusal('every human seat must be filled and ready');
-    room.session = this.sessionFor(room.seats.map(seat => ({ ...seat.spec, deck: seat.deckId })), this.seed(), this.catalog);
+    const specs = room.seats.map(seat => combatantSpecFor(seat.spec, seat.classId, this.catalog.classes.get(seat.classId)!, seat.deckId));
+    room.session = this.sessionFor(specs, this.seed(), this.catalog);
     room.status = 'in_battle';
     room.lastResult = null;
     room.battles += 1;
@@ -427,6 +431,11 @@ export class RoomRuntime {
     return current;
   }
 
+  /** A class and its default deck, as a seat takes them. */
+  private classLoadout(classId: string): { classId: string; deckId: string } {
+    return { classId, deckId: this.catalog.classes.get(classId)!.defaultDeck };
+  }
+
   private requireDeck(deckId: string): void {
     if (!this.catalog.decks.has(deckId)) throw new Refusal(`unknown deck: ${deckId}`);
   }
@@ -453,8 +462,8 @@ export class RoomRuntime {
   }
 
   /**
-   * The one seat-release path (leave, expiry, termination). The seat's deck
-   * resets to the mode default. Mid-battle, any release abandons the battle.
+   * The one seat-release path (leave, expiry, termination). The seat resets
+   * to its mode-spec class and that class's default deck. Mid-battle, any release abandons the battle.
    * The last owned seat closes the room; otherwise a departing Host passes
    * the role to the lowest-numbered seated human.
    */
@@ -465,7 +474,7 @@ export class RoomRuntime {
     delete seat.owner;
     delete seat.socket;
     seat.ready = false;
-    seat.deckId = seat.spec.deck;
+    Object.assign(seat, this.classLoadout(seat.spec.classId));
     this.onSignal({ event: 'seat_released', outcome: 'ok', roomId: room.id, ...(playerId ? { playerId } : {}), seat: index, reason });
     if (room.status === 'in_battle') this.endBattle(room, { kind: 'abandoned' }, false);
     const nextHost = room.seats.findIndex(s => s.owner);
@@ -498,7 +507,7 @@ export class RoomRuntime {
   }
 
   /**
-   * Returns the room to its lobby: seats and decks stay, every ready clears,
+   * Returns the room to its lobby: seats, classes and decks stay, every ready clears,
    * and `lastResult` records the outcome. `announce` sends the fresh
    * snapshot; a release announces its own once host and close are settled.
    */

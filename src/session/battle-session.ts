@@ -5,10 +5,14 @@ import { defaultComboScope } from '../rules/types.js';
 import { computeValidActions } from '../rules/valid-actions.js';
 import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, Intent, Mode, Phase, RejectReason, RulesConfig, SynergySlot, ValidAction } from '../rules/types.js';
 import type { RecordedIntent } from './replay.js';
+import { combatantSpecFor, type CanonicalClass } from '../content/classes.js';
+import type { ModeSeat } from '../content/modes.js';
 
 /** Public, per-combatant view fields every seat may see (SPEC hidden-information table). */
 export interface PublicCombatantView {
   id: string; name: string; team: number; controller: string; alive: boolean;
+  /** Opaque: the client resolves the class's name, energy name and images from bundled content. */
+  classId: string;
   hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
   hand: string[] | null; deckCount: number; handCount: number;
   discard: string[]; exhaust: string[];
@@ -47,9 +51,10 @@ export interface SessionOptions {
   resolve?: ResolveFn;
 }
 
-/** Content needed to construct a session from a mode: specs, decks, and cards. */
+/** Content needed to construct a session from a mode: seats, classes, decks, and cards. */
 export interface BattleCatalog {
-  modeSpecs: Readonly<Record<Mode, readonly CombatantSpec[]>>;
+  modeSpecs: Readonly<Record<Mode, readonly ModeSeat[]>>;
+  classes: ReadonlyMap<string, CanonicalClass>;
   decks: ReadonlyMap<string, { readonly cards: readonly string[] }>;
   cards: readonly CardDefinition[];
 }
@@ -57,13 +62,18 @@ export interface BattleCatalog {
 /**
  * Session construction from a mode and a server-generated seed: the one seam
  * transport code uses to start a battle, so rooms never call Rules directly.
- * `deckIds` holds one chosen deck id per combatant index; mode-spec decks
- * apply when omitted.
+ * Each seat plays its mode-spec class; `deckIds` holds one chosen deck id per
+ * combatant index, and the class's default deck applies when omitted.
  */
 export function createBattleSession(mode: Mode, seed: number, catalog: BattleCatalog, cards?: ReadonlyMap<string, CardDefinition>, deckIds?: readonly string[]): BattleSession {
-  const specs = catalog.modeSpecs[mode];
-  if (!specs || specs.length === 0) throw new Error(`Unknown mode: ${mode}`);
-  return createBattleSessionFromSpecs(specs.map((spec, index) => ({ ...spec, deck: deckIds?.[index] ?? spec.deck })), seed, catalog, cards);
+  const seats = catalog.modeSpecs[mode];
+  if (!seats || seats.length === 0) throw new Error(`Unknown mode: ${mode}`);
+  const specs = seats.map((seat, index) => {
+    const klass = catalog.classes.get(seat.classId);
+    if (!klass) throw new Error(`Mode ${mode} combatant ${seat.id} references unknown class: ${seat.classId}`);
+    return combatantSpecFor(seat, seat.classId, klass, deckIds?.[index]);
+  });
+  return createBattleSessionFromSpecs(specs, seed, catalog, cards);
 }
 
 /**
@@ -153,7 +163,7 @@ export class BattleSession {
         const own = index === viewerIndex;
         const base: PublicCombatantView = {
           id: combatant.id, name: combatant.name, team: combatant.team, controller: combatant.controller,
-          alive: combatant.alive, hp: combatant.hp, maxHp: combatant.maxHp,
+          alive: combatant.alive, classId: combatant.classId, hp: combatant.hp, maxHp: combatant.maxHp,
           energy: combatant.energy, maxEnergy: combatant.maxEnergy, block: combatant.block,
           hand: own ? [...combatant.hand] : null, deckCount: combatant.deck.length, handCount: combatant.hand.length,
           discard: [...combatant.discard], exhaust: [...combatant.exhaust],
