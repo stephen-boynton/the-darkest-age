@@ -192,6 +192,8 @@ export interface SeatChip {
   /** Whether clicking it points the gallery at it. */
   selectable: boolean;
   selected: boolean;
+  /** Whether it shows a remove control: an enemy the Host added, while in the lobby. */
+  removable: boolean;
 }
 
 export interface GalleryDeck {
@@ -214,6 +216,8 @@ export interface LobbyView {
   gallery: { seat: number; heading: string; decks: GalleryDeck[] } | null;
   readyButton: { label: 'Ready' | 'Unready'; ready: boolean } | null;
   start: { visible: boolean; enabled: boolean };
+  /** The Host's control for adding an AI enemy seat. */
+  addEnemy: { visible: boolean };
   resultStrip: { outcome: string; tone: 'win' | 'loss' | 'abandoned'; detail: string } | null;
   toast: string | null;
   notice: string | null;
@@ -246,6 +250,7 @@ export function projectLobbyView(state: LobbyFlowState, decks: DeckCatalog): Lob
     gallery: room && state.screen === 'lobby' ? gallery(state, room, decks) : null,
     readyButton: room && state.screen === 'lobby' ? readyButton(room) : null,
     start: startButton(state, room),
+    addEnemy: { visible: room !== null && state.screen === 'lobby' && isHost(room) },
     resultStrip: state.screen === 'lobby' && state.showResultStrip ? resultStrip(state) : null,
     toast: state.toast?.message ?? null,
     notice: state.notice,
@@ -314,7 +319,8 @@ function seatChips(state: LobbyFlowState, room: RoomStateMsg, decks: DeckCatalog
       deckName: decks.get(seat.deckId)?.name ?? seat.deckId,
       ready: !isAi && seat.occupant ? seat.ready : null,
       selectable,
-      selected: lobby && seat.index === edited
+      selected: lobby && seat.index === edited,
+      removable: lobby && isHost(room) && seat.added
     };
   });
 }

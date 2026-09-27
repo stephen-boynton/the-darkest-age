@@ -49,7 +49,7 @@ test('a disconnect in the lobby holds the seat; resume re-seats the new socket w
   runtime.handleMessage(reloaded, { t: 'session_resume', credential: guest.credential });
   assert.equal(reloaded.room.you, 1);
   // Seat, deck, and ready survive the drop; everyone sees the seat connected again.
-  assert.deepEqual(host.socket.room.seats[1], { index: 1, name: 'Pyre', team: 0, controller: 'human', occupant: { displayName: 'Bo', connected: true }, deckId: 'coop_skirmish', ready: true });
+  assert.deepEqual(host.socket.room.seats[1], { index: 1, name: 'Pyre', team: 0, controller: 'human', occupant: { displayName: 'Bo', connected: true }, deckId: 'coop_skirmish', ready: true, added: false });
   assert.equal(reloaded.of('room_list').length, 0);
   assert.equal(reloaded.of('update').length, 0);
 });

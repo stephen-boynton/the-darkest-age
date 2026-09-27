@@ -4,12 +4,12 @@
 // receives on the wire and the signals the runtime emits.
 import assert from 'node:assert/strict';
 import { RoomRuntime, type RoomRuntimeOptions, type RoomSocket } from '../src/server/room-runtime.js';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 import type { OwnershipSignal } from '../src/server/player-sessions.js';
 import type { RoomListEntry, RoomStateMsg, ServerMsg } from '../src/net/protocol.js';
 import type { Mode } from '../src/rules/types.js';
 
-export const catalog = loadContentCatalog();
+export const catalog = fixtureCatalog;
 
 /** Deterministic timers: `advance` fires every timer due by the new time. */
 export class FakeClock {

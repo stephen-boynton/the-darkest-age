@@ -23,6 +23,8 @@ export interface LobbyActions {
   start(): void;
   pickSeat(seat: number): void;
   pickDeck(deckId: string): void;
+  addEnemy(): void;
+  removeEnemy(seat: number): void;
   dismissResult(): void;
   dismissNotice(): void;
 }
@@ -76,6 +78,9 @@ const CSS = `
 .lobby .s .r.on { color: #7ad97a; }
 .lobby .s .r.off { color: #666; }
 .lobby .s .away { color: #c0392b; font-size: 12px; }
+.lobby .s .x { float: right; margin-left: 8px; padding: 0 6px; line-height: 18px; font-size: 12px; }
+.lobby .s.add { display: grid; place-items: center; color: #aaa; border-style: dashed; cursor: pointer; }
+.lobby .s.add:hover { color: #eee; border-color: #6a6a84; }
 .lobby .ctx { color: #888; margin: 0 0 10px; }
 .lobby .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
 .lobby .deck { background: linear-gradient(160deg, #1d1d28, #121218); border: 2px solid #2a2a36; border-radius: 12px; padding: 16px; cursor: pointer; min-height: 150px; display: flex; flex-direction: column; }
@@ -109,7 +114,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   return node;
 }
 
-function button(label: string, onClick: () => void, className?: string): HTMLButtonElement {
+function button(label: string, onClick: (event: MouseEvent) => void, className?: string): HTMLButtonElement {
   const node = el('button', className, label);
   node.type = 'button';
   node.addEventListener('click', onClick);
@@ -220,6 +225,15 @@ export function createLobbyDom(parent: HTMLElement, actions: LobbyActions): Lobb
     const seats = el('div', 'seats');
     for (const seat of view.seats) {
       const chipNode = el('div', ['s', seat.selected ? 'sel' : '', seat.selectable ? 'selectable' : ''].filter(Boolean).join(' '));
+      if (seat.removable) {
+        const remove = button('✕', event => {
+          // The chip's own click would point the gallery at a seat being removed.
+          event.stopPropagation();
+          actions.removeEnemy(seat.index);
+        }, 'x');
+        remove.title = 'Remove this enemy';
+        chipNode.append(remove);
+      }
       if (seat.ready !== null) chipNode.append(el('span', `r ${seat.ready ? 'on' : 'off'}`, seat.ready ? '● ready' : '○'));
       const name = el('div', 'n');
       if (seat.open) name.append(el('span', 'muted', 'Open'));
@@ -231,6 +245,11 @@ export function createLobbyDom(parent: HTMLElement, actions: LobbyActions): Lobb
       if (!seat.connected) chipNode.append(el('div', 'away', 'disconnected'));
       if (seat.selectable) chipNode.addEventListener('click', () => actions.pickSeat(seat.index));
       seats.append(chipNode);
+    }
+    if (view.addEnemy.visible) {
+      const add = el('div', 's add', '+ Add enemy');
+      add.addEventListener('click', actions.addEnemy);
+      seats.append(add);
     }
     main.append(seats);
     if (view.gallery) {

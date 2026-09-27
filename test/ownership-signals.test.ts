@@ -3,7 +3,7 @@
 // sink) and carry outcome metadata only — never credentials or display names.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 import { RoomRuntime, type RoomSocket } from '../src/server/room-runtime.js';
 import { PlayerSessionRegistry } from '../src/server/player-sessions.js';
 import type { OwnershipSignal } from '../src/server/player-sessions.js';
@@ -12,7 +12,7 @@ import { BattleSession } from '../src/session/battle-session.js';
 import type { BattleState, CardDefinition } from '../src/rules/types.js';
 import { createRoom, joinRoom, lobbyRuntime, player, readyAndStart } from './lobby-fixtures.js';
 
-const catalog = loadContentCatalog();
+const catalog = fixtureCatalog;
 const WINDOW = 60_000;
 
 class FakeSocket implements RoomSocket {

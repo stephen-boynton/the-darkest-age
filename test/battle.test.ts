@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBattle } from '../src/rules/battle.js';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 import { shuffle } from '../src/rules/rng.js';
 import { createBattleSession, replay } from '../src/session/index.js';
 import type { Mode } from '../src/rules/types.js';
 
-const catalog = loadContentCatalog();
+const catalog = fixtureCatalog;
 
 test('pve constructs the expected combatants, teams, controllers, stats, and deck assignments', () => {
   const battle = createBattle('pve', 1, catalog);

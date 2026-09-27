@@ -12,7 +12,7 @@ const DECKS = new Map([
 ]);
 
 function seat(index: number, overrides: Partial<SeatState> = {}): SeatState {
-  return { index, name: `Seat ${index}`, team: index, controller: 'human', occupant: null, deckId: 'player_starter', ready: false, ...overrides };
+  return { index, name: `Seat ${index}`, team: index, controller: 'human', occupant: null, deckId: 'player_starter', ready: false, added: false, ...overrides };
 }
 
 /** A pve lobby: you (Ann) in seat 0 as host, the AI in seat 1. */
@@ -106,8 +106,8 @@ test('a lobby room_state seats you: the chip is read-only and the seat strip sho
   const v = view(state);
   assert.equal(v.nameChip.editable, false);
   assert.deepEqual(v.seats, [
-    { index: 0, label: 'Ann', isHost: true, isAi: false, isYou: false, open: false, connected: true, deckName: 'Skirmish', ready: false, selectable: false, selected: false },
-    { index: 1, label: 'Bo', isHost: false, isAi: false, isYou: true, open: false, connected: false, deckName: 'Skirmish', ready: true, selectable: true, selected: true }
+    { index: 0, label: 'Ann', isHost: true, isAi: false, isYou: false, open: false, connected: true, deckName: 'Skirmish', ready: false, selectable: false, selected: false, removable: false },
+    { index: 1, label: 'Bo', isHost: false, isAi: false, isYou: true, open: false, connected: false, deckName: 'Skirmish', ready: true, selectable: true, selected: true, removable: false }
   ]);
   assert.deepEqual(v.readyButton, { label: 'Unready', ready: true });
   assert.deepEqual(v.start, { visible: false, enabled: false });
@@ -163,6 +163,21 @@ test('the host picking an AI chip points the gallery at that seat; a non-host ca
   const coop: RoomStateMsg = { ...pvpRoom(1), seats: [...pvpRoom(1).seats, seat(2, { controller: 'ai', deckId: 'enemy_starter' })] };
   const guest = run(browsing(), server(coop), { type: 'pick_seat', seat: 2 });
   assert.equal(view(guest).gallery!.seat, 1);
+});
+
+test('the Host sees Add enemy and a remove control on added enemies only; guests see neither', () => {
+  const withAdded = pveRoom({ seats: [...pveRoom().seats, seat(2, { team: 1, controller: 'ai', deckId: 'enemy_starter', added: true })] });
+  const hosted = view(run(browsing(), server(withAdded)));
+  assert.equal(hosted.addEnemy.visible, true);
+  assert.deepEqual(hosted.seats.map(s => s.removable), [false, false, true]);
+
+  const guestRoom: RoomStateMsg = { ...pvpRoom(1), seats: [...pvpRoom(1).seats, seat(2, { controller: 'ai', deckId: 'enemy_starter', added: true })] };
+  const guest = view(run(browsing(), server(guestRoom)));
+  assert.equal(guest.addEnemy.visible, false);
+  assert.deepEqual(guest.seats.map(s => s.removable), [false, false, false]);
+
+  const inBattle = view(run(browsing(), server({ ...withAdded, status: 'in_battle' })));
+  assert.equal(inBattle.addEnemy.visible, false);
 });
 
 test('a refusal shows a toast with the server reason and changes nothing else', () => {

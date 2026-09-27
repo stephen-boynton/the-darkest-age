@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 import { resolve } from '../src/rules/index.js';
 import type { BattleState, CardDefinition, Combatant } from '../src/rules/types.js';
 
-const cards: ReadonlyMap<string, CardDefinition> = new Map(loadContentCatalog().cards.map(c => [c.id, c]));
+const cards: ReadonlyMap<string, CardDefinition> = new Map(fixtureCatalog.cards.map(c => [c.id, c]));
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
   id, name: id, team, controller: 'human', alive: true, hp: 40, maxHp: 40, energy: 3, maxEnergy: 3,

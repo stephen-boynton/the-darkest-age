@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { nextRandom, shuffle } from '../src/rules/index.js';
 import { BattleSession } from '../src/session/index.js';
-import { cards } from '../src/content/data/cards.js';
+import { fixtureCatalog } from './content-fixture.js';
 import type { BattleState } from '../src/rules/types.js';
 
-const cardMap = new Map(cards.map(card => [card.id, card]));
+const cardMap = new Map(fixtureCatalog.cards.map(card => [card.id, card]));
 const state: BattleState = {
   phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: [null, null],
   combatants: [

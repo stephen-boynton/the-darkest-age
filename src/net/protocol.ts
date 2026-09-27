@@ -7,6 +7,10 @@ export type LobbyMsg =
   | { t: 'leave' }
   | { t: 'select_deck'; deckId: string }
   | { t: 'set_ai_deck'; seat: number; deckId: string }
+  /** Host only: adds an AI enemy seat to the lobby. */
+  | { t: 'add_enemy' }
+  /** Host only: removes an enemy seat added with `add_enemy`. */
+  | { t: 'remove_enemy'; seat: number }
   | { t: 'set_ready'; ready: boolean }
   | { t: 'start' };
 
@@ -25,7 +29,7 @@ export type LastResult = { kind: 'won'; winnerTeam: number } | { kind: 'abandone
 /** One seat (combatant index) of a room snapshot. */
 export interface SeatState {
   index: number;
-  /** The combatant's name from the mode spec. */
+  /** The combatant's name from the mode spec, or the added enemy's name. */
   name: string;
   team: number;
   controller: Controller;
@@ -33,6 +37,8 @@ export interface SeatState {
   occupant: { displayName: string; connected: boolean } | null;
   deckId: string;
   ready: boolean;
+  /** An enemy the Host added in the lobby; only these can be removed. */
+  added: boolean;
 }
 
 /** Full room snapshot, sent to every seated socket on every change (never a delta). */
@@ -149,6 +155,13 @@ function parseLobbyMsg(value: Record<string, unknown>): LobbyMsg | null {
       if (typeof value.seat !== 'number' || !Number.isInteger(value.seat) || value.seat < 0) throw new Error('seat must be a non-negative integer');
       if (typeof value.deckId !== 'string' || !deckPattern.test(value.deckId)) throw new Error('deckId must match the deck grammar');
       return { t: 'set_ai_deck', seat: value.seat, deckId: value.deckId };
+    case 'add_enemy':
+      only();
+      return { t: 'add_enemy' };
+    case 'remove_enemy':
+      only('seat');
+      if (typeof value.seat !== 'number' || !Number.isInteger(value.seat) || value.seat < 0) throw new Error('seat must be a non-negative integer');
+      return { t: 'remove_enemy', seat: value.seat };
     case 'set_ready':
       only('ready');
       if (typeof value.ready !== 'boolean') throw new Error('ready must be a boolean');

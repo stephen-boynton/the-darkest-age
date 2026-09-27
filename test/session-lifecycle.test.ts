@@ -5,12 +5,12 @@
 // injected identity collaborator.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 import { RoomRuntime, type RoomSocket } from '../src/server/room-runtime.js';
 import { PlayerSessionRegistry } from '../src/server/player-sessions.js';
 import type { ServerMsg } from '../src/net/protocol.js';
 
-const catalog = loadContentCatalog();
+const catalog = fixtureCatalog;
 const WINDOW = 60_000;
 
 class FakeSocket implements RoomSocket {

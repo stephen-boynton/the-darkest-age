@@ -1,10 +1,10 @@
 // Shared server-view fixtures for the battle view-model tests and the
 // battle-screen tests. Deliberately imports nothing from the battle screen, so
 // the view-model tests keep loading whatever the screen comes to depend on.
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 import type { BattleView, PublicCombatantView, OwnCombatantView } from '../src/session/battle-session.js';
 
-export const catalog = loadContentCatalog();
+export const catalog = fixtureCatalog;
 export const cards = new Map(catalog.cards.map(card => [card.id, card]));
 
 export function combatant(overrides: Partial<PublicCombatantView> & { id: string; name: string }): PublicCombatantView {

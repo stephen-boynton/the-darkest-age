@@ -9,19 +9,26 @@ export interface BattleFactory {
 }
 
 /**
- * Constructs a deterministic initial battle state for a mode from a seed. Decks shuffle in specification order,
- * chaining the battle rng. Combatant `i` is dealt from `deckIds[i]`, defaulting to its mode spec's deck; the mode
- * spec stays the source of stats, teams, and controllers.
+ * Constructs a deterministic initial battle state for a mode from a seed. Combatant `i` is dealt from `deckIds[i]`,
+ * defaulting to its mode spec's deck; the mode spec stays the source of stats, teams, and controllers.
  */
 export function createBattle(mode: Mode, seed: number, catalog: BattleFactory, deckIds?: readonly string[]): BattleState {
   const specs = catalog.modeSpecs[mode];
   if (!specs || specs.length === 0) throw new Error(`Unknown mode: ${mode}`);
+  return createBattleFromSpecs(specs.map((spec, index) => ({ ...spec, deck: deckIds?.[index] ?? spec.deck })), seed, catalog.decks);
+}
+
+/**
+ * Constructs a deterministic initial battle state from explicit combatant specs, each dealt from its own `deck`.
+ * Decks shuffle in specification order, chaining the battle rng.
+ */
+export function createBattleFromSpecs(specs: readonly CombatantSpec[], seed: number, decks: BattleFactory['decks']): BattleState {
+  if (specs.length === 0) throw new Error('A battle needs at least one combatant');
   let rngState = seed >>> 0;
-  const combatants: Combatant[] = specs.map((spec, index) => {
-    const deckId = deckIds?.[index] ?? spec.deck;
+  const combatants: Combatant[] = specs.map(spec => {
     // A guard only: callers validate chosen deck ids before battle creation.
-    const deck = catalog.decks.get(deckId);
-    if (!deck) throw new Error(`Mode ${mode} combatant ${spec.id} references unknown deck: ${deckId}`);
+    const deck = decks.get(spec.deck);
+    if (!deck) throw new Error(`Combatant ${spec.id} references unknown deck: ${spec.deck}`);
     const shuffled = shuffle(deck.cards, rngState);
     rngState = shuffled.state;
     return {

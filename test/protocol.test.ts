@@ -24,6 +24,8 @@ test('parseClientMsg accepts every well-formed lobby message', () => {
     { t: 'leave' },
     { t: 'select_deck', deckId: 'shared_skirmish' },
     { t: 'set_ai_deck', seat: 2, deckId: 'enemy_starter' },
+    { t: 'add_enemy' },
+    { t: 'remove_enemy', seat: 3 },
     { t: 'set_ready', ready: true },
     { t: 'set_ready', ready: false },
     { t: 'start' }
@@ -38,6 +40,8 @@ test('lobby messages with an unrecognized field are rejected', () => {
     { t: 'leave', roomId: 'room-1' },
     { t: 'select_deck', deckId: 'x', seat: 1 },
     { t: 'set_ai_deck', seat: 1, deckId: 'x', credential: 'c' },
+    { t: 'add_enemy', deckId: 'x' },
+    { t: 'remove_enemy', seat: 3, team: 1 },
     { t: 'set_ready', ready: true, seat: 0 },
     { t: 'start', mode: 'pve' }
   ];
@@ -57,6 +61,9 @@ test('lobby messages with malformed fields are rejected', () => {
     { t: 'set_ai_deck', seat: 1.5, deckId: 'x' },
     { t: 'set_ai_deck', seat: -1, deckId: 'x' },
     { t: 'set_ai_deck', seat: 1 },
+    { t: 'remove_enemy' },
+    { t: 'remove_enemy', seat: -1 },
+    { t: 'remove_enemy', seat: '3' },
     { t: 'set_ready' },
     { t: 'set_ready', ready: 'yes' }
   ];

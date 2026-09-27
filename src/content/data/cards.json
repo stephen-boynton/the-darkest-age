@@ -30,37 +30,6 @@
 		"art_tier": 1
 	},
 	{
-		"id": "fire_strike",
-		"name": "Fire Strike",
-		"colour": "red",
-		"actionCost": 2,
-		"synergyCost": 2,
-		"action": [
-			{
-				"kind": "damage",
-				"amount": 12
-			}
-		],
-		"art_family": "Fire_Card",
-		"art_tier": 2
-	},
-	{
-		"id": "second_wind",
-		"name": "Second Wind",
-		"colour": "green",
-		"actionCost": 1,
-		"synergyCost": 1,
-		"exhaust": true,
-		"action": [
-			{
-				"kind": "heal",
-				"amount": 3
-			}
-		],
-		"art_family": "Heal_Card",
-		"art_tier": 2
-	},
-	{
 		"id": "bulwark",
 		"name": "Bulwark",
 		"colour": "red",
@@ -130,5 +99,52 @@
 		},
 		"art_family": "Fire_Card",
 		"art_tier": 4
+	},
+	{
+		"id": "envenom",
+		"name": "Envenom",
+		"colour": "green",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"art_family": "Poison_Card",
+		"art_tier": 3,
+		"action": [
+			{
+				"kind": "poison",
+				"amount": 4,
+				"duration": 3
+			}
+		]
+	},
+	{
+		"id": "weak_attack",
+		"name": "Weak Attack",
+		"colour": "red",
+		"actionCost": 0,
+		"synergyCost": 1,
+		"art_family": "Attack_Card",
+		"art_tier": 6,
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 3
+			}
+		]
+	},
+	{
+		"id": "weak_poison",
+		"name": "Weak Poison",
+		"colour": "green",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"art_family": "Poison_Card",
+		"art_tier": 6,
+		"action": [
+			{
+				"kind": "poison",
+				"amount": 2,
+				"duration": 1
+			}
+		]
 	}
 ]

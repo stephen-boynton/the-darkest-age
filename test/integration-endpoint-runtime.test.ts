@@ -14,12 +14,12 @@ import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
 import { startDevServer, type WsConnection } from '../src/server/bootstrap.js';
 import { RoomRuntime } from '../src/server/room-runtime.js';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 import type { OwnershipSignal } from '../src/server/player-sessions.js';
 import type { ServerMsg } from '../src/net/protocol.js';
 
 
-const catalog = loadContentCatalog();
+const catalog = fixtureCatalog;
 
 /** Deterministic clock: no sleeping, no real timers. */
 class FakeClock {

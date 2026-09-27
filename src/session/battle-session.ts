@@ -1,5 +1,5 @@
 import { playGate, resolve } from '../rules/resolve.js';
-import { createBattle } from '../rules/battle.js';
+import { createBattle, createBattleFromSpecs } from '../rules/battle.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
 import { defaultComboScope } from '../rules/types.js';
 import { computeValidActions } from '../rules/valid-actions.js';
@@ -63,6 +63,15 @@ export interface BattleCatalog {
 export function createBattleSession(mode: Mode, seed: number, catalog: BattleCatalog, cards?: ReadonlyMap<string, CardDefinition>, deckIds?: readonly string[]): BattleSession {
   const cardMap = cards ?? new Map(catalog.cards.map(card => [card.id, card]));
   return new BattleSession(createBattle(mode, seed, catalog, deckIds), cardMap);
+}
+
+/**
+ * Session construction from a room's own combatant specs (each carrying its
+ * chosen deck), for rooms whose seats differ from the mode spec.
+ */
+export function createBattleSessionFromSpecs(specs: readonly CombatantSpec[], seed: number, catalog: Pick<BattleCatalog, 'decks' | 'cards'>, cards?: ReadonlyMap<string, CardDefinition>): BattleSession {
+  const cardMap = cards ?? new Map(catalog.cards.map(card => [card.id, card]));
+  return new BattleSession(createBattleFromSpecs(specs, seed, catalog.decks), cardMap);
 }
 
 /** Pure session seam: owns validation, intent history, and rules advancement. */

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseEnemyIntent, createBattle } from '../src/rules/index.js';
 import { BattleSession, replay } from '../src/session/index.js';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 import type { BattleEvent, BattleState, CardDefinition, Combatant, RulesConfig} from '../src/rules/types.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
@@ -31,7 +31,7 @@ const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): B
 const ai = (overrides: Partial<Combatant> = {}) => combatant('ai', 1, { hand: ['attack', 'twin'], ...overrides });
 const human = () => combatant('p', 0, { controller: 'human' });
 
-const catalog = loadContentCatalog();
+const catalog = fixtureCatalog;
 const cardMap: ReadonlyMap<string, CardDefinition> = new Map(catalog.cards.map(c => [c.id, c]));
 
 test('pass order: closes an existing pairable combo before staging or acting', () => {

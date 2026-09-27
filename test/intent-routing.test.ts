@@ -2,14 +2,13 @@
 // External behavior only: what each seat's socket receives on the wire.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RoomRuntime, type RoomSocket } from '../src/server/room-runtime.js';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { RoomRuntime, type RoomRuntimeOptions, type RoomSocket } from '../src/server/room-runtime.js';
+import { fixtureCatalog } from './content-fixture.js';
 import { BattleSession } from '../src/session/battle-session.js';
-import type { BattleCatalog } from '../src/session/index.js';
 import type { BattleState, CardDefinition, Mode } from '../src/rules/types.js';
 import type { ServerMsg } from '../src/net/protocol.js';
 
-const catalog = loadContentCatalog();
+const catalog = fixtureCatalog;
 
 class FakeClock {
   private timers = new Map<number, { at: number; fn: () => void }>();
@@ -53,7 +52,7 @@ class FakeSocket implements RoomSocket {
   }
 }
 
-function runtimeWith(clock: FakeClock, sessionFor?: (mode: Mode, seed: number, cat: BattleCatalog) => BattleSession) {
+function runtimeWith(clock: FakeClock, sessionFor?: RoomRuntimeOptions['sessionFor']) {
   let counter = 0;
   return new RoomRuntime({
     catalog,

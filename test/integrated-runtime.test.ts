@@ -13,16 +13,16 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { RoomRuntime, type Clock, type RoomSocket } from '../src/server/room-runtime.js';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 import { replay, BattleSession, redactEventsForViewer } from '../src/session/index.js';
-import { createBattle } from '../src/rules/index.js';
+import { createBattle, createBattleFromSpecs } from '../src/rules/index.js';
 import type { BattleCatalog } from '../src/session/index.js';
-import type { BattleEvent, CardDefinition, Intent, Mode } from '../src/rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, Intent, Mode } from '../src/rules/types.js';
 import type { ServerMsg } from '../src/net/protocol.js';
 import type { BatchUpdate } from '../src/client/event-batch-animator.js';
 import { EventBatchAnimator } from '../src/client/event-batch-animator.js';
 
-const shipped = loadContentCatalog();
+const shipped = fixtureCatalog;
 
 // --- Test content: shipped cards plus one draw card so battles can progress ---
 
@@ -56,8 +56,8 @@ const testCatalog = { modeSpecs, decks, cards: [...cards.values()] } as unknown 
  * initial draw). Used identically by the room runtime and by the direct
  * Session replay comparison, so both sides stay byte-identical.
  */
-function makeInjectedSession(mode: Mode, seed: number, deckIds?: readonly string[]): BattleSession {
-  const state = createBattle(mode, seed, { modeSpecs, decks }, deckIds);
+function makeInjectedSession(from: Mode | readonly CombatantSpec[], seed: number): BattleSession {
+  const state: BattleState = typeof from === 'string' ? createBattle(from, seed, { modeSpecs, decks }) : createBattleFromSpecs(from, seed, decks);
   for (const combatant of state.combatants) combatant.hand = ['attack', 'fire_strike', 'focus', 'defend'];
   return new BattleSession(state, cards);
 }
@@ -129,7 +129,7 @@ function makeRuntime(clock: FakeClock, seed = 4242): RuntimeFixture {
     seed: () => seed,
     token: () => `token-${++counter}-0000000000000000`,
     roomId: () => `room-${++counter}`,
-    sessionFor: (mode, sessionSeed, _catalog, deckIds) => makeInjectedSession(mode, sessionSeed, deckIds)
+    sessionFor: (specs, sessionSeed) => makeInjectedSession(specs, sessionSeed)
   });
   return { runtime, clock };
 }

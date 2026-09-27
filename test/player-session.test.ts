@@ -4,13 +4,13 @@
 // test prior art.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 import { RoomRuntime, type RoomSocket } from '../src/server/room-runtime.js';
 import { PlayerSessionRegistry } from '../src/server/player-sessions.js';
 import { parseClientMsg } from '../src/net/protocol.js';
 import type { ServerMsg } from '../src/net/protocol.js';
 
-const catalog = loadContentCatalog();
+const catalog = fixtureCatalog;
 
 class FakeSocket implements RoomSocket {
   readonly sent: ServerMsg[] = [];

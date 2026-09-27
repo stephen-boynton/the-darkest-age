@@ -164,6 +164,8 @@ const lobby = createLobbyDom(document.body, {
     if (!room || seat === undefined) return;
     connection.send(seat === room.you ? { t: 'select_deck', deckId } : { t: 'set_ai_deck', seat, deckId });
   },
+  addEnemy: () => { connection.send({ t: 'add_enemy' }); },
+  removeEnemy: seat => { connection.send({ t: 'remove_enemy', seat }); },
   dismissResult: () => dispatch({ type: 'dismiss_result' }),
   dismissNotice: () => dispatch({ type: 'dismiss_notice' })
 });

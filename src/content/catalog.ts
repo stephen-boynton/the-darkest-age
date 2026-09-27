@@ -141,8 +141,26 @@ function validateCombatantSpec(spec: RawContent['modes'][Mode][number], mode: Mo
   if (spec.controller !== 'human' && spec.controller !== 'ai') throw new Error(`Mode ${mode} combatant ${spec.id} has an invalid controller: ${String(spec.controller)}`);
   if (typeof spec.maxHp !== 'number' || spec.maxHp <= 0) throw new Error(`Mode ${mode} combatant ${spec.id} has invalid maxHp`);
   if (typeof spec.energy !== 'number' || spec.energy <= 0) throw new Error(`Mode ${mode} combatant ${spec.id} has invalid energy`);
-  if (typeof spec.deck !== 'string' || !decks.has(spec.deck)) throw new Error(`Mode ${mode} combatant ${spec.id} references unknown deck: ${String(spec.deck)}`);
-  return { id: spec.id, name: spec.name, team: spec.team, controller: spec.controller as Controller, maxHp: spec.maxHp, energy: spec.energy, deck: spec.deck };
+  if (spec.deck !== undefined && typeof spec.deck !== 'string') throw new Error(`Mode ${mode} combatant ${spec.id} has an invalid deck`);
+  const controller = spec.controller as Controller;
+  const deck = spec.deck !== undefined && decks.has(spec.deck) ? spec.deck : defaultDeckFor(controller, decks);
+  return { id: spec.id, name: spec.name, team: spec.team, controller, maxHp: spec.maxHp, energy: spec.energy, deck };
+}
+
+/**
+ * The deck a seat starts with when its mode spec names none, or names one the
+ * card editor has since deleted: the first deck whose deck type suits the
+ * controller (player or both for humans, enemy or both for AI), else the first
+ * deck of all. Deck type only orders the preference; it never restricts.
+ */
+export function defaultDeckFor(controller: Controller, decks: ReadonlyMap<string, CanonicalDeck>): string {
+  const suits: DeckType = controller === 'human' ? 'player' : 'enemy';
+  for (const [deckId, deck] of decks) {
+    if (deck.deckType === suits || deck.deckType === 'both') return deckId;
+  }
+  const first = decks.keys().next();
+  if (first.done) throw new Error('No decks: add at least one deck in the card editor');
+  return first.value;
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -188,6 +206,12 @@ export function validateContent(content: RawContent): { cards: CardDefinition[];
   return { cards, decks, modeSpecs };
 }
 
+/** Validates raw content and freezes it into a catalog. Throws on the first problem. */
+export function createContentCatalog(content: RawContent): ContentCatalog {
+  const validated = validateContent(content);
+  return Object.freeze({ cards: Object.freeze(validated.cards), decks: validated.decks, modeSpecs: Object.fromEntries(Object.entries(validated.modeSpecs).map(([mode, specs]) => [mode, Object.freeze(specs)])) as Record<Mode, readonly CombatantSpec[]> });
+}
+
 /** The injectable collaborator `loadContentCatalog` caches into — see its own doc comment. */
 export class ContentCatalogCache {
   private value: ContentCatalog | undefined;
@@ -218,9 +242,7 @@ const defaultCache = new ContentCatalogCache();
 export function loadContentCatalog(cache: ContentCatalogCache = defaultCache): ContentCatalog {
   const cached = cache.get();
   if (cached) return cached;
-  const validated = validateContent({ cards: cardsJson as RawCard[], decks: decksJson as Record<string, RawDeck>, modes: modeSpecs });
-  const catalog = Object.freeze({ cards: Object.freeze(validated.cards), decks: validated.decks, modeSpecs: Object.fromEntries(Object.entries(validated.modeSpecs).map(([mode, specs]) => [mode, Object.freeze(specs)])) as Record<Mode, readonly CombatantSpec[]> });
-  return cache.set(catalog);
+  return cache.set(createContentCatalog({ cards: cardsJson as RawCard[], decks: decksJson as Record<string, RawDeck>, modes: modeSpecs }));
 }
 
 /** Test-only: clears the cached catalog so the next loadContentCatalog() call re-validates. */

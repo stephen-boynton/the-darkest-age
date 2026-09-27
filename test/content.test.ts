@@ -205,16 +205,13 @@ test('a card with both action and synergy fails with an error naming the card', 
   assert.throws(() => validateContent(both), /fireball.*both action and synergy/i);
 });
 
-test('shipped decks carry the approved player-facing metadata', () => {
+test('every shipped deck carries player-facing metadata', () => {
   const catalog = loadContentCatalog();
-  const summary = Object.fromEntries([...catalog.decks].map(([id, deck]) => [id, { name: deck.name, deckType: deck.deckType }]));
-  assert.deepEqual(summary, {
-    player_starter: { name: 'Starter', deckType: 'player' },
-    enemy_starter: { name: 'Enemy Starter', deckType: 'enemy' },
-    coop_skirmish: { name: 'Co-op Skirmish', deckType: 'player' },
-    shared_skirmish: { name: 'Skirmish', deckType: 'both' }
-  });
-  assert.equal(catalog.decks.get('coop_skirmish')!.description, 'Adds Mend and Fire Strike for team play.');
+  assert.ok(catalog.decks.size > 0);
+  for (const [id, deck] of catalog.decks) {
+    assert.ok(deck.name.trim() && deck.description.trim(), `${id} has a name and description`);
+    assert.ok(['player', 'enemy', 'both'].includes(deck.deckType), `${id} has a deck type`);
+  }
 });
 
 test('valid decks keep their name, description, deck type, and cards in the catalog', () => {
@@ -266,10 +263,45 @@ test('a legacy bare card-list deck fails with an error naming the deck', () => {
   assert.throws(() => validateContent(content), /Deck starter .*legacy/i);
 });
 
-test('mode specs referencing unknown decks fail', () => {
+/** Content with one deck of each type, in the order player, enemy, both. */
+const contentWithDeckTypes = (): RawContent => {
   const content = validContent();
-  content.modes.pve[0]!.deck = 'nope';
-  assert.throws(() => validateContent(content), /unknown deck/i);
+  content.decks = {
+    hero: { name: 'Hero', description: 'For humans.', deckType: 'player', cards: ['attack'] },
+    brute: { name: 'Brute', description: 'For the AI.', deckType: 'enemy', cards: ['defend'] },
+    either: { name: 'Either', description: 'For anyone.', deckType: 'both', cards: ['attack', 'defend'] }
+  };
+  content.modes.pve = [
+    { id: 'player', name: 'Player', team: 0, controller: 'human', maxHp: 40, energy: 3 },
+    { id: 'enemy', name: 'Enemy', team: 1, controller: 'ai', maxHp: 40, energy: 3 }
+  ];
+  return content;
+};
+
+test('a mode spec naming no deck defaults to the first deck whose type suits its controller', () => {
+  const catalog = validateContent(contentWithDeckTypes());
+  assert.deepEqual(catalog.modeSpecs.pve.map(spec => spec.deck), ['hero', 'brute']);
+});
+
+test('a mode spec naming a deck that no longer exists falls back to the default instead of failing', () => {
+  const content = contentWithDeckTypes();
+  content.modes.pve[0]!.deck = 'deleted_deck';
+  content.modes.pve[1]!.deck = 'either';
+  assert.deepEqual(validateContent(content).modeSpecs.pve.map(spec => spec.deck), ['hero', 'either']);
+});
+
+test('with no deck of a suitable type, the default is a both deck, then any deck at all', () => {
+  const content = contentWithDeckTypes();
+  delete content.decks.brute;
+  assert.equal(validateContent(content).modeSpecs.pve[1]!.deck, 'either');
+  delete content.decks.either;
+  assert.equal(validateContent(content).modeSpecs.pve[1]!.deck, 'hero');
+});
+
+test('content with no decks at all fails with a pointer to the card editor', () => {
+  const content = validContent();
+  content.decks = {};
+  assert.throws(() => validateContent(content), /no decks.*card editor/i);
 });
 
 test('duplicate combatant ids within a mode fail', () => {

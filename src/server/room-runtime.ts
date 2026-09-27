@@ -1,12 +1,13 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { parseClientMsg, type ClientMsg, type LastResult, type LobbyMsg, type RoomListEntry, type RoomStateMsg, type RoomStatus, type ServerMsg } from '../net/protocol.js';
-import { createBattleSession } from '../session/index.js';
+import { createBattleSessionFromSpecs } from '../session/index.js';
+import { ADDED_ENEMY_STATS, ADDED_ENEMY_TEAM } from '../content/modes.js';
 import { BattleSession, redactEventsForViewer } from '../session/battle-session.js';
 import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions.js';
 import type { PlayerSession, OwnershipSignal, SeatReleaseReason } from './player-sessions.js';
 import type { BattleCatalog } from '../session/index.js';
 import type { BattleFactory } from '../rules/battle.js';
-import type { BattleEvent, CardDefinition, Controller, Intent, Mode } from '../rules/types.js';
+import type { BattleEvent, CardDefinition, CombatantSpec, Intent, Mode } from '../rules/types.js';
 
 /** Socket-like surface the room runtime needs; the ws adapter maps onto this. */
 export interface RoomSocket {
@@ -31,8 +32,8 @@ export interface RoomRuntimeOptions {
   token?: () => string;
   /** Opaque room id generator (must match the wire room grammar); injectable for deterministic tests. */
   roomId?: () => string;
-  /** Test-only session factory; production sessions come from the content catalog. `deckIds` holds one deck id per combatant index. */
-  sessionFor?: (mode: Mode, seed: number, catalog: BattleCatalog, deckIds: readonly string[]) => BattleSession;
+  /** Test-only session factory; production sessions come from the content catalog. `specs` holds one combatant per seat, each with its chosen deck. */
+  sessionFor?: (specs: readonly CombatantSpec[], seed: number, catalog: BattleCatalog) => BattleSession;
   /** Session lifetime in milliseconds; sessions never expire when null. */
   sessionLifetimeMs?: number | null;
   /** Reconnect grace period for a disconnected session; registry default when unset. */
@@ -50,6 +51,8 @@ const MAX_INBOUND_BYTES = 4096;
 const TURN_MS = 60 * 1000;
 /** Shown for an occupant whose session carried no display name. */
 const FALLBACK_DISPLAY_NAME = 'Player';
+/** The battle stage draws at most four enemy panels, so the enemy team stops there. */
+const MAX_ENEMY_TEAM_SIZE = 4;
 
 interface Connection {
   roomId: string;
@@ -66,7 +69,10 @@ function isHumanTurn(view: { phase: string; activeIndex: number; combatants: Rea
 
 /** One combatant index of a room. Human seats may be owned; AI seats never are. */
 interface Seat {
-  controller: Controller;
+  /** The combatant this seat fights as; its `deck` is the seat's default deck. */
+  spec: CombatantSpec;
+  /** An enemy the Host added in the lobby, which the Host may remove again. */
+  added: boolean;
   deckId: string;
   ready: boolean;
   /** The Player session holding this seat, connected or not. */
@@ -85,6 +91,8 @@ interface Room {
   lastResult: LastResult | null;
   /** Battles started in this room, so a rematch never matches an old battle's timer. */
   battles: number;
+  /** Enemies ever added in this room, so each added enemy gets a fresh id and name. */
+  enemiesAdded: number;
   session?: BattleSession;
   /** Timer guard: the `battle:turnNumber:activeIndex` the armed timer belongs to. */
   timerKey?: string;
@@ -122,7 +130,7 @@ export class RoomRuntime {
     this.seed = options.seed ?? (() => randomInt(0, 2 ** 31));
     const token = options.token ?? (() => randomUUID());
     this.newRoomId = options.roomId ?? (() => randomUUID().replaceAll('-', ''));
-    this.sessionFor = options.sessionFor ?? ((mode, seedValue, cat, deckIds) => createBattleSession(mode, seedValue, cat, this.cards, deckIds));
+    this.sessionFor = options.sessionFor ?? ((specs, seedValue, cat) => createBattleSessionFromSpecs(specs, seedValue, cat, this.cards));
     this.onSignal = options.onSignal ?? (() => undefined);
     this.sessions = options.sessions ?? new PlayerSessionRegistry({
       clock: this.clock,
@@ -272,6 +280,8 @@ export class RoomRuntime {
         case 'leave': this.leave(session); break;
         case 'select_deck': this.selectDeck(session, message.deckId); break;
         case 'set_ai_deck': this.setAiDeck(session, message.seat, message.deckId); break;
+        case 'add_enemy': this.addEnemy(session); break;
+        case 'remove_enemy': this.removeEnemy(session, message.seat); break;
         case 'set_ready': this.setReady(session, message.ready); break;
         case 'start': this.start(session); break;
       }
@@ -290,9 +300,10 @@ export class RoomRuntime {
       mode,
       status: 'lobby',
       hostSeat: specs.findIndex(spec => spec.controller === 'human'),
-      seats: specs.map(spec => ({ controller: spec.controller, deckId: spec.deck, ready: false })),
+      seats: specs.map(spec => ({ spec, added: false, deckId: spec.deck, ready: false })),
       lastResult: null,
-      battles: 0
+      battles: 0,
+      enemiesAdded: 0
     };
     this.rooms.set(room.id, room);
     this.onSignal({ event: 'room_created', outcome: 'ok', roomId: room.id, mode });
@@ -310,7 +321,7 @@ export class RoomRuntime {
     this.requireNotInBattle(session);
     if (room.status === 'in_battle') throw new Refusal('that room is in battle');
     // The lowest empty human seat; a seat held for a disconnected owner is occupied.
-    const index = room.seats.findIndex(seat => seat.controller === 'human' && !seat.owner);
+    const index = room.seats.findIndex(seat => seat.spec.controller === 'human' && !seat.owner);
     if (index === -1) throw new Refusal('that room is full');
     this.leaveCurrentRoom(session);
     this.claimSeat(room, index, socket, session);
@@ -336,10 +347,41 @@ export class RoomRuntime {
   private setAiDeck(session: PlayerSession, seatIndex: number, deckId: string): void {
     const { room } = this.hostSeat(session);
     const seat = room.seats[seatIndex];
-    if (!seat || seat.controller !== 'ai') throw new Refusal('only an AI seat can be given a deck this way');
+    if (!seat || seat.spec.controller !== 'ai') throw new Refusal('only an AI seat can be given a deck this way');
     this.requireDeck(deckId);
     // Overrides persist for the room's life and clear nobody's ready.
     seat.deckId = deckId;
+    this.sendRoomState(room);
+  }
+
+  /**
+   * The Host adds an AI enemy seat, for playtesting fights against more foes.
+   * It copies the last seat's deck, so adding several of one enemy is quick.
+   */
+  private addEnemy(session: PlayerSession): void {
+    const { room } = this.hostSeat(session);
+    if (room.seats.filter(seat => seat.spec.team === ADDED_ENEMY_TEAM).length >= MAX_ENEMY_TEAM_SIZE) {
+      throw new Refusal(`the enemy team is full (${MAX_ENEMY_TEAM_SIZE} at most)`);
+    }
+    room.enemiesAdded += 1;
+    const spec: CombatantSpec = {
+      id: `added-enemy-${room.enemiesAdded}`,
+      name: `Enemy ${room.enemiesAdded + 1}`,
+      team: ADDED_ENEMY_TEAM,
+      controller: 'ai',
+      ...ADDED_ENEMY_STATS,
+      deck: room.seats[room.seats.length - 1]!.deckId
+    };
+    // AI seats sit after every human seat, so human seat indices never move.
+    room.seats.push({ spec, added: true, deckId: spec.deck, ready: false });
+    this.sendRoomState(room);
+  }
+
+  /** The Host removes an enemy it added; the mode's own seats stay. */
+  private removeEnemy(session: PlayerSession, seatIndex: number): void {
+    const { room } = this.hostSeat(session);
+    if (!room.seats[seatIndex]?.added) throw new Refusal('only an added enemy can be removed');
+    room.seats.splice(seatIndex, 1);
     this.sendRoomState(room);
   }
 
@@ -351,9 +393,9 @@ export class RoomRuntime {
 
   private start(session: PlayerSession): void {
     const { room } = this.hostSeat(session);
-    const humans = room.seats.filter(seat => seat.controller === 'human');
+    const humans = room.seats.filter(seat => seat.spec.controller === 'human');
     if (!humans.every(seat => seat.owner && seat.ready)) throw new Refusal('every human seat must be filled and ready');
-    room.session = this.sessionFor(room.mode, this.seed(), this.catalog, room.seats.map(seat => seat.deckId));
+    room.session = this.sessionFor(room.seats.map(seat => ({ ...seat.spec, deck: seat.deckId })), this.seed(), this.catalog);
     room.status = 'in_battle';
     room.lastResult = null;
     room.battles += 1;
@@ -424,7 +466,7 @@ export class RoomRuntime {
     delete seat.owner;
     delete seat.socket;
     seat.ready = false;
-    seat.deckId = this.catalog.modeSpecs[room.mode][index]!.deck;
+    seat.deckId = seat.spec.deck;
     this.onSignal({ event: 'seat_released', outcome: 'ok', roomId: room.id, ...(playerId ? { playerId } : {}), seat: index, reason });
     if (room.status === 'in_battle') this.endBattle(room, { kind: 'abandoned' }, false);
     const nextHost = room.seats.findIndex(s => s.owner);
@@ -487,15 +529,15 @@ export class RoomRuntime {
 
   /** Sends every connected seat its own full room snapshot. */
   private sendRoomState(room: Room): void {
-    const specs = this.catalog.modeSpecs[room.mode];
     const seats = room.seats.map((seat, index) => ({
       index,
-      name: specs[index]!.name,
-      team: specs[index]!.team,
-      controller: seat.controller,
+      name: seat.spec.name,
+      team: seat.spec.team,
+      controller: seat.spec.controller,
       occupant: seat.owner ? { displayName: seat.owner.displayName, connected: seat.socket !== undefined } : null,
       deckId: seat.deckId,
-      ready: seat.ready
+      ready: seat.ready,
+      added: seat.added
     }));
     for (const [index, seat] of room.seats.entries()) {
       if (!seat.socket) continue;
@@ -506,7 +548,7 @@ export class RoomRuntime {
 
   private roomList(): RoomListEntry[] {
     return [...this.rooms.values()].map(room => {
-      const humans = room.seats.filter(seat => seat.controller === 'human');
+      const humans = room.seats.filter(seat => seat.spec.controller === 'human');
       return {
         roomId: room.id,
         mode: room.mode,

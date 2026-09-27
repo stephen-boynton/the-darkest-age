@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import { createBattle } from '../src/rules/battle.js';
 import { resolve } from '../src/rules/resolve.js';
 import type { BattleEvent, BattleState, CardDefinition, Intent } from '../src/rules/types.js';
-import { loadContentCatalog } from '../src/content/catalog.js';
+import { fixtureCatalog } from './content-fixture.js';
 
-const catalog = loadContentCatalog();
+const catalog = fixtureCatalog;
 const cards = new Map<string, CardDefinition>(catalog.cards.map(c => [c.id, c]));
 
 test('shipped content defines the Ember and Mend synergy cards and the coop_skirmish deck', () => {

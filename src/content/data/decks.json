@@ -15,5 +15,60 @@
 			"defend",
 			"defend"
 		]
+	},
+	"pyrotechnik": {
+		"name": "Pyrotechnik",
+		"description": "Firestarter!",
+		"deckType": "player",
+		"cards": [
+			"attack",
+			"attack",
+			"attack",
+			"attack",
+			"attack",
+			"defend",
+			"defend",
+			"defend",
+			"defend",
+			"defend",
+			"fireball"
+		]
+	},
+	"spider_queen": {
+		"name": "Spider Queen",
+		"description": "Queen of spiders....",
+		"deckType": "enemy",
+		"cards": [
+			"attack",
+			"attack",
+			"attack",
+			"attack",
+			"attack",
+			"defend",
+			"defend",
+			"defend",
+			"defend",
+			"defend"
+		]
+	},
+	"baby_spider": {
+		"name": "Baby Spider",
+		"description": "Follows the Queen around.",
+		"deckType": "enemy",
+		"cards": [
+			"weak_attack",
+			"weak_attack",
+			"weak_attack",
+			"weak_attack",
+			"weak_attack",
+			"weak_poison",
+			"weak_poison",
+			"weak_poison",
+			"defend",
+			"defend",
+			"defend",
+			"defend",
+			"defend"
+		]
 	}
 }
