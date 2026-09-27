@@ -93,3 +93,12 @@ test('spectator viewer (-1) on submitIntent sees every draw redacted', () => {
   const { events } = session.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, -1);
   assert.deepEqual(events.filter(e => e.type === 'CardsDrawn'), [redacted(0, 2)]);
 });
+
+test('a turn-end HandDiscarded reaches every viewer, spectators included, with its cardIds intact', () => {
+  for (const viewer of [0, 1, -1]) {
+    const session = new BattleSession(state(), cards);
+    const { events } = session.submitIntent(0, { kind: 'END_TURN' }, viewer);
+    assert.deepEqual(events.filter(e => e.type === 'HandDiscarded'), [{ type: 'HandDiscarded', combatantIndex: 0, cardIds: ['scout'] }], `viewer ${viewer}`);
+    assert.deepEqual(session.viewForSeat(viewer).combatants[0]!.discard, ['scout'], 'the discard pile shows the same cards');
+  }
+});

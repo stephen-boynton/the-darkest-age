@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolve } from '../src/rules/index.js';
+import { STATUS_BEHAVIOURS, resolve, type StatusBehaviours } from '../src/rules/index.js';
+import { die } from '../src/rules/defeat.js';
 import type { BattleEvent, BattleState, CardDefinition } from '../src/rules/types.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
@@ -40,7 +41,8 @@ test('ending a turn moves to TURN_END, then a null intent advances to the next l
   const advanced = resolve(ended.state, null, cards);
   assert.equal(advanced.state.activeIndex, 1);
   assert.equal(advanced.state.phase, 'TURN_START');
-  assert.deepEqual(advanced.events, [{ type: 'TurnStarted', turnNumber: 1, activeIndex: 1 }]);
+  // The turn-start draw is unconditional: with nothing to draw it draws nothing.
+  assert.deepEqual(advanced.events, [{ type: 'TurnStarted', turnNumber: 1, activeIndex: 1 }, { type: 'CardsDrawn', combatantIndex: 1, cardIds: [], count: 0 }]);
   // Ending turn does not restore the ending combatant's energy...
   assert.equal(ended.state.combatants[0]!.energy, 3);
   // ...but the next combatant starts their turn at full energy.
@@ -182,23 +184,69 @@ test('shieldTeam grants block to living teammates but not the source', () => {
   assert.equal(result.state.combatants[3]!.block, 0);
 });
 
-test('a combatant starting their turn with an empty hand is dealt a fresh hand, reshuffling their discard', () => {
-  const s = state({ phase: 'TURN_END', combatants: [combatant('a', 0), combatant('b', 1, { deck: ['attack'], discard: ['defend', 'ember', 'attack', 'defend', 'scout'] })] });
+test('each combatant draws its own hand draw at its turn start, reshuffling its discard when the deck runs out', () => {
+  const s = state({ phase: 'TURN_END', combatants: [combatant('a', 0, { handDraw: 2 }), combatant('b', 1, { handDraw: 5, deck: ['attack'], discard: ['defend', 'ember', 'attack', 'defend', 'scout', 'attack'] })] });
+  const toB = resolve(s, null, cards);
+  const b = toB.state.combatants[1]!;
+  assert.equal(b.hand.length, 5);
+  assert.equal(b.hand[0], 'attack', 'the deck is drawn out before the reshuffle');
+  assert.deepEqual(b.discard, []);
+  assert.equal(b.deck.length, 2);
+  assert.notEqual(toB.state.rngState, s.rngState);
+  assert.deepEqual(eventsOf(toB), ['TurnStarted', 'CardsDrawn']);
+
+  toB.state.phase = 'TURN_END';
+  toB.state.combatants[0]!.deck = ['attack', 'defend', 'scout'];
+  const toA = resolve(toB.state, null, cards);
+  assert.deepEqual(toA.state.combatants[0]!.hand, ['scout', 'defend'], 'a draws its own hand draw of 2');
+});
+
+test('a combatant still holding cards at its turn start draws its hand draw anyway', () => {
+  const s = state({ phase: 'TURN_END', combatants: [combatant('a', 0), combatant('b', 1, { handDraw: 1, hand: ['attack'], deck: ['defend'], discard: ['ember'] })] });
   const result = resolve(s, null, cards);
-  const next = result.state.combatants[1]!;
-  assert.equal(next.hand.length, 4);
-  assert.equal(next.hand[0], 'attack');
-  assert.deepEqual(next.discard, []);
-  assert.equal(next.deck.length, 2);
-  assert.notEqual(result.state.rngState, s.rngState);
+  assert.deepEqual(result.state.combatants[1]!.hand, ['attack', 'defend']);
   assert.deepEqual(eventsOf(result), ['TurnStarted', 'CardsDrawn']);
 });
 
-test('a combatant starting their turn with cards in hand draws nothing', () => {
-  const s = state({ phase: 'TURN_END', combatants: [combatant('a', 0), combatant('b', 1, { hand: ['attack'], deck: ['defend'], discard: ['ember'] })] });
-  const result = resolve(s, null, cards);
-  assert.deepEqual(result.state.combatants[1]!.hand, ['attack']);
-  assert.deepEqual(eventsOf(result), ['TurnStarted']);
+test('at turn end the whole unplayed hand, mid-turn draws included, goes to discard with a public HandDiscarded', () => {
+  const s = state({ combatants: [combatant('a', 0, { hand: ['scout', 'defend'], deck: ['ember', 'attack'], discard: ['attack'] }), combatant('b', 1, { deck: ['defend'] })] });
+  const drew = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, cards);
+  assert.deepEqual(drew.state.combatants[0]!.hand, ['defend', 'attack', 'ember']);
+  const ended = resolve(drew.state, { kind: 'END_TURN' }, cards);
+  const passed = resolve(ended.state, null, cards);
+  const a = passed.state.combatants[0]!;
+  assert.deepEqual(a.hand, []);
+  assert.deepEqual(a.discard, ['attack', 'scout', 'defend', 'attack', 'ember']);
+  assert.deepEqual(passed.events, [
+    { type: 'HandDiscarded', combatantIndex: 0, cardIds: ['defend', 'attack', 'ember'] },
+    { type: 'TurnStarted', turnNumber: 1, activeIndex: 1 },
+    { type: 'CardsDrawn', combatantIndex: 1, cardIds: ['defend'], count: 1 }
+  ]);
+});
+
+test('ending a turn with an empty hand emits no HandDiscarded', () => {
+  const passed = resolve(resolve(state(), { kind: 'END_TURN' }, cards).state, null, cards);
+  assert.ok(!eventsOf(passed).includes('HandDiscarded'));
+});
+
+test('the turn-end discard follows the turn-end status hooks, and is skipped when the actor dies to them', () => {
+  const behaviours: StatusBehaviours = {
+    ...STATUS_BEHAVIOURS,
+    curse: {
+      onTurnEnd(owner, status, { state: battle, events }) {
+        owner.hp -= status.amount;
+        events.push({ type: 'DamageDealt', sourceIndex: -1, targetIndex: battle.combatants.indexOf(owner), amount: status.amount, blocked: 0 });
+        if (owner.hp <= 0) die(battle, owner, events);
+      }
+    }
+  };
+  const cursed = (hp: number) => state({ phase: 'TURN_END', combatants: [combatant('a', 0, { hp, hand: ['attack'], statuses: { curse: { amount: 3, duration: 2 } } }), combatant('b', 1), combatant('c', 0)] });
+  const survived = resolve(cursed(10), null, cards, undefined, behaviours);
+  assert.deepEqual(eventsOf(survived), ['DamageDealt', 'HandDiscarded', 'TurnStarted', 'CardsDrawn']);
+
+  const killed = resolve(cursed(2), null, cards, undefined, behaviours);
+  assert.deepEqual(killed.state.combatants[0]!.hand, ['attack'], 'a dead actor keeps its hand');
+  assert.deepEqual(eventsOf(killed), ['DamageDealt', 'ActorDied', 'TurnStarted', 'CardsDrawn']);
 });
 
 test('a combatant killed at their turn start is not dealt a hand, and the battle ends in the same resolve', () => {

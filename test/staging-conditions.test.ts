@@ -136,9 +136,12 @@ const archerCards = new Map([
   card('sharpshot', { synergy: { conditions: [{ type: 'didNotDefendLastTurn' }], effect: { kind: 'damage', amount: 6 }, expiresAfterTurn: 1 } })
 ]);
 
-/** An archer (0) and a foe (1) who only ever end their turn; the archer holds Sharpshot plus `hand`. */
+/**
+ * An archer (0) and a foe (1) who only ever end their turn; the archer holds Sharpshot plus `hand`, and
+ * draws a fresh Sharpshot each turn (its unplayed hand is discarded at turn end).
+ */
 const duel = (hand: string[]) => new BattleSession(state([
-  combatant('archer', 0, { hand: ['sharpshot', ...hand] }),
+  combatant('archer', 0, { hand: ['sharpshot', ...hand], handDraw: 1, deck: ['sharpshot', 'sharpshot', 'sharpshot'] }),
   combatant('foe', 1, { hand: ['wait'] })
 ]), archerCards);
 

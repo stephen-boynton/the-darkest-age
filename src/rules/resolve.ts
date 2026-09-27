@@ -219,7 +219,8 @@ type TurnStep = (turn: TurnChange) => void;
 
 /** Turn end, for the combatant whose turn is ending. */
 const TURN_END: readonly CombatantStep[] = [
-  ({ state, events, behaviours }, combatant) => runStatusHooks(state, combatant, 'onTurnEnd', events, behaviours)
+  ({ state, events, behaviours }, combatant) => runStatusHooks(state, combatant, 'onTurnEnd', events, behaviours),
+  ({ state, events }, combatant) => discardHand(state, combatant, events)
 ];
 
 /** Turn boundary: runs once the turn has passed, before TurnStarted. */
@@ -236,7 +237,7 @@ const TURN_START: readonly CombatantStep[] = [
   (_turn, combatant) => { combatant.defendedLastTurn = combatant.defended; combatant.defended = false; },
   ({ state, events, behaviours }, combatant) => runStatusHooks(state, combatant, 'onTurnStart', events, behaviours),
   (_turn, combatant) => countDownStatuses(combatant),
-  ({ state, events }, combatant) => dealEmptyHand(state, combatant, events)
+  ({ state, events }, combatant) => drawCards(state, combatant, combatant.handDraw, events)
 ];
 
 /** After the phases: clean up combos the turn change broke, then check whether the battle is over. */
@@ -369,18 +370,15 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
 }
 
 /**
- * Cards in a full hand: dealt at battle start, and again at the start of any turn that begins with an
- * empty hand. Shipped decks run 6-7 cards; 4 leaves a couple in reserve while keeping every turn playable.
+ * Moves a combatant's whole unplayed hand to discard as its turn ends, so every turn starts fresh from
+ * its draw. Nothing moves, and no event fires, for an empty hand, a dead actor, or a finished battle.
  */
-export const HAND_SIZE = 4;
-
-/**
- * Deals a fresh hand to a combatant starting their turn with none, so playing out a hand cycles the
- * discard pile back in via drawCards' reshuffle. A combatant with no cards left anywhere draws nothing.
- */
-function dealEmptyHand(state: BattleState, actor: Combatant, events: BattleEvent[]): void {
-  if (actor.hand.length > 0 || actor.deck.length + actor.discard.length === 0) return;
-  drawCards(state, actor, HAND_SIZE, events);
+function discardHand(state: BattleState, actor: Combatant, events: BattleEvent[]): void {
+  if (!actor.alive || state.phase === 'BATTLE_OVER' || actor.hand.length === 0) return;
+  const cardIds = actor.hand;
+  actor.discard.push(...cardIds);
+  actor.hand = [];
+  events.push({ type: 'HandDiscarded', combatantIndex: state.combatants.indexOf(actor), cardIds: [...cardIds] });
 }
 
 /** Draws from the deck, reshuffling the discard pile into the deck (chaining the battle rng) when it runs out. */

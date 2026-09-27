@@ -354,10 +354,9 @@ test('integrated two-human room: lobby through per-seat updates, acks, private r
   assert.ok(hands0[0]!.hand !== null && hands0[1]!.hand === null, 'seat 0 sees only its own hand');
   const hands1 = (initial1.view as { combatants: Array<{ hand: string[] | null }> }).combatants;
   assert.ok(hands1[0]!.hand === null && hands1[1]!.hand !== null, 'seat 1 sees only its own hand');
-  // The chosen decks were dealt: hand plus deck per seat.
-  const counts = (initial0.view as { combatants: Array<{ handCount: number; deckCount: number }> }).combatants
-    .map(c => c.handCount + c.deckCount);
-  assert.deepEqual(counts, [brawl.length, 6, 6]);
+  // The chosen decks were dealt: only seat 0 drew its turn-1 draw (4) at creation; the others' decks are whole.
+  const counts = (initial0.view as { combatants: Array<{ deckCount: number }> }).combatants.map(c => c.deckCount);
+  assert.deepEqual(counts, [brawl.length - 4, 6, 6]);
 
   // Acknowledgement is private to the submitting seat.
   const activeIsSeat0 = (initial0.view as { activeIndex: number }).activeIndex === 0;

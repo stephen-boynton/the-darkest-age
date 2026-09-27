@@ -55,7 +55,12 @@ function runCoopBattle(): { state: BattleState; events: BattleEvent[] } {
   // Seeded scenario adjustments: pyre starts wounded so the Mend combo heal is observable, and each
   // ally is dealt the cards they need from their own shuffled deck. Wight keeps its shipped deck.
   initial.combatants[1]!.hp = 30;
-  dealHand(initial, 0, ['ember', 'mend']);
+  // The warden needs Mend on turn 2, after its turn-1 hand is discarded: stack it on top of its deck
+  // so its turn-2 draw takes it first.
+  dealHand(initial, 0, ['ember']);
+  const warden = initial.combatants[0]!;
+  warden.deck.splice(warden.deck.indexOf('mend'), 1);
+  warden.deck.push('mend');
   dealHand(initial, 1, ['ember', 'mend']);
   // 'ward' is not part of the shipped coop_skirmish deck (the ticket fixes its contents), so the
   // seeded scenario places one copy directly in pyre's hand to exercise shieldTeam in battle.

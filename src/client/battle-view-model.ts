@@ -524,7 +524,8 @@ export function computeVisualEffects(played: PlayedEvent, panels: readonly Comba
 }
 
 function describeEvent(event: unknown): string {
-	const e = event as { type?: string; amount?: number } | null;
+	const e = event as { type?: string; amount?: number; cardIds?: unknown } | null;
 	if (!e || typeof e !== 'object') return String(event);
+	if (e.type === 'HandDiscarded' && Array.isArray(e.cardIds)) return `HandDiscarded (${e.cardIds.length})`;
 	return typeof e.amount === 'number' ? `${e.type} (${e.amount})` : String(e.type ?? event);
 }

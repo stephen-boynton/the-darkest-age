@@ -86,6 +86,8 @@ export type BattleEvent =
   | { type: 'DamageDealt'; sourceIndex: number; targetIndex: number; amount: number; blocked: number }
   | { type: 'BlockGained'; targetId: string; amount: number }
   | { type: 'CardsDrawn'; combatantIndex: number; cardIds: string[] | null; count: number }
+  /** A combatant's unplayed hand going to discard at its turn end. Public: the discard pile is. */
+  | { type: 'HandDiscarded'; combatantIndex: number; cardIds: string[] }
   | { type: 'SynergyExpired'; ownerIndex: number; cardId: string }
   | { type: 'SynergyFizzled'; ownerIndex: number; cardId: string }
   /** A pairing: the held slot's owner and card, and the ally and card that paired with it. */

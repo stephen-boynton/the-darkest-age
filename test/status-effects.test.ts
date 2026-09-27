@@ -70,7 +70,7 @@ test('poison applied this turn never ticks on the applying turn, only from the v
   const ended = resolve(applied.state, { kind: 'END_TURN' }, local);
   assert.deepEqual(find([...applied.events, ...ended.events], 'DamageDealt'), [], 'no tick during the applying turn or its end');
   const victimTurn = resolve(ended.state, null, local);
-  assert.deepEqual(victimTurn.events.map(e => e.type), ['TurnStarted', 'DamageDealt']);
+  assert.deepEqual(victimTurn.events.map(e => e.type), ['TurnStarted', 'DamageDealt', 'CardsDrawn']);
   assert.deepEqual(damageOf(victimTurn), { type: 'DamageDealt', sourceIndex: 1, targetIndex: 1, amount: 3, blocked: 0 });
   assert.equal(victimTurn.state.combatants[1]!.statuses.poison, undefined, 'a 1-turn poison ticks once, then expires');
 });
@@ -163,7 +163,7 @@ test('block gained on your turn absorbs the enemy turn, then clears at your own 
   assert.equal(s.combatants[0]!.block, 4, 'the unspent block is still held going into the owner turn start');
   const ownTurn = resolve(s, null, cards);
   assert.equal(ownTurn.state.combatants[0]!.block, 0, 'block clears at its owner turn start');
-  assert.deepEqual(ownTurn.events.map(e => e.type), ['TurnStarted'], 'the reset emits no event');
+  assert.deepEqual(ownTurn.events.map(e => e.type), ['HandDiscarded', 'TurnStarted', 'CardsDrawn'], 'the reset emits no event');
 });
 
 // --- Strength and frail ---

@@ -585,6 +585,11 @@ test('other amount events float a positive effect, addressing the target by id w
 	]);
 });
 
+test('a turn-end discard logs how many cards went to discard, with no float', () => {
+	assert.deepEqual(effectsFor({ type: 'HandDiscarded', combatantIndex: 0, cardIds: ['attack', 'defend', 'ember'] }), [{ kind: 'log', text: '#3.1 HandDiscarded (3)' }]);
+	assert.deepEqual(effectsFor({ type: 'HandDiscarded', combatantIndex: 1, cardIds: ['attack'] }), [{ kind: 'log', text: '#3.1 HandDiscarded (1)' }]);
+});
+
 test('an event with no amount, or whose target has no panel, emits only its log entry', () => {
 	assert.equal(effectsFor({ type: 'CardPlayed', combatantIndex: 0, cardId: 'x' }).length, 1);
 	assert.equal(effectsFor({ type: 'BlockGained', targetId: 'nobody', amount: 4 }).length, 1);

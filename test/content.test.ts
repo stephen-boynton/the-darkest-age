@@ -454,6 +454,7 @@ test('rules structures carry the multi-combatant contract', () => {
       case 'DamageDealt': return `damage ${event.amount}`;
       case 'BlockGained': return `block ${event.targetId}`;
       case 'CardsDrawn': return event.combatantIndex >= 0 ? 'draw' : 'redacted';
+      case 'HandDiscarded': return `discard ${event.cardIds.length}`;
       case 'SynergyExpired': return event.cardId;
       case 'SynergyFizzled': return event.cardId;
       case 'ComboFired': return event.cardId;

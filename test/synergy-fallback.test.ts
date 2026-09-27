@@ -85,7 +85,8 @@ test('the session accepts a staging target and rejects one that is not a living 
 test('an unpaired slot that expires fires its fallback from the owner at the stored target', () => {
   const result = endAndAdvance(lastTurnOfRound([slot(0, 'flare', { targetIndex: 3 }), null, null, null],
     { 0: { exhaust: ['flare'], statuses: { strength: { amount: 2, duration: 5 } } } }));
-  assert.deepEqual(result.events.slice(0, 3), [
+  assert.deepEqual(result.events.slice(0, 4), [
+    { type: 'HandDiscarded', combatantIndex: 3, cardIds: ['wait'] },
     { type: 'SynergyExpired', ownerIndex: 0, cardId: 'flare' },
     { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 7, blocked: 0 },
     { type: 'TurnStarted', turnNumber: 3, activeIndex: 0 }
@@ -112,7 +113,8 @@ test('a slot staged without a target fires its fallback at the first living enem
 
 test('a card with no fallback simply expires', () => {
   const result = endAndAdvance(lastTurnOfRound([slot(0, 'bare', { targetIndex: 3 }), null, null, null]));
-  assert.deepEqual(result.events.slice(0, 2), [
+  assert.deepEqual(result.events.slice(0, 3), [
+    { type: 'HandDiscarded', combatantIndex: 3, cardIds: ['wait'] },
     { type: 'SynergyExpired', ownerIndex: 0, cardId: 'bare' },
     { type: 'TurnStarted', turnNumber: 3, activeIndex: 0 }
   ]);
@@ -150,6 +152,7 @@ test('fallback damage that kills the last enemy completes the battle in the same
   const result = endAndAdvance(lastTurnOfRound([slot(0, 'flare', { targetIndex: 3 }), null, null, null],
     { 2: { alive: false, hp: 0 }, 3: { hp: 4 } }));
   assert.deepEqual(result.events, [
+    { type: 'HandDiscarded', combatantIndex: 3, cardIds: ['wait'] },
     { type: 'SynergyExpired', ownerIndex: 0, cardId: 'flare' },
     { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 5, blocked: 0 },
     { type: 'ActorDied', combatantIndex: 3 },

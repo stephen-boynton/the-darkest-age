@@ -139,7 +139,10 @@ test('an empty-deck reshuffle replays identically', () => {
   ];
   const first = replay(initial, cards, intents);
   const second = replay(initial, cards, intents);
-  assert.ok(first.state.combatants[0]!.deck.length === 2 && first.state.combatants[0]!.discard.length === 0, 'discard was reshuffled into the deck');
+  // Scout's draw reshuffles the discard; the turn-end discard then refills it, and the turn-2 draw of 4
+  // runs the deck dry and reshuffles again.
+  const archer = first.state.combatants[0]!;
+  assert.ok(archer.hand.length === 4 && archer.deck.length === 1 && archer.discard.length === 0, 'discard was reshuffled into the deck');
   assert.notEqual(first.state.rngState, initial.rngState);
   assertReplayEqual(first, second);
 });

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { fixtureCatalog } from './content-fixture.js';
 import { shuffle } from '../src/rules/rng.js';
 import { createBattleSession, replay } from '../src/session/index.js';
+import { createBattleFromSpecs } from '../src/rules/battle.js';
 import type { BattleState, Mode } from '../src/rules/types.js';
 
 const catalog = fixtureCatalog;
@@ -47,16 +48,25 @@ test('initial state starts at MAIN, combatant 0, turn 1, with full energy', () =
   }
 });
 
-test('every combatant starts a fresh battle with a non-empty hand dealt from their own shuffled deck', () => {
+test('only combatant 0 is dealt at creation, its hand draw from its own shuffled deck; everyone else starts empty', () => {
   for (const mode of ['pve', 'coop', 'pvp'] as Mode[]) {
     const battle = battleFor(mode, 5);
-    for (const combatant of battle.combatants) {
+    for (const [index, combatant] of battle.combatants.entries()) {
       const fullDeck = catalog.decks.get(catalog.classes.get(combatant.classId)!.defaultDeck)!.cards;
-      assert.ok(combatant.hand.length > 0, `${mode}/${combatant.id} should start with a playable hand`);
+      assert.equal(combatant.hand.length, index === 0 ? combatant.handDraw : 0, `${mode}/${combatant.id} opening hand`);
       assert.equal(combatant.hand.length + combatant.deck.length, fullDeck.length, `${mode}/${combatant.id} hand+deck should still total the full deck`);
       for (const cardId of combatant.hand) assert.ok(fullDeck.includes(cardId), `${mode}/${combatant.id} hand card ${cardId} should come from their own deck`);
     }
   }
+});
+
+test('the opening draw uses combatant 0\'s own hand draw', () => {
+  const specs = [
+    { id: 'a', name: 'A', team: 0, controller: 'human' as const, classId: 'x', maxHp: 10, energy: 3, handDraw: 2, deck: 'player_starter' },
+    { id: 'b', name: 'B', team: 1, controller: 'ai' as const, classId: 'y', maxHp: 10, energy: 3, handDraw: 5, deck: 'enemy_starter' }
+  ];
+  const battle = createBattleFromSpecs(specs, 9, catalog.decks);
+  assert.deepEqual(battle.combatants.map(c => c.hand.length), [2, 0]);
 });
 
 test('decks are shuffled with the seeded battle rng in specification order', () => {
@@ -69,12 +79,11 @@ test('decks are shuffled with the seeded battle rng in specification order', () 
     return result.items;
   });
   const battle = battleFor('pve', 123);
-  // The starting hand is dealt off the top (the end) of each shuffled deck, so the remaining deck is
-  // the shuffled order with the dealt cards popped off, and the hand is those popped cards in draw order.
-  const expectedHands = expectedDecks.map(deck => deck.slice(deck.length - battle.combatants[0]!.hand.length).reverse());
-  const expectedRemainingDecks = expectedDecks.map((deck, i) => deck.slice(0, deck.length - battle.combatants[i]!.hand.length));
-  assert.deepEqual(battle.combatants.map(c => c.deck), expectedRemainingDecks);
-  assert.deepEqual(battle.combatants.map(c => c.hand), expectedHands);
+  // Combatant 0's turn-1 draw comes off the top (the end) of its shuffled deck, so its remaining deck is
+  // the shuffled order with the drawn cards popped off, and its hand is those popped cards in draw order.
+  const drawn = battle.combatants[0]!.hand.length;
+  assert.deepEqual(battle.combatants[0]!.hand, expectedDecks[0]!.slice(-drawn).reverse());
+  assert.deepEqual(battle.combatants.map(c => c.deck), [expectedDecks[0]!.slice(0, -drawn), expectedDecks[1]]);
   assert.equal(battle.rngState, state);
 });
 
