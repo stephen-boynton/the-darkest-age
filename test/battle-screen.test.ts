@@ -469,7 +469,7 @@ test('the screen renders emitted log entries and stage floats, and clears floats
 	const { screen, stage } = makeScreen(makeView(0));
 	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 3 });
 	assert.deepEqual(stage.eventLog, ['#3.0 DamageDealt (7)']);
-	assert.deepEqual(stage.floats.map(float => [float.target.index, float.tone, float.text]), [[0, 'damage', '-5']]);
+	assert.deepEqual(stage.floats.map(float => [float.target.index, float.tone, float.text]), [[0, 'damage', '-7']]);
 	screen.commit(makeView(0), [], null, 0);
 	assert.deepEqual(stage.floats, []);
 });

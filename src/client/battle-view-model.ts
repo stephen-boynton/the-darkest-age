@@ -482,8 +482,9 @@ export type FloatEffect = Extract<VisualEffectRequest, { kind: 'float' }>;
 /**
  * The visual effects one played event triggers, in order: always its log
  * entry, then a float when the event carries an amount and its target — by
- * `targetIndex`, else by `targetId` — has a panel. Damage floats the unblocked
- * amount, or 'blocked' when fully blocked; any other amount floats `+amount`.
+ * `targetIndex`, else by `targetId` — has a panel. Damage floats `-amount`,
+ * the HP lost (the rules already net it of block), or 'blocked' when block
+ * absorbed the whole hit; any other amount floats `+amount`.
  */
 export function computeVisualEffects(played: PlayedEvent, panels: readonly CombatantPanel[]): VisualEffectRequest[] {
 	const effects: VisualEffectRequest[] = [{ kind: 'log', text: `#${played.batchIndex}.${played.index} ${describeEvent(played.event)}` }];
@@ -495,8 +496,9 @@ export function computeVisualEffects(played: PlayedEvent, panels: readonly Comba
 	if (!panel) return effects;
 	const target: EffectTarget = { index: panel.index, region: panel.region };
 	if (event.type === 'DamageDealt') {
-		const unblocked = Math.max(0, event.amount - (typeof event.blocked === 'number' ? event.blocked : 0));
-		effects.push({ kind: 'float', tone: 'damage', text: unblocked > 0 ? `-${unblocked}` : 'blocked', target });
+		// `amount` is already the HP lost after block.
+		if (event.amount > 0) effects.push({ kind: 'float', tone: 'damage', text: `-${event.amount}`, target });
+		else if (typeof event.blocked === 'number' && event.blocked > 0) effects.push({ kind: 'float', tone: 'damage', text: 'blocked', target });
 	} else {
 		effects.push({ kind: 'float', tone: 'effect', text: `+${event.amount}`, target });
 	}

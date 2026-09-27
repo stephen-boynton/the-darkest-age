@@ -519,13 +519,18 @@ test('unblocked damage emits a damage float of the full amount on the target pan
 	]);
 });
 
-test('partially blocked damage floats the unblocked amount', () => {
-	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 });
+test('partially blocked damage floats the HP lost, which the amount already is net of block', () => {
+	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 5, blocked: 2 });
 	assert.deepEqual(effects[1], { kind: 'float', tone: 'damage', text: '-5', target: heroTarget });
 });
 
-test('fully blocked damage floats as blocked', () => {
+test('damage floats its full amount whatever block absorbed', () => {
 	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 7 });
+	assert.deepEqual(effects[1], { kind: 'float', tone: 'damage', text: '-7', target: heroTarget });
+});
+
+test('damage fully absorbed by block, with no HP lost, floats as blocked', () => {
+	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 0, blocked: 7 });
 	assert.deepEqual(effects[1], { kind: 'float', tone: 'damage', text: 'blocked', target: heroTarget });
 });
 
