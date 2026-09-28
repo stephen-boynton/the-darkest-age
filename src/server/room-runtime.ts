@@ -24,7 +24,7 @@ export interface Clock {
 
 export interface RoomRuntimeOptions {
   /** Content catalog: mode seats, classes, decks, card definitions, and the added-enemy class. */
-  catalog: BattleCatalog & { addedEnemyClass: string };
+  catalog: BattleCatalog & { addedEnemyClass: string; addedEnemyAiProfile?: string };
   clock?: Clock;
   /** Server-generated battle seed; injectable for deterministic tests. */
   seed?: () => number;
@@ -397,7 +397,8 @@ export class RoomRuntime {
       name: `Enemy ${room.enemiesAdded + 1}`,
       team: ADDED_ENEMY_TEAM,
       controller: 'ai',
-      classId: this.catalog.addedEnemyClass
+      classId: this.catalog.addedEnemyClass,
+      ...(this.catalog.addedEnemyAiProfile === undefined ? {} : { aiProfile: this.catalog.addedEnemyAiProfile })
     };
     // AI seats sit after every human seat, so human seat indices never move.
     room.seats.push({ spec, added: true, ...this.classLoadout(spec.classId), ready: false });

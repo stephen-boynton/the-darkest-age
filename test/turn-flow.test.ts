@@ -262,6 +262,22 @@ test('a combatant killed at their turn start is not dealt a hand, and the battle
   assert.deepEqual(eventsOf(result), ['TurnStarted', 'DamageDealt', 'ActorDied', 'BattleEnded']);
 });
 
+test('a combatant killed at their turn start while the battle goes on has no turn: it passes to the next living combatant', () => {
+  const s = state({
+    synergySlots: [null, null, null],
+    combatants: [combatant('a', 0), combatant('b', 1, { hp: 2, statuses: { poison: { amount: 3, duration: 2 } } }), combatant('c', 1)]
+  });
+  const ended = resolve(s, { kind: 'END_TURN' }, cards);
+  const died = resolve(ended.state, null, cards);
+  assert.equal(died.state.combatants[1]!.alive, false);
+  assert.equal(died.state.phase, 'TURN_END', 'the dead combatant never reaches MAIN');
+  const passed = resolve(died.state, null, cards);
+  const main = resolve(passed.state, null, cards);
+  assert.equal(main.state.phase, 'MAIN');
+  assert.equal(main.state.activeIndex, 2);
+  assert.deepEqual([...died.events, ...passed.events].map(e => e.type), ['TurnStarted', 'DamageDealt', 'ActorDied', 'TurnStarted', 'CardsDrawn']);
+});
+
 /** Ends the active turn and advances through TURN_END and TURN_START into the next MAIN phase. */
 const endAndAdvance = (s: BattleState): { state: BattleState; events: BattleEvent[] } => {
   const ended = resolve(s, { kind: 'END_TURN' }, cards);

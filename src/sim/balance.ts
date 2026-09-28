@@ -1,0 +1,390 @@
+import { createBattleFromSpecs } from '../rules/battle.js';
+import { chooseEnemyIntent } from '../rules/enemy-policy.js';
+import { rowCost } from '../rules/resolve.js';
+import { defaultComboScope } from '../rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, ComboScope, CombatantSpec, Intent, RulesConfig } from '../rules/types.js';
+import { BattleSession } from '../session/battle-session.js';
+import { combatantSpecFor } from '../content/classes.js';
+import type { ContentCatalog } from '../content/catalog.js';
+
+/** One seat of a matchup: every seat in a balance run is AI-controlled. */
+export interface BalanceSeat { team: number; classId: string; deckId?: string; aiProfile: string }
+export interface BalanceMatchup { name: string; seats: BalanceSeat[]; comboScope?: ComboScope }
+/** What a balance run plays: each matchup over each seed in the range, twice (the second time with the teams' seats swapped). */
+export interface BalanceRequest {
+  matchups: BalanceMatchup[];
+  seeds: { from: number; count: number };
+  /** A battle still going when the round number passes this stops as a turn-cap draw. */
+  turnCap: number;
+}
+
+/**
+ * Raw counts and sums for one matchup. Every derived figure in the report is computed from these, so reports
+ * over disjoint seed ranges merge exactly.
+ */
+export interface MatchupTotals {
+  /** Battles that finished or hit the turn cap; rejected and stalled battles are dropped. */
+  games: number;
+  teamWins: Record<number, number>;
+  wipeDraws: number;
+  turnCapDraws: number;
+  /** Games in which each team acted first. */
+  movedFirst: Record<number, number>;
+  firstMoverWins: number;
+  roundsSum: number;
+  roundsSquaredSum: number;
+  rejections: number;
+  /** Battles stopped because one turn ran past the intent cap: the AI would never have ended it. */
+  stalls: number;
+  /** Keyed by class id. */
+  perClass: Record<string, ClassTotals>;
+  /** Keyed by card id. */
+  perCard: Record<string, CardTotals>;
+  synergy: SynergyTotals;
+  waste: WasteTotals;
+}
+export interface ClassTotals {
+  /** Damage its seats dealt (hp lost plus blocked), poison ticks excluded. */
+  damage: number;
+  /** Damage its seats' block absorbed. */
+  blockAbsorbed: number;
+  /** Poison damage its seats took. */
+  poison: number;
+  /** Rounds summed over its seats: the per-round denominator. */
+  seatRounds: number;
+}
+export interface CardTotals {
+  drawn: number;
+  playedAction: number;
+  playedSynergy: number;
+  /** Round numbers summed over its plays. */
+  turnSum: number;
+  /** Games in which a team played it at least once, counted per team. */
+  playedGames: number;
+  /** Of those, the games that team won. */
+  playedWins: number;
+}
+export interface SynergyTotals {
+  /** Synergy plays that staged a slot rather than pairing. */
+  staged: number;
+  combosFired: number;
+  /** Slots that expired unpaired at a turn boundary (a slot replaced by a new stage is not counted). */
+  expired: number;
+  /** Expiries whose owner was alive and whose card has a fallback, which fired. */
+  fallbacksFired: number;
+  fizzled: number;
+}
+export interface WasteTotals {
+  /** Completed turns: a battle's last, unfinished turn is not counted. */
+  turns: number;
+  energyUnspent: number;
+  cardsDiscarded: number;
+}
+
+export interface MatchupReport {
+  name: string;
+  games: number;
+  teamWins: Record<number, number>;
+  draws: { wipe: number; turnCap: number };
+  /** Wilson 95% interval on each team's win rate over all games (draws count as not won). */
+  winRateCI: Record<number, [number, number]>;
+  movedFirst: Record<number, number>;
+  /** The share of decisive games won by the team that acted first; null when no game was decisive. */
+  firstMoverWinRate: number | null;
+  rounds: { mean: number; sd: number };
+  /** Keyed by class id. Damage dealt counts hp lost plus blocked; block absorbed and poison are what the class's seats took. */
+  perClass: Record<string, { damagePerRound: number; blockAbsorbedPerRound: number; poisonPerRound: number }>;
+  /**
+   * Keyed by card id. Play rate is plays in that row per draw; the mean turn is the round number of its plays. Played-win
+   * rate is correlational only: cards get played more in long games and by the side already ahead.
+   */
+  perCard: Record<string, { playRate: { action: number; synergy: number }; meanTurnPlayed: number | null; playedWinRate: number | null }>;
+  synergy: SynergyTotals;
+  /** The matchup's combo scope, which synergy outcomes depend on. */
+  comboScope: ComboScope;
+  waste: { energyUnspentPerTurn: number; cardsDiscardedPerTurn: number };
+  health: { rejections: number; turnCapHits: number; stalls: number };
+  totals: MatchupTotals;
+}
+
+export interface BalanceReport { request: BalanceRequest; matchups: MatchupReport[] }
+
+/** The content a balance run deals from. */
+export type BalanceCatalog = Pick<ContentCatalog, 'cards' | 'decks' | 'classes'>;
+/** An AI decision function with the policy seam's signature. */
+export type BalancePolicy = (state: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig) => Intent;
+
+export interface BalanceOptions {
+  catalog: BalanceCatalog;
+  /** Test-only policy override; balance runs always play `chooseEnemyIntent`. */
+  policy?: BalancePolicy;
+}
+
+/**
+ * Plays seeded AI-vs-AI battles headlessly and reports who wins, how often, and how confident we can be.
+ * Pure and synchronous: the same request and content always give a deep-equal report.
+ */
+export function runBalance(request: BalanceRequest, options: BalanceOptions): BalanceReport {
+  const cards = new Map(options.catalog.cards.map(card => [card.id, card]));
+  const policy = options.policy ?? chooseEnemyIntent;
+  const matchups = request.matchups.map(matchup => {
+    const totals = emptyTotals(matchup);
+    const config: RulesConfig = matchup.comboScope === undefined ? {} : { comboScope: matchup.comboScope };
+    for (let seed = request.seeds.from; seed < request.seeds.from + request.seeds.count; seed++) {
+      for (const swapped of [false, true]) {
+        const specs = matchupSpecs(matchup, swapped, options.catalog);
+        addOutcome(totals, specs, playBattle(specs, seed, options.catalog, cards, config, request.turnCap, policy), cards);
+      }
+    }
+    return deriveMatchup(matchup.name, defaultComboScope(config), sortTree(totals));
+  });
+  return { request: structuredClone(request), matchups };
+}
+
+/**
+ * Merges reports of the same matchups over adjacent seed ranges, in seed order, into the report a single run
+ * over the combined range gives.
+ */
+export function mergeBalanceReports(reports: readonly BalanceReport[]): BalanceReport {
+  if (reports.length === 0) throw new Error('Nothing to merge');
+  const sorted = [...reports].sort((a, b) => a.request.seeds.from - b.request.seeds.from);
+  const first = sorted[0]!;
+  let next = first.request.seeds.from;
+  for (const report of sorted) {
+    if (JSON.stringify(report.request.matchups) !== JSON.stringify(first.request.matchups) || report.request.turnCap !== first.request.turnCap) {
+      throw new Error('Only reports of the same matchups and turn cap merge');
+    }
+    if (report.request.seeds.from !== next) throw new Error(`Seed ranges must be adjacent and disjoint: expected a range from ${next}`);
+    next += report.request.seeds.count;
+  }
+  const request: BalanceRequest = { ...structuredClone(first.request), seeds: { from: first.request.seeds.from, count: next - first.request.seeds.from } };
+  const matchups = first.matchups.map((matchup, index) =>
+    deriveMatchup(matchup.name, matchup.comboScope, sorted.map(report => report.matchups[index]!.totals).reduce(addTrees)));
+  return { request, matchups };
+}
+
+/** The Wilson score interval at 95% confidence for `successes` out of `trials`; [0, 1] when there are none. */
+export function wilsonInterval(successes: number, trials: number): [number, number] {
+  if (trials === 0) return [0, 1];
+  const z = 1.959963984540054;
+  const p = successes / trials;
+  const denominator = 1 + (z * z) / trials;
+  const centre = (p + (z * z) / (2 * trials)) / denominator;
+  const half = (z * Math.sqrt((p * (1 - p)) / trials + (z * z) / (4 * trials * trials))) / denominator;
+  return [Math.max(0, centre - half), Math.min(1, centre + half)];
+}
+
+/**
+ * The combatant specs a balance battle is built from, seats in turn order: the matchup's order, or with the teams'
+ * seats swapped so the other team acts first. The battle itself is `createBattleFromSpecs(specs, seed, decks)`.
+ */
+export function matchupSpecs(matchup: BalanceMatchup, swapped: boolean, catalog: BalanceCatalog): CombatantSpec[] {
+  return (swapped ? swapTeams(matchup.seats) : matchup.seats).map((seat, index) => specFor(seat, index, catalog));
+}
+
+/** The same seats with the teams' order reversed, so the other team acts first; each team keeps its seats' order. */
+function swapTeams(seats: readonly BalanceSeat[]): BalanceSeat[] {
+  const teams = [...new Set(seats.map(seat => seat.team))].reverse();
+  return teams.flatMap(team => seats.filter(seat => seat.team === team));
+}
+
+function specFor(seat: BalanceSeat, index: number, catalog: BalanceCatalog): CombatantSpec {
+  const klass = catalog.classes.get(seat.classId);
+  if (!klass) throw new Error(`Balance seat ${index} references unknown class: ${seat.classId}`);
+  const identity = { id: `seat-${index}`, name: klass.name, team: seat.team, controller: 'ai' as const, aiProfile: seat.aiProfile };
+  return combatantSpecFor(identity, seat.classId, klass, seat.deckId);
+}
+
+/** A played battle's record: the metrics are folded from its initial state and event stream only. */
+interface BattleRecord { initial: BattleState; events: BattleEvent[]; rounds: number }
+type BattleOutcome =
+  | ({ kind: 'ended'; winnerTeam: number } & BattleRecord)
+  | ({ kind: 'turnCap' } & BattleRecord)
+  | { kind: 'rejected' }
+  | { kind: 'stalled' };
+
+/** More intents than this in one turn means the AI is looping, not playing: the battle is stopped as a stall. */
+const MAX_INTENTS_PER_TURN = 500;
+
+/**
+ * Plays one battle to its end or the turn cap. The session's `playAiTurn` would play an all-AI battle through
+ * in one call, so the run steps through intents itself, checking the cap between them.
+ */
+function playBattle(specs: readonly CombatantSpec[], seed: number, catalog: BalanceCatalog, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig, turnCap: number, policy: BalancePolicy): BattleOutcome {
+  const initial = createBattleFromSpecs(specs, seed, catalog.decks);
+  const session = new BattleSession(initial, cards, config);
+  const events: BattleEvent[] = [...session.openingEvents];
+  let turn = '', intentsThisTurn = 0;
+  for (;;) {
+    const state = session.state;
+    if (state.phase === 'BATTLE_OVER') return { kind: 'ended', winnerTeam: state.winnerTeam!, rounds: state.turnNumber, initial, events };
+    if (state.turnNumber > turnCap) return { kind: 'turnCap', rounds: turnCap, initial, events };
+    const thisTurn = `${state.turnNumber}:${state.activeIndex}`;
+    if (thisTurn !== turn) { turn = thisTurn; intentsThisTurn = 0; }
+    if (++intentsThisTurn > MAX_INTENTS_PER_TURN) return { kind: 'stalled' };
+    const result = session.submitIntent(state.activeIndex, policy(state, cards, config));
+    if (result.rejection !== undefined) return { kind: 'rejected' };
+    events.push(...result.events);
+  }
+}
+
+function emptyTotals(matchup: BalanceMatchup): MatchupTotals {
+  const teams = Object.fromEntries([...new Set(matchup.seats.map(seat => seat.team))].sort((a, b) => a - b).map(team => [team, 0]));
+  return {
+    games: 0, teamWins: { ...teams }, wipeDraws: 0, turnCapDraws: 0, movedFirst: { ...teams }, firstMoverWins: 0, roundsSum: 0, roundsSquaredSum: 0, rejections: 0, stalls: 0,
+    perClass: {}, perCard: {},
+    synergy: { staged: 0, combosFired: 0, expired: 0, fallbacksFired: 0, fizzled: 0 },
+    waste: { turns: 0, energyUnspent: 0, cardsDiscarded: 0 }
+  };
+}
+
+function addOutcome(totals: MatchupTotals, specs: readonly CombatantSpec[], outcome: BattleOutcome, cards: ReadonlyMap<string, CardDefinition>): void {
+  if (outcome.kind === 'rejected') { totals.rejections++; return; }
+  if (outcome.kind === 'stalled') { totals.stalls++; return; }
+  foldMetrics(totals, outcome, outcome.kind === 'ended' ? outcome.winnerTeam : null, cards);
+  const firstMover = specs[0]!.team;
+  totals.games++;
+  totals.movedFirst[firstMover]!++;
+  totals.roundsSum += outcome.rounds;
+  totals.roundsSquaredSum += outcome.rounds * outcome.rounds;
+  if (outcome.kind === 'turnCap') totals.turnCapDraws++;
+  else if (outcome.winnerTeam === -1) totals.wipeDraws++;
+  else {
+    totals.teamWins[outcome.winnerTeam]!++;
+    if (outcome.winnerTeam === firstMover) totals.firstMoverWins++;
+  }
+}
+
+/**
+ * Folds one battle's metrics into the totals from its initial state and event stream: damage and block from
+ * DamageDealt, draws from the opening hands and CardsDrawn, plays and energy spent from CardPlayed, turns from
+ * TurnStarted, discards from HandDiscarded, and synergy outcomes from the slot events.
+ */
+function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: number | null, cards: ReadonlyMap<string, CardDefinition>): void {
+  const { initial } = record;
+  const combatants = initial.combatants;
+  const classTotals = (index: number): ClassTotals =>
+    (totals.perClass[combatants[index]!.classId] ??= { damage: 0, blockAbsorbed: 0, poison: 0, seatRounds: 0 });
+  const cardTotals = (cardId: string): CardTotals =>
+    (totals.perCard[cardId] ??= { drawn: 0, playedAction: 0, playedSynergy: 0, turnSum: 0, playedGames: 0, playedWins: 0 });
+  combatants.forEach((combatant, index) => {
+    classTotals(index).seatRounds += record.rounds;
+    for (const cardId of combatant.hand) cardTotals(cardId).drawn++;
+  });
+  const alive = combatants.map(combatant => combatant.alive);
+  const playedByTeam = new Map<number, Set<string>>();
+  let round = initial.turnNumber, active = -1, spent = 0, synergyPlays = 0;
+  let previous: BattleEvent | undefined;
+  for (const event of record.events) {
+    switch (event.type) {
+      case 'TurnStarted':
+        if (active >= 0) {
+          totals.waste.turns++;
+          totals.waste.energyUnspent += Math.max(combatants[active]!.maxEnergy - spent, 0);
+        }
+        active = event.activeIndex; round = event.turnNumber; spent = 0;
+        break;
+      case 'CardPlayed': {
+        const card = cards.get(event.cardId)!;
+        spent += rowCost(card, event.row);
+        const played = cardTotals(event.cardId);
+        if (event.row === 'action') played.playedAction++;
+        else { played.playedSynergy++; synergyPlays++; }
+        played.turnSum += round;
+        const team = combatants[event.combatantIndex]!.team;
+        if (!playedByTeam.has(team)) playedByTeam.set(team, new Set());
+        playedByTeam.get(team)!.add(event.cardId);
+        break;
+      }
+      case 'CardsDrawn':
+        for (const cardId of event.cardIds ?? []) cardTotals(cardId).drawn++;
+        break;
+      case 'HandDiscarded':
+        totals.waste.cardsDiscarded += event.cardIds.length;
+        break;
+      case 'DamageDealt':
+        // Only a poison tick has a combatant damage itself.
+        if (event.sourceIndex === event.targetIndex) { classTotals(event.targetIndex).poison += event.amount; break; }
+        classTotals(event.sourceIndex).damage += event.amount + event.blocked;
+        classTotals(event.targetIndex).blockAbsorbed += event.blocked;
+        break;
+      case 'SynergyExpired': {
+        // A stage replacing a held slot expires it straight after the CardPlayed, with no fallback.
+        const replaced = previous?.type === 'CardPlayed' && previous.row === 'synergy' && previous.combatantIndex === event.ownerIndex;
+        if (replaced) break;
+        totals.synergy.expired++;
+        if (alive[event.ownerIndex] && cards.get(event.cardId)?.synergy?.fallback) totals.synergy.fallbacksFired++;
+        break;
+      }
+      case 'SynergyFizzled': totals.synergy.fizzled++; break;
+      case 'ComboFired': totals.synergy.combosFired++; break;
+      case 'ActorDied': alive[event.combatantIndex] = false; break;
+      case 'BlockGained': case 'BattleEnded': break;
+    }
+    previous = event;
+  }
+  // Every pairing is one synergy play; the rest staged a slot.
+  totals.synergy.staged += synergyPlays - record.events.filter(event => event.type === 'ComboFired').length;
+  for (const [team, cardIds] of playedByTeam) {
+    for (const cardId of cardIds) {
+      cardTotals(cardId).playedGames++;
+      if (winnerTeam === team) cardTotals(cardId).playedWins++;
+    }
+  }
+}
+
+/** Adds two trees of counts leaf by leaf; the result's keys are sorted at every level. */
+function addTrees<T>(a: T, b: T): T {
+  if (typeof a === 'number') return (a + (b as number)) as T;
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+  const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].sort(compareKeys);
+  return Object.fromEntries(keys.map(key =>
+    [key, !(key in left) ? sortTree(right[key]) : !(key in right) ? sortTree(left[key]) : addTrees(left[key], right[key])])) as T;
+}
+
+/** A copy of a tree of counts with its keys sorted at every level, so equal totals serialise identically. */
+function sortTree<T>(tree: T): T {
+  if (typeof tree !== 'object' || tree === null) return tree;
+  const record = tree as Record<string, unknown>;
+  return Object.fromEntries(Object.keys(record).sort(compareKeys).map(key => [key, sortTree(record[key])])) as T;
+}
+
+/** Numeric keys in numeric order, others after them in code-unit order. */
+function compareKeys(a: string, b: string): number {
+  const numeric = Number(a) - Number(b);
+  return Number.isNaN(numeric) ? (a < b ? -1 : a > b ? 1 : 0) : numeric;
+}
+
+function deriveMatchup(name: string, comboScope: ComboScope, totals: MatchupTotals): MatchupReport {
+  const decisive = totals.games - totals.wipeDraws - totals.turnCapDraws;
+  const mean = totals.games === 0 ? 0 : totals.roundsSum / totals.games;
+  const variance = totals.games === 0 ? 0 : Math.max(0, totals.roundsSquaredSum / totals.games - mean * mean);
+  return {
+    name,
+    games: totals.games,
+    teamWins: { ...totals.teamWins },
+    draws: { wipe: totals.wipeDraws, turnCap: totals.turnCapDraws },
+    winRateCI: Object.fromEntries(Object.entries(totals.teamWins).map(([team, wins]) => [team, wilsonInterval(wins, totals.games)])),
+    movedFirst: { ...totals.movedFirst },
+    firstMoverWinRate: decisive === 0 ? null : totals.firstMoverWins / decisive,
+    rounds: { mean, sd: Math.sqrt(variance) },
+    perClass: Object.fromEntries(Object.entries(totals.perClass).map(([classId, t]) => [classId, {
+      damagePerRound: ratio(t.damage, t.seatRounds), blockAbsorbedPerRound: ratio(t.blockAbsorbed, t.seatRounds), poisonPerRound: ratio(t.poison, t.seatRounds)
+    }])),
+    perCard: Object.fromEntries(Object.entries(totals.perCard).map(([cardId, t]) => [cardId, {
+      playRate: { action: ratio(t.playedAction, t.drawn), synergy: ratio(t.playedSynergy, t.drawn) },
+      meanTurnPlayed: t.playedAction + t.playedSynergy === 0 ? null : t.turnSum / (t.playedAction + t.playedSynergy),
+      playedWinRate: t.playedGames === 0 ? null : t.playedWins / t.playedGames
+    }])),
+    synergy: { ...totals.synergy },
+    comboScope,
+    waste: { energyUnspentPerTurn: ratio(totals.waste.energyUnspent, totals.waste.turns), cardsDiscardedPerTurn: ratio(totals.waste.cardsDiscarded, totals.waste.turns) },
+    health: { rejections: totals.rejections, turnCapHits: totals.turnCapDraws, stalls: totals.stalls },
+    totals: structuredClone(totals)
+  };
+}
+
+/** `numerator / denominator`, or 0 when there is nothing to divide by. */
+function ratio(numerator: number, denominator: number): number {
+  return denominator === 0 ? 0 : numerator / denominator;
+}

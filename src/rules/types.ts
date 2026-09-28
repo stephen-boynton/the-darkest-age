@@ -50,6 +50,8 @@ export interface Combatant {
   id: string; name: string; team: number; controller: Controller; alive: boolean;
   /** The class this combatant plays as: opaque to rules, which never read class content. */
   classId: string;
+  /** How this combatant plays when AI-controlled: an AI profile id (ai-profiles.ts); absent means the default profile. Human seats ignore it. */
+  aiProfile?: string;
   hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
   /** The part of `block` gained before the current round: it clears at this combatant's next turn start, and damage spends it first. */
   expiringBlock: number;
@@ -100,5 +102,8 @@ export type BattleEvent =
   | { type: 'BattleEnded'; /** The sole surviving team, or -1 when all teams were eliminated simultaneously. */ winnerTeam: number };
 
 /** A combatant flattened from its seat, class, and chosen deck: everything rules need to build it. */
-export interface CombatantSpec { id: string; name: string; team: number; controller: Controller; classId: string; maxHp: number; energy: number; handDraw: number; deck: string; }
+export interface CombatantSpec { id: string; name: string; team: number; controller: Controller; classId: string; aiProfile?: string; maxHp: number; energy: number; handDraw: number; deck: string; }
+
+/** The named AI profiles: a closed set, defined as data in ai-profiles.ts. */
+export type AiProfileId = 'rules' | 'planner';
 

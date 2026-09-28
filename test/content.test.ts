@@ -438,6 +438,27 @@ test('a seat, its class and a deck flatten into the combatant spec rules consume
   assert.equal(combatantSpecFor(seat, 'hero', hero, 'other_deck').deck, 'other_deck', 'a chosen deck overrides the default');
 });
 
+test("a seat's AI profile flattens into its combatant spec; classes carry none", () => {
+  const content = validContent();
+  content.modes.pve.push({ id: 'enemy', name: 'Enemy', team: 1, controller: 'ai', classId: 'hero', aiProfile: 'rules' });
+  const catalog = validateContent(content);
+  const hero = catalog.classes.get('hero')!;
+  assert.equal(combatantSpecFor(catalog.modeSpecs.pve[1]!, 'hero', hero).aiProfile, 'rules');
+  assert.equal('aiProfile' in combatantSpecFor(catalog.modeSpecs.pve[0]!, 'hero', hero), false);
+});
+
+test('a mode seat or the added-enemy default naming an unknown AI profile fails', () => {
+  const seat = validContent();
+  seat.modes.pve.push({ id: 'enemy', name: 'Enemy', team: 1, controller: 'ai', classId: 'hero', aiProfile: 'genius' });
+  assert.throws(() => validateContent(seat), /Mode pve combatant enemy .*unknown AI profile: genius/);
+  const added = validContent();
+  added.addedEnemyAiProfile = 'genius';
+  assert.throws(() => validateContent(added), /added enemy .*unknown AI profile: genius/i);
+  const named = validContent();
+  named.addedEnemyAiProfile = 'rules';
+  assert.equal(validateContent(named).addedEnemyAiProfile, 'rules');
+});
+
 test('rules structures carry the multi-combatant contract', () => {
   const state: BattleState = {
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: [null, null],

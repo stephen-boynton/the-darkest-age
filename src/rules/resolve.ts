@@ -1,3 +1,4 @@
+import { clonePlain } from './clone.js';
 import { checkBattleCompletion, die } from './defeat.js';
 import { shuffle } from './rng.js';
 import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, runStatusHooks, type StatusBehaviours } from './statuses.js';
@@ -9,7 +10,7 @@ import type { BattleEvent, BattleState, CardDefinition, CardRow, Combatant, Comb
  * the status behaviour table, defaulting to the shipped one.
  */
 export function resolve(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}, behaviours: StatusBehaviours = STATUS_BEHAVIOURS): { state: BattleState; events: BattleEvent[] } {
-  const draft = structuredClone(state); const events: BattleEvent[] = [];
+  const draft = clonePlain(state); const events: BattleEvent[] = [];
   if (draft.phase === 'BATTLE_OVER') return { state: draft, events };
   if (checkBattleCompletion(draft, events)) return { state: draft, events };
   const comboScope = defaultComboScope(config);
@@ -274,6 +275,8 @@ function changeTurn(turn: TurnChange): void {
   }
 
   for (const step of AFTER_PHASES) step(turn);
+  // A combatant who died at their own turn start has no turn: it passes straight on to the next living one.
+  if (!incoming.alive && state.winnerTeam === null) state.phase = 'TURN_END';
 }
 
 function nextLivingIndex(state: BattleState): number {

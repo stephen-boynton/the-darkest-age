@@ -1,15 +1,28 @@
+import { aiProfileOf } from './ai-profiles.js';
 import { findPairableSlot } from './resolve.js';
+import { planTurn } from './turn-planner.js';
 import { computeValidActions } from './valid-actions.js';
 import { defaultComboScope } from './types.js';
 import type { BattleState, CardDefinition, Intent, RulesConfig } from './types.js';
 
 /**
- * Pure AI decision function: inspects the battle state and returns exactly one intent per call, in
- * this fixed pass order: close an existing pairable combo (play an affordable synergy card whose
- * colour matches a pairable held slot), stage a synergy slot if possible, play an affordable action
- * card with a valid target, end turn. Deterministic: same seed and state produce the same intent.
+ * Pure AI decision function: inspects the battle state and returns exactly one intent per call, played the
+ * way the active combatant's AI profile says. Deterministic: same seed and state produce the same intent.
  */
 export function chooseEnemyIntent(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}): Intent {
+  const profile = aiProfileOf(state.combatants[state.activeIndex]!);
+  switch (profile.search) {
+    case 'passOrder': return passOrderIntent(state, cards, config);
+    case 'turnPlan': return planTurn(state, cards, config, profile);
+  }
+}
+
+/**
+ * The `rules` profile's fixed pass order: close an existing pairable combo (play an affordable synergy card
+ * whose colour matches a pairable held slot), stage a synergy slot if possible, play an affordable action
+ * card with a valid target, end turn.
+ */
+function passOrderIntent(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig): Intent {
   const comboScope = defaultComboScope(config);
   const actor = state.combatants[state.activeIndex]!;
   const actions = computeValidActions(state, cards, comboScope, state.activeIndex);

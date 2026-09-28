@@ -4,7 +4,7 @@ import { fixtureCatalog } from './content-fixture.js';
 import { shuffle } from '../src/rules/rng.js';
 import { createBattleSession, replay } from '../src/session/index.js';
 import { createBattleFromSpecs } from '../src/rules/battle.js';
-import type { BattleState, Mode } from '../src/rules/types.js';
+import type { BattleState, CombatantSpec, Mode } from '../src/rules/types.js';
 
 const catalog = fixtureCatalog;
 
@@ -137,4 +137,21 @@ test('each combatant carries its class id and hand draw, and the class id reache
   for (const viewer of [0, 2, -1]) {
     assert.deepEqual(session.viewForSeat(viewer).combatants.map(c => c.classId), ['skirmisher', 'skirmisher', 'wight']);
   }
+});
+
+// --- AI profile ---
+
+const profileSpecs = (aiProfile?: string): CombatantSpec[] => [
+  { id: 'p', name: 'P', team: 0, controller: 'human', classId: 'starter', maxHp: 40, energy: 3, handDraw: 4, deck: 'player_starter' },
+  { id: 'e', name: 'E', team: 1, controller: 'ai', classId: 'brute', maxHp: 40, energy: 3, handDraw: 4, deck: 'enemy_starter', ...(aiProfile === undefined ? {} : { aiProfile }) }
+];
+
+test("battle creation copies each combatant's AI profile into the battle state", () => {
+  const battle = createBattleFromSpecs(profileSpecs('rules'), 1, catalog.decks);
+  assert.equal(battle.combatants[1]!.aiProfile, 'rules');
+  assert.equal('aiProfile' in battle.combatants[0]!, false, 'a spec without a profile leaves it absent');
+});
+
+test('battle creation throws on an unknown AI profile', () => {
+  assert.throws(() => createBattleFromSpecs(profileSpecs('genius'), 1, catalog.decks), /Combatant e references unknown AI profile: genius/);
 });

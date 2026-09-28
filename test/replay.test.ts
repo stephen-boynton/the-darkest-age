@@ -189,3 +189,50 @@ test('no uncontrolled randomness, wall-clock time, or timers affect results', ()
     globalThis.setTimeout = originalTimeout;
   }
 });
+// --- Replay under every AI profile ---
+
+/** duelSpecs with each seat's controller and AI profile overridden. */
+const aiSpecs = (...seats: Array<{ controller: 'human' | 'ai'; aiProfile?: string }>): CombatantSpec[] =>
+  duelSpecs.map((spec, index) => ({ ...spec, ...seats[index]! }));
+
+/** Drives a battle to its end: the AI plays its own turns through the session, the human through `drive`'s choice. */
+function driveWithAi(session: BattleSession): { events: unknown[] } {
+  const events: unknown[] = [...session.openingEvents];
+  for (let step = 0; step < 500; step++) {
+    const state = session.state;
+    if (state.phase === 'BATTLE_OVER') return { events };
+    if (state.combatants[state.activeIndex]!.controller === 'ai') { events.push(...session.playAiTurn().events); continue; }
+    const index = state.activeIndex;
+    const playable = session.getValidActions(index).find(action => action.availableRows.length > 0);
+    const intent = playable
+      ? { kind: 'PLAY_CARD' as const, cardIndex: playable.cardIndex, row: playable.availableRows[0]!, ...(playable.targetIndices.length > 0 ? { targetIndex: playable.targetIndices[0] } : {}) }
+      : { kind: 'END_TURN' as const };
+    const result = session.submitIntent(index, intent);
+    assert.equal(result.rejection, undefined);
+    events.push(...result.events);
+  }
+  assert.fail('battle never ended');
+}
+
+test('a battle against an AI seat on the planner profile replays byte-identically from the initial state and human log', () => {
+  const initial = createBattleFromSpecs(aiSpecs({ controller: 'human' }, { controller: 'ai', aiProfile: 'planner' }), 42, decks);
+  const session = new BattleSession(initial, cards);
+  const live = driveWithAi(session);
+  assert.ok(session.intentLog.length > 0 && session.intentLog.every(entry => entry.combatantIndex === 0), 'only human intents are logged');
+  const first = replay(initial, cards, session.intentLog);
+  assert.equal(JSON.stringify(first.state), JSON.stringify(session.state));
+  assert.equal(JSON.stringify(first.events), JSON.stringify(live.events));
+  assertReplayEqual(first, replay(initial, cards, session.intentLog));
+});
+
+test('pvp with both seats AI on different profiles replays byte-identically from the initial state alone', () => {
+  const initial = createBattleFromSpecs(aiSpecs({ controller: 'ai', aiProfile: 'planner' }, { controller: 'ai', aiProfile: 'rules' }), 7, decks);
+  const session = new BattleSession(initial, cards);
+  const live = driveWithAi(session);
+  assert.equal(session.state.phase, 'BATTLE_OVER');
+  assert.deepEqual(session.intentLog, []);
+  const first = replay(initial, cards, []);
+  assert.equal(JSON.stringify(first.state), JSON.stringify(session.state));
+  assert.equal(JSON.stringify(first.events), JSON.stringify(live.events));
+  assertReplayEqual(first, replay(initial, cards, []));
+});

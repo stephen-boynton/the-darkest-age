@@ -28,13 +28,14 @@ const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): B
   synergySlots: combatants.map(() => null), combatants, ...overrides
 });
 
-const ai = (overrides: Partial<Combatant> = {}) => combatant('ai', 1, { hand: ['attack', 'twin'], ...overrides });
+/** An AI on the pass-order `rules` profile, which these tests describe. */
+const ai = (overrides: Partial<Combatant> = {}) => combatant('ai', 1, { aiProfile: 'rules', hand: ['attack', 'twin'], ...overrides });
 const human = () => combatant('p', 0, { controller: 'human' });
 
 const catalog = fixtureCatalog;
 const cardMap: ReadonlyMap<string, CardDefinition> = new Map(catalog.cards.map(c => [c.id, c]));
 
-test('pass order: closes an existing pairable combo before staging or acting', () => {
+test('rules profile pass order: closes an existing pairable combo before staging or acting', () => {
   const s = state([human(), ai(), combatant('mate', 1, { hand: [] })], { activeIndex: 1 });
   s.synergySlots = [null, null, { cardId: 'ember', ownerIndex: 2, colour: 'red', stagedTurn: 1 }];
   const intent = chooseEnemyIntent(s, cards);
@@ -42,13 +43,13 @@ test('pass order: closes an existing pairable combo before staging or acting', (
   assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 1, row: 'synergy' });
 });
 
-test('pass order: stages a synergy slot when no combo is closable', () => {
+test('rules profile pass order: stages a synergy slot when no combo is closable', () => {
   const s = state([human(), ai()], { activeIndex: 1 });
   const intent = chooseEnemyIntent(s, cards);
   assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 1, row: 'synergy' });
 });
 
-test('pass order: plays an affordable action card with a living-enemy target when no synergy play exists', () => {
+test('rules profile pass order: plays an affordable action card with a living-enemy target when no synergy play exists', () => {
   const s = state([human(), ai({ hand: ['attack', 'expensive'] })], { activeIndex: 1 });
   const intent = chooseEnemyIntent(s, cards);
   assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 });
@@ -57,7 +58,7 @@ test('pass order: plays an affordable action card with a living-enemy target whe
   assert.deepEqual(chooseEnemyIntent(s2, cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' });
 });
 
-test('pass order: ends the turn when nothing is affordable', () => {
+test('rules profile pass order: ends the turn when nothing is affordable', () => {
   const s = state([human(), ai({ hand: ['expensive'], energy: 1 })], { activeIndex: 1 });
   assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'END_TURN' });
 });
@@ -83,6 +84,19 @@ test('chooseEnemyIntent is a pure function of state: same input, same intent, in
   const b = chooseEnemyIntent(s, cards);
   assert.deepEqual(a, b);
   assert.deepEqual(s, frozen);
+});
+
+test('an AI with no profile plays the default, the turn planner, not the pass order', () => {
+  // The pass order would stage twin; the planner sees nobody to pair with and attacks for more.
+  const noProfile = ai();
+  delete noProfile.aiProfile;
+  const s = state([human(), noProfile], { activeIndex: 1 });
+  assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 });
+});
+
+test('chooseEnemyIntent throws for an active combatant naming an unknown AI profile', () => {
+  const s = state([human(), ai({ aiProfile: 'genius' })], { activeIndex: 1 });
+  assert.throws(() => chooseEnemyIntent(s, cards), /unknown AI profile: genius/);
 });
 
 // --- Session-driven AI ---

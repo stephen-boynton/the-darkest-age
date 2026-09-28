@@ -113,17 +113,21 @@ export function isSafeImageFilename(value: unknown): value is string {
   return isPortraitFilename(value);
 }
 
-/** A seat's identity in a battle; its stats come from the class it plays as. */
-export interface CombatantSeat { id: string; name: string; team: number; controller: Controller }
+/**
+ * A seat's identity in a battle; its stats come from the class it plays as. How an AI seat plays is the seat's
+ * own `aiProfile` (absent: the default profile), never its class's.
+ */
+export interface CombatantSeat { id: string; name: string; team: number; controller: Controller; aiProfile?: string }
 
 /**
  * Flattens a seat, the class it plays as, and its chosen deck (the class's
- * default deck unless overridden) into the flat spec rules consume. The
- * initiative bonus stays in class content.
+ * default deck unless overridden) into the flat spec rules consume, copying
+ * the seat's AI profile through. The initiative bonus stays in class content.
  */
 export function combatantSpecFor(seat: CombatantSeat, classId: string, klass: CanonicalClass, deckId: string = klass.defaultDeck): CombatantSpec {
   return {
     id: seat.id, name: seat.name, team: seat.team, controller: seat.controller,
-    classId, maxHp: klass.maxHp, energy: klass.energy, handDraw: klass.handDraw, deck: deckId
+    classId, ...(seat.aiProfile === undefined ? {} : { aiProfile: seat.aiProfile }),
+    maxHp: klass.maxHp, energy: klass.energy, handDraw: klass.handDraw, deck: deckId
   };
 }

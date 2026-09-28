@@ -73,12 +73,13 @@ Rules currently defines:
 - Fisher-Yates shuffle
 - Initial card validation
 - Initial action resolution and turn advancement
-- The turn lifecycle: turn change runs as named phases in `resolve.ts`, each an ordered list of synchronous steps — turn end (outgoing combatant: `onTurnEnd` status hooks), turn boundary (synergy expiry, firing each expired slot's fallback; a battle it decides ends there), the `TurnStarted` event, turn start (incoming combatant: refill energy, reset block, move `defended` into `defendedLastTurn`, `onTurnStart` status hooks, count down statuses, deal a hand if empty; a combatant who dies here skips the rest), then combo fizzle and the battle-completion check. A new turn-boundary behaviour is one step in one list
+- The turn lifecycle: turn change runs as named phases in `resolve.ts`, each an ordered list of synchronous steps — turn end (outgoing combatant: `onTurnEnd` status hooks), turn boundary (synergy expiry, firing each expired slot's fallback; a battle it decides ends there), the `TurnStarted` event, turn start (incoming combatant: refill energy, reset block, move `defended` into `defendedLastTurn`, `onTurnStart` status hooks, count down statuses, deal a hand if empty; a combatant who dies here skips the rest, and unless the battle is over their turn passes straight on to the next living combatant), then combo fizzle and the battle-completion check. A new turn-boundary behaviour is one step in one list
 - The status behaviour table (`statuses.ts`): each status kind maps to optional `onTurnStart`, `onTurnEnd`, `modifyOutgoingDamage` and `modifyBlockGain` hooks. Poison, strength and frail are defined only there; behaviour lives in code, never in state, which holds only `{ amount, duration }`. `resolve` takes the table as an optional last argument, defaulting to the shipped one
 - Seeded battle construction from mode specifications
 - The single play gate (`playGate`): whether a combatant may play a card in a row, answering `row_unavailable`, `insufficient_resource`, `condition_unmet` (a Synergy card's staging conditions) or `combo_blocked` in that order; rules resolution, valid actions and session intent validation all ask it
 - Per-card valid-action discovery (shared by human validation and the AI policy)
-- The deterministic enemy AI policy (`chooseEnemyIntent`)
+- The deterministic enemy AI policy (`chooseEnemyIntent`), which plays the active combatant's AI profile (`ai-profiles.ts`): `rules`, the fixed pass order, or `planner` (the default), the turn planner (`turn-planner.ts`), which searches the rest of its turn on a belief state (`belief-state.ts`), scores end-of-turn positions (`plan-scoring.ts`) and is bounded by a node budget of `resolve` calls (ADR 0006)
+- A plain-data deep copy (`clone.ts`) that `resolve` clones at its seam with, faster than `structuredClone` for the planner's many calls
 
 Current files:
 
@@ -91,6 +92,11 @@ Current files:
 - `src/rules/battle.ts`
 - `src/rules/valid-actions.ts`
 - `src/rules/enemy-policy.ts`
+- `src/rules/ai-profiles.ts`
+- `src/rules/turn-planner.ts`
+- `src/rules/plan-scoring.ts`
+- `src/rules/belief-state.ts`
+- `src/rules/clone.ts`
 - `src/rules/index.ts`
 
 Rules must not use `Math.random`, wall-clock time, or timers. Randomness must come from `BattleState.rngState` and deterministic helpers.
@@ -125,6 +131,21 @@ Current files:
 - `src/session/battle-session.ts`
 - `src/session/replay.ts`
 - `src/session/index.ts`
+
+### Sim
+
+Location: `src/sim/`
+
+Sim is the pure, deterministic balance harness, beside Session: it may import Content, Rules and Session, and only the balance CLI and tests import it. Its seam is `runBalance(request, { catalog }) → BalanceReport`: seeded AI-vs-AI battles, every seed played twice with the teams' seats swapped, stepped one intent at a time so a turn cap can stop them. The report gives win rates with Wilson intervals, first-mover advantage, game length, per-class damage and block, per-card play rates, synergy outcomes, waste and AI health, and keeps raw totals so `mergeBalanceReports` merges reports over adjacent seed ranges exactly. The shipped presets (`presets.ts`) and the Markdown summary (`summary.ts`) live here too. It is held to the Rules and Session lint rules.
+
+Current files:
+
+- `src/sim/balance.ts`
+- `src/sim/presets.ts`
+- `src/sim/summary.ts`
+- `src/sim/index.ts`
+
+The balance CLI (`src/cli/balance.ts`, run as `npm run balance`) sits outside Sim. It reads a preset or a request file, splits the seed range across `worker_threads` (`src/cli/balance-runner.ts`, `src/cli/balance-worker.ts`), merges the partial reports, and writes JSON plus a Markdown summary to `balance-reports/`.
 
 ### Net
 
@@ -262,6 +283,9 @@ Current tests are in `test/` (Node test runner) and cover, among others:
 - `test/lobby-flow.test.ts` — the lobby flow reducer on plain message fixtures: every screen transition and projected view field
 - `test/connection-client.test.ts` — the connection client over fake sockets: establish vs resume from `sessionStorage`, identity-failure and name-change credential replacement, reconnect backoff, and message routing
 - `test/integrated-runtime.test.ts` — create → join → pick decks → ready → start → win → rematch, plus an abandon, with replay and architectural-boundary checks
+- `test/turn-planner.test.ts` — the `planner` profile through `chooseEnemyIntent` only: scenario choices, legality across generated states and whole battles, determinism, no cheating on hidden information, the node budget, and full end-of-turn scoring
+- `test/balance.test.ts`, `test/balance-cli.test.ts` — the Sim seam: determinism, merge invariance, seat swapping, draws, Wilson intervals, rejections and stalls, metrics, presets, the worker-split CLI runner and the Markdown summary
+- `test/balance-smoke.test.ts` — the fixed-seed balance smoke run inside `verify`: no rejections or stalls over the shipped presets under both profiles, sampled replay equality, and a loose mirror band
 - `test/integration-round-trip.test.ts` — repository-level integration proof (ADR 0004): editor save → validated catalog → mode-spec deck resolution → rules engine play, plus the client art reference against real `src/art/` files and the editor-only dependency bundle boundary
 
 - Seeded RNG repeatability
@@ -277,7 +301,7 @@ Required future test groups include:
 - Synergy staging, replacement, expiry, and fizzle
 - Team-scoped and globally-scoped combos
 - Cooperative shielding and healing
-- EnemyPolicy pass ordering
+- EnemyPolicy pass ordering (the `rules` profile)
 - Simultaneous death
 - Replay equivalence
 - Per-seat event redaction
@@ -302,6 +326,8 @@ pnpm build:client                 # production Vite build of the game client
 pnpm test                         # node:test through tsx (includes content
                                   # validation and asset checks)
 pnpm lint                         # ESLint
+pnpm balance <preset|file.json>   # balance run across worker threads
+                                  # (--seeds, --from, --workers, --out)
 pnpm dev                          # dev server + dev client together
 pnpm dev:server                   # Start the WebSocket server
 pnpm dev:client                   # Start the Vite client

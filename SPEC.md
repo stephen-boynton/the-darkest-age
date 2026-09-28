@@ -123,6 +123,11 @@ Construction:
    • MAIN and active combatant is human: stop.
    • MAIN and active combatant is AI: resolve(state, EnemyPolicy.chooseIntent(...)).
    The AI therefore plays inside the same submitIntent call that ended the human turn. The session records human intents only in intentLog; the AI is deterministic, so seed plus log replays the battle.
+   EnemyPolicy
+   EnemyPolicy.chooseIntent(state, cards, config) returns one intent per call, played the way the active combatant's AI profile says. The profile is a named setting carried on the combatant (aiProfile) in the battle state, so seed plus log replays AI behaviour with no other input. Profiles are a closed table of data in Rules, each entry holding a search kind, a node budget and scoring weights; an unknown profile id fails content validation and battle construction. An absent profile means planner. Mode-spec seats and added enemies may name a profile; classes never do.
+   • rules: the fixed pass order: close a pairable combo, stage a synergy slot, play the first affordable action card at its first valid target, end turn. The weak baseline.
+   • planner (the default): the turn planner. It considers every distinct way to play out the rest of its turn, through the shared valid actions and resolve only, and scores the state each plan leaves at its own end of turn: won beats not lost beats lost, then weighted enemy HP lost, own HP, enemies killed, allies lost or expected lost, block that will stand, statuses' remaining value, staged slots' expected value, and a penalty for unspent energy. It plays the first step of the best plan and re-plans on every call.
+   • The planner plans on a belief state: every draw pile reshuffled from its card multiset and rngState replaced, by an AI-private RNG seeded from public state only, so it never knows anyone's upcoming draws. Its work is bounded by a node budget (resolve calls), never by time. See ADR 0006.
    Hidden information
    The server is authoritative and sends each seat a BattleView, never the raw BattleState. Lockstep (send seed + intents, simulate on every client) is rejected because the seed reveals every deck order.
    Field
@@ -249,9 +254,9 @@ Layout, top to bottom:
     [ ] Expiry: slot staged on turn T survives the other combatants' turns and expires at T+1.
     [ ] Each RejectReason returned for its condition, state untouched.
     [ ] Redaction: other seats receive CardsDrawn.cardIds === null and hand === null.
-    [ ] EnemyPolicy pass order: close combo, open slot, action, end turn.
+    [ ] EnemyPolicy rules profile: pass order close combo, open slot, action, end turn.
     [ ] Simultaneous death yields winnerIndex -1.
-    A lint rule forbids Math.random, Date and timers inside src/rules/ and src/session/.
+    A lint rule forbids Math.random, Date and timers inside src/rules/, src/session/ and src/sim/.
     Open questions
     The reference is ambiguous or silent on these points. Each has a provisional answer in this spec; confirm against the Godot implementation.
     Question

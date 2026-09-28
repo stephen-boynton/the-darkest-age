@@ -1,0 +1,29 @@
+import type { BalanceMatchup, BalanceRequest, BalanceSeat } from './balance.js';
+
+/** The same seats once under each AI profile, so a skill-floor problem can be told from an overpowered class. */
+function underBothProfiles(name: string, seats: ReadonlyArray<Omit<BalanceSeat, 'aiProfile'>>): BalanceMatchup[] {
+  return (['rules', 'planner'] as const).map(aiProfile => ({ name: `${name} (${aiProfile})`, seats: seats.map(seat => ({ ...seat, aiProfile })) }));
+}
+
+const SEEDS = { from: 0, count: 500 };
+const TURN_CAP = 60;
+
+/** Shipped balance requests, by name: what `npm run balance <preset>` runs, and what the smoke test reuses. */
+export const BALANCE_PRESETS: Readonly<Record<string, BalanceRequest>> = {
+  /** Calibration: a mirror should sit near 50%, apart from first-mover advantage. */
+  'pvp-warden-mirror': {
+    matchups: underBothProfiles('pvp Warden mirror', [{ team: 0, classId: 'warden' }, { team: 1, classId: 'warden' }]),
+    seeds: SEEDS, turnCap: TURN_CAP
+  },
+  'pve-warden-vs-queen': {
+    matchups: underBothProfiles('pve Warden vs Spider Queen', [{ team: 0, classId: 'warden' }, { team: 1, classId: 'spider_queen' }]),
+    seeds: SEEDS, turnCap: TURN_CAP
+  },
+  'coop-queen-and-spiders': {
+    matchups: underBothProfiles('coop Warden + Pyrotechnik vs Queen + Baby Spiders', [
+      { team: 0, classId: 'warden' }, { team: 0, classId: 'pyrotechnik' },
+      { team: 1, classId: 'spider_queen' }, { team: 1, classId: 'baby_spider' }, { team: 1, classId: 'baby_spider' }
+    ]),
+    seeds: SEEDS, turnCap: TURN_CAP
+  }
+};

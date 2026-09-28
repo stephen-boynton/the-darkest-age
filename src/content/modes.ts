@@ -1,5 +1,5 @@
 import type { CombatantSeat } from './classes.js';
-import type { Mode } from '../rules/types.js';
+import type { AiProfileId, Mode } from '../rules/types.js';
 
 /** A mode's seat as authored: who sits there and which class it plays as. Stats and deck come from the class. */
 export interface ModeSeat extends CombatantSeat { classId: string }
@@ -13,3 +13,5 @@ export const modeSpecs: Record<Mode, ModeSeat[]> = {
 /** Enemies the Host adds in the room lobby join the enemy team as this class, with its default deck. */
 export const ADDED_ENEMY_TEAM = 1;
 export const ADDED_ENEMY_CLASS = 'baby_spider';
+/** The AI profile added enemies play; undefined means the default profile. */
+export const ADDED_ENEMY_AI_PROFILE: AiProfileId | undefined = undefined;

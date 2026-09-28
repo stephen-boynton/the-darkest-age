@@ -1,10 +1,10 @@
 import cardsJson from './data/cards.json' with { type: 'json' };
 import decksJson from './data/decks.json' with { type: 'json' };
 import classesJson from './data/classes.json' with { type: 'json' };
-import { ADDED_ENEMY_CLASS, modeSpecs, type ModeSeat } from './modes.js';
+import { ADDED_ENEMY_AI_PROFILE, ADDED_ENEMY_CLASS, modeSpecs, type ModeSeat } from './modes.js';
 import { validateClass, type CanonicalClass } from './classes.js';
 import { retiredDeckTypeError } from './decks.js';
-import type { CardDefinition, Controller, Effect, Mode, StagingCondition, SynergyDefinition } from '../rules/types.js';
+import type { AiProfileId, CardDefinition, Controller, Effect, Mode, StagingCondition, SynergyDefinition } from '../rules/types.js';
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
 export type RawEffect = { kind: string; amount?: unknown; duration?: unknown };
@@ -15,9 +15,11 @@ export type RawContent = {
   decks: Record<string, RawDeck>;
   /** `classes.json`; absent when the file is missing. */
   classes?: Record<string, unknown>;
-  modes: Record<Mode, Array<{ id?: string; name?: string; team?: number; controller?: string; classId?: string }>>;
+  modes: Record<Mode, Array<{ id?: string; name?: string; team?: number; controller?: string; classId?: string; aiProfile?: string }>>;
   /** The class an enemy the Host adds in the lobby plays as. */
   addedEnemyClass: string;
+  /** The AI profile an added enemy plays; absent means the default profile. */
+  addedEnemyAiProfile?: string;
 };
 
 /** A canonical deck: its player-facing metadata and the card ids it deals. */
@@ -35,6 +37,7 @@ export interface ContentCatalog {
   /** Mode seats as class references, never pre-resolved: the lobby can switch a seat's class. */
   modeSpecs: Readonly<Record<Mode, readonly ModeSeat[]>>;
   addedEnemyClass: string;
+  addedEnemyAiProfile?: string;
 }
 
 const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll']);
@@ -137,7 +140,17 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
   } as CardDefinition;
 }
 
-const MODE_SEAT_FIELDS: ReadonlySet<string> = new Set(['id', 'name', 'team', 'controller', 'classId']);
+const MODE_SEAT_FIELDS: ReadonlySet<string> = new Set(['id', 'name', 'team', 'controller', 'classId', 'aiProfile']);
+
+/**
+ * The AI profile ids rules define. Content can't import rules' profile table, so it lists the ids here; the
+ * `Record` over `AiProfileId` makes the type checker fail until a new profile is listed.
+ */
+const AI_PROFILE_IDS: Readonly<Record<AiProfileId, true>> = { rules: true, planner: true };
+
+function isKnownAiProfile(value: unknown): value is string {
+  return typeof value === 'string' && Object.hasOwn(AI_PROFILE_IDS, value);
+}
 
 function validateModeSeat(seat: RawContent['modes'][Mode][number], mode: Mode, seen: Set<string>, classes: ReadonlyMap<string, CanonicalClass>): ModeSeat {
   if (!isObject(seat)) throw new Error(`Mode ${mode} has a non-object combatant spec`);
@@ -150,7 +163,11 @@ function validateModeSeat(seat: RawContent['modes'][Mode][number], mode: Mode, s
   if (typeof seat.team !== 'number' || seat.team < 0) throw new Error(`Mode ${mode} combatant ${seat.id} has an invalid team`);
   if (seat.controller !== 'human' && seat.controller !== 'ai') throw new Error(`Mode ${mode} combatant ${seat.id} has an invalid controller: ${String(seat.controller)}`);
   if (typeof seat.classId !== 'string' || !classes.has(seat.classId)) throw new Error(`Mode ${mode} combatant ${seat.id} references unknown class: ${String(seat.classId)}`);
-  return { id: seat.id, name: seat.name, team: seat.team, controller: seat.controller as Controller, classId: seat.classId };
+  if (seat.aiProfile !== undefined && !isKnownAiProfile(seat.aiProfile)) throw new Error(`Mode ${mode} combatant ${seat.id} references unknown AI profile: ${String(seat.aiProfile)}`);
+  return {
+    id: seat.id, name: seat.name, team: seat.team, controller: seat.controller as Controller, classId: seat.classId,
+    ...(seat.aiProfile === undefined ? {} : { aiProfile: seat.aiProfile })
+  };
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -171,7 +188,7 @@ function validateDeck(deckId: string, deck: RawDeck, cardIds: Set<string>): Cano
 }
 
 /** Validates the full content catalog: cards, decks, classes, and every mode spec. Throws on the first problem. */
-export function validateContent(content: RawContent): { cards: CardDefinition[]; decks: Map<string, CanonicalDeck>; classes: Map<string, CanonicalClass>; modeSpecs: Record<Mode, ModeSeat[]>; addedEnemyClass: string } {
+export function validateContent(content: RawContent): { cards: CardDefinition[]; decks: Map<string, CanonicalDeck>; classes: Map<string, CanonicalClass>; modeSpecs: Record<Mode, ModeSeat[]>; addedEnemyClass: string; addedEnemyAiProfile?: string } {
   const ids = new Set<string>();
   const cards = content.cards.map(card => validateCard(card, ids));
   const decks = new Map<string, CanonicalDeck>();
@@ -196,7 +213,9 @@ export function validateContent(content: RawContent): { cards: CardDefinition[];
   }
   const modeSpecs = Object.fromEntries(validatedSpecs) as Record<Mode, ModeSeat[]>;
   if (!classes.has(content.addedEnemyClass)) throw new Error(`The added enemy references unknown class: ${String(content.addedEnemyClass)}`);
-  return { cards, decks, classes, modeSpecs, addedEnemyClass: content.addedEnemyClass };
+  const addedProfile = content.addedEnemyAiProfile;
+  if (addedProfile !== undefined && !isKnownAiProfile(addedProfile)) throw new Error(`The added enemy references unknown AI profile: ${String(addedProfile)}`);
+  return { cards, decks, classes, modeSpecs, addedEnemyClass: content.addedEnemyClass, ...(addedProfile === undefined ? {} : { addedEnemyAiProfile: addedProfile }) };
 }
 
 function validateClasses(raw: RawContent['classes'], decks: ReadonlyMap<string, CanonicalDeck>): Map<string, CanonicalClass> {
@@ -222,7 +241,8 @@ export function createContentCatalog(content: RawContent): ContentCatalog {
     decks: validated.decks,
     classes: validated.classes,
     modeSpecs: Object.fromEntries(Object.entries(validated.modeSpecs).map(([mode, specs]) => [mode, Object.freeze(specs)])) as Record<Mode, readonly ModeSeat[]>,
-    addedEnemyClass: validated.addedEnemyClass
+    addedEnemyClass: validated.addedEnemyClass,
+    ...(validated.addedEnemyAiProfile === undefined ? {} : { addedEnemyAiProfile: validated.addedEnemyAiProfile })
   });
 }
 
@@ -256,7 +276,8 @@ const defaultCache = new ContentCatalogCache();
 export function loadContentCatalog(cache: ContentCatalogCache = defaultCache): ContentCatalog {
   const cached = cache.get();
   if (cached) return cached;
-  return cache.set(createContentCatalog({ cards: cardsJson as RawCard[], decks: decksJson as Record<string, RawDeck>, classes: classesJson, modes: modeSpecs, addedEnemyClass: ADDED_ENEMY_CLASS }));
+  return cache.set(createContentCatalog({ cards: cardsJson as RawCard[], decks: decksJson as Record<string, RawDeck>, classes: classesJson, modes: modeSpecs, addedEnemyClass: ADDED_ENEMY_CLASS,
+    ...(ADDED_ENEMY_AI_PROFILE === undefined ? {} : { addedEnemyAiProfile: ADDED_ENEMY_AI_PROFILE }) }));
 }
 
 /** Test-only: clears the cached catalog so the next loadContentCatalog() call re-validates. */

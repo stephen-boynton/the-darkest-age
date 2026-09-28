@@ -120,7 +120,7 @@ test('an ally who meets their card’s condition pairs with a held slot', () => 
 test('the enemy policy never picks a synergy card whose condition it does not meet', () => {
   const ai = (hp: number) => state([
     combatant('p', 0),
-    combatant('ai', 1, { controller: 'ai', hp, hand: ['fireball', 'attack'] })
+    combatant('ai', 1, { controller: 'ai', aiProfile: 'rules', hp, hand: ['fireball', 'attack'] })
   ], { activeIndex: 1 });
   assert.deepEqual(chooseEnemyIntent(ai(20), cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 0 });
   assert.deepEqual(chooseEnemyIntent(ai(9), cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' });

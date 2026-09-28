@@ -1,3 +1,4 @@
+import { isAiProfileId } from './ai-profiles.js';
 import { shuffle } from './rng.js';
 import { drawCards } from './resolve.js';
 import type { BattleState, Combatant, CombatantSpec } from './types.js';
@@ -17,10 +18,12 @@ export function createBattleFromSpecs(specs: readonly CombatantSpec[], seed: num
     // A guard only: callers validate chosen deck ids before battle creation.
     const deck = decks.get(spec.deck);
     if (!deck) throw new Error(`Combatant ${spec.id} references unknown deck: ${spec.deck}`);
+    if (spec.aiProfile !== undefined && !isAiProfileId(spec.aiProfile)) throw new Error(`Combatant ${spec.id} references unknown AI profile: ${spec.aiProfile}`);
     const shuffled = shuffle(deck.cards, rngState);
     rngState = shuffled.state;
     return {
-      id: spec.id, name: spec.name, team: spec.team, controller: spec.controller, classId: spec.classId, alive: true,
+      id: spec.id, name: spec.name, team: spec.team, controller: spec.controller, classId: spec.classId,
+      ...(spec.aiProfile === undefined ? {} : { aiProfile: spec.aiProfile }), alive: true,
       hp: spec.maxHp, maxHp: spec.maxHp, energy: spec.energy, maxEnergy: spec.energy, block: 0, handDraw: spec.handDraw,
       deck: shuffled.items, hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0
     };

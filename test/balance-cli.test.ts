@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { BALANCE_PRESETS, balanceSummaryMarkdown, runBalance, type BalanceRequest } from '../src/sim/index.js';
+import { runBalanceInWorkers } from '../src/cli/balance-runner.js';
+import { loadContentCatalog } from '../src/content/catalog.js';
+
+test('the three presets exist, each under both the rules and planner profiles', () => {
+  assert.deepEqual(Object.keys(BALANCE_PRESETS).sort(), ['coop-queen-and-spiders', 'pve-warden-vs-queen', 'pvp-warden-mirror']);
+  for (const [name, preset] of Object.entries(BALANCE_PRESETS)) {
+    const profiles = preset.matchups.map(matchup => [...new Set(matchup.seats.map(seat => seat.aiProfile))]);
+    assert.deepEqual(profiles, [['rules'], ['planner']], `${name} runs once per profile`);
+    assert.deepEqual(preset.matchups[0]!.seats.map(({ team, classId }) => ({ team, classId })), preset.matchups[1]!.seats.map(({ team, classId }) => ({ team, classId })));
+  }
+  const classes = (name: string) => BALANCE_PRESETS[name]!.matchups[0]!.seats.map(seat => `${seat.team}:${seat.classId}`);
+  assert.deepEqual(classes('pvp-warden-mirror'), ['0:warden', '1:warden']);
+  assert.deepEqual(classes('pve-warden-vs-queen'), ['0:warden', '1:spider_queen']);
+  assert.deepEqual(classes('coop-queen-and-spiders'), ['0:warden', '0:pyrotechnik', '1:spider_queen', '1:baby_spider', '1:baby_spider']);
+});
+
+test('a run split across worker threads merges to the report of a single-threaded run', async () => {
+  const request: BalanceRequest = { ...BALANCE_PRESETS['pve-warden-vs-queen']!, seeds: { from: 3, count: 5 } };
+  const split = await runBalanceInWorkers(request, 3);
+  assert.deepEqual(split, runBalance(request, { catalog: loadContentCatalog() }));
+});
+
+test('the Markdown summary shows win rates with CIs and game counts, draws separately, and flags played-win rate', () => {
+  const report = runBalance({ ...BALANCE_PRESETS['pvp-warden-mirror']!, seeds: { from: 0, count: 3 } }, { catalog: loadContentCatalog() });
+  const markdown = balanceSummaryMarkdown(report);
+  const matchup = report.matchups[0]!;
+  assert.match(markdown, new RegExp(`## ${matchup.name.replace(/[()]/g, '\\$&')}`));
+  assert.match(markdown, new RegExp(`${matchup.games} games`));
+  const [lo, hi] = matchup.winRateCI[0]!;
+  assert.ok(markdown.includes(`${(lo * 100).toFixed(1)}–${(hi * 100).toFixed(1)}%`), 'team 0 win rate carries its 95% CI');
+  assert.match(markdown, /Draws: \d+ wipe, \d+ turn cap/);
+  assert.match(markdown, /correlational/i);
+});

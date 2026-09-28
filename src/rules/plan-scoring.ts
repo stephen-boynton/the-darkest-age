@@ -1,0 +1,151 @@
+import type { ScoringWeights } from './ai-profiles.js';
+import type { BattleState, CardDefinition, Combatant, ComboScope, Effect, Status } from './types.js';
+import { computeValidActions } from './valid-actions.js';
+
+/** A plan's end-of-turn score: `outcome` orders first (2 won, 1 not lost, 0 lost), then the weighted `value`. */
+export interface PlanScore { outcome: number; value: number }
+
+/** Positive when `a` is the better score, negative when `b` is, zero on a tie. */
+export function compareScores(a: PlanScore, b: PlanScore): number {
+  return a.outcome - b.outcome || a.value - b.value;
+}
+
+/** What the scoring reads besides the two states. */
+export interface ScoringContext {
+  cards: ReadonlyMap<string, CardDefinition>;
+  comboScope: ComboScope;
+  weights: ScoringWeights;
+}
+
+/**
+ * Scores the state a plan leaves at the planner's own end of turn, against the state it planned from. Reads
+ * only what the planner may see: hp, block, statuses, energy and slots, and each combatant's card multiset
+ * (never its order).
+ */
+export function scoreEndOfTurn(root: BattleState, leaf: BattleState, actorIndex: number, context: ScoringContext): PlanScore {
+  const { cards, weights } = context;
+  const team = root.combatants[actorIndex]!.team;
+  const outcome = leaf.winnerTeam === null ? 1 : leaf.winnerTeam === team ? 2 : 0;
+  const threat = enemyThreat(leaf, team, cards);
+  let enemyHpLost = 0, enemiesKilled = 0, ownHp = 0, alliesLost = 0, blockStanding = 0, statusValue = 0;
+  root.combatants.forEach((before, index) => {
+    const after = leaf.combatants[index]!;
+    if (!before.alive) return;
+    if (before.team !== team) {
+      enemyHpLost += before.hp - Math.max(after.hp, 0);
+      if (!after.alive) { enemiesKilled++; return; }
+      statusValue -= statusesValue(after);
+      return;
+    }
+    if (!after.alive) { alliesLost++; return; }
+    ownHp += after.hp;
+    blockStanding += Math.min(Math.max(after.block, 0), threat);
+    statusValue += statusesValue(after);
+    if (after.hp - expectedLoss(after, threat) <= 0) alliesLost++;
+  });
+  // This seat's own staged slot; an ally's slot it pairs with pays off as the combo's effects instead.
+  const ownSlot = leaf.synergySlots[actorIndex];
+  const actor = leaf.combatants[actorIndex]!;
+  const stagedSynergy = ownSlot && actor.alive ? slotValue(leaf, actor, ownSlot.cardId, context) : 0;
+  const value = weights.enemyHpLost * enemyHpLost + weights.enemiesKilled * enemiesKilled
+    + weights.ownHp * ownHp - weights.alliesLost * alliesLost + weights.blockStanding * blockStanding
+    + weights.statusValue * statusValue + weights.stagedSynergy * stagedSynergy
+    - weights.unspentEnergy * unspentEnergy(leaf, actorIndex, context);
+  return { outcome, value };
+}
+
+/** HP an ally is expected to lose before its next turn: the enemies' threat through its block, plus its poison tick. */
+function expectedLoss(ally: Combatant, threat: number): number {
+  const poison = ally.statuses.poison;
+  const tick = poison && poison.duration > 0 ? Math.max(poison.amount, 0) : 0;
+  return Math.max(threat - Math.max(ally.block, 0), 0) + tick;
+}
+
+/**
+ * The expected remaining value of a combatant's statuses, good for it when positive: poison is the damage it
+ * has left to deal (amount a turn over its duration, capped at the combatant's hp), strength and frail are
+ * their amount over their duration, taken as one hit or one block a turn.
+ */
+function statusesValue(combatant: Combatant): number {
+  const remaining = (status: Status | undefined): number => status && status.duration > 0 ? status.amount * status.duration : 0;
+  return -Math.min(remaining(combatant.statuses.poison), Math.max(combatant.hp, 0))
+    + remaining(combatant.statuses.strength) - remaining(combatant.statuses.frail);
+}
+
+/**
+ * The expected value of the planner's staged synergy slot: its combo effect if an ally is
+ * likely to draw a colour-matching synergy card to pair with it, else its fallback when it expires.
+ */
+function slotValue(state: BattleState, owner: Combatant, cardId: string, context: ScoringContext): number {
+  const card = context.cards.get(cardId);
+  if (!card?.synergy) return 0;
+  const fallback = effectsValue(state, owner, card.synergy.fallback ?? [], context);
+  const combo = effectsValue(state, owner, [card.synergy.effect], context);
+  const pairing = Math.min(1, state.combatants.reduce((chance, partner) =>
+    partner === owner || !partner.alive || partner.team !== owner.team ? chance : chance + drawChance(partner, card.colour, context.cards), 0));
+  return pairing * combo + (1 - pairing) * fallback;
+}
+
+/** Roughly how likely `partner` is to draw a synergy card of `colour` next turn: its share of the pool times its draw. */
+function drawChance(partner: Combatant, colour: string, cards: ReadonlyMap<string, CardDefinition>): number {
+  const pool = [...partner.deck, ...partner.discard, ...partner.hand];
+  if (pool.length === 0) return 0;
+  const matching = pool.filter(cardId => { const card = cards.get(cardId); return card?.synergy && card.colour === colour; }).length;
+  return Math.min(1, (partner.handDraw * matching) / pool.length);
+}
+
+/** What effects from `source` are worth, in the scoring's own terms, if they fire at their default targets. */
+function effectsValue(state: BattleState, source: Combatant, effects: readonly Effect[], { weights }: ScoringContext): number {
+  const enemies = state.combatants.filter(c => c.alive && c.team !== source.team).length;
+  let value = 0;
+  for (const effect of effects) {
+    switch (effect.kind) {
+      case 'damage': value += weights.enemyHpLost * effect.amount; break;
+      case 'damageAll': value += weights.enemyHpLost * effect.amount * enemies; break;
+      case 'defend': case 'defendOther': case 'shieldTeam': value += weights.blockStanding * effect.amount; break;
+      case 'heal': value += weights.ownHp * effect.amount; break;
+      case 'poison': case 'strength': value += weights.statusValue * effect.amount * effect.duration; break;
+      case 'frail': value -= weights.statusValue * effect.amount * effect.duration; break;
+      case 'draw': break;
+    }
+  }
+  return value;
+}
+
+/** Energy the planner leaves unspent while it still had a play it could afford; zero once the battle is over. */
+function unspentEnergy(leaf: BattleState, actorIndex: number, { cards, comboScope }: ScoringContext): number {
+  const actor = leaf.combatants[actorIndex]!;
+  if (leaf.winnerTeam !== null || !actor.alive || actor.energy <= 0) return 0;
+  const playable = computeValidActions(leaf, cards, comboScope, actorIndex).some(action => action.availableRows.length > 0);
+  return playable ? actor.energy : 0;
+}
+
+/**
+ * The damage the living enemies of `team` are expected to deal in their next turns, summed: each draws
+ * `handDraw` cards from its whole card multiset and plays as many as its energy affords on average.
+ */
+function enemyThreat(state: BattleState, team: number, cards: ReadonlyMap<string, CardDefinition>): number {
+  let threat = 0;
+  for (const enemy of state.combatants) {
+    if (enemy.alive && enemy.team !== team) threat += expectedTurnDamage(enemy, cards);
+  }
+  return threat;
+}
+
+function expectedTurnDamage(enemy: Combatant, cards: ReadonlyMap<string, CardDefinition>): number {
+  const pool = [...enemy.deck, ...enemy.discard, ...enemy.hand];
+  if (pool.length === 0) return 0;
+  const strength = enemy.statuses.strength?.amount ?? 0;
+  let damage = 0, cost = 0;
+  for (const cardId of pool) {
+    const card = cards.get(cardId);
+    if (!card) continue;
+    cost += card.action ? card.actionCost : card.synergyCost;
+    for (const effect of card.action ?? []) {
+      if (effect.kind === 'damage' || effect.kind === 'damageAll') damage += Math.max(effect.amount + strength, 0);
+    }
+  }
+  const meanCost = cost / pool.length;
+  const plays = meanCost > 0 ? Math.min(enemy.handDraw, enemy.maxEnergy / meanCost) : enemy.handDraw;
+  return (damage / pool.length) * plays;
+}

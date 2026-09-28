@@ -1,0 +1,54 @@
+import type { BalanceReport, MatchupReport } from './balance.js';
+
+const percent = (value: number): string => `${(value * 100).toFixed(1)}%`;
+const range = ([lo, hi]: readonly [number, number]): string => `${(lo * 100).toFixed(1)}–${(hi * 100).toFixed(1)}%`;
+const fixed = (value: number | null, digits = 2): string => value === null ? '–' : value.toFixed(digits);
+
+/** A readable Markdown summary of a balance report; the JSON report stays the machine-readable record. */
+export function balanceSummaryMarkdown(report: BalanceReport): string {
+  const { seeds, turnCap } = report.request;
+  const lines = [
+    '# Balance run',
+    '',
+    `Seeds ${seeds.from}–${seeds.from + seeds.count - 1} (${seeds.count}), each played twice with the teams' seats swapped; turn cap ${turnCap}.`,
+    ''
+  ];
+  for (const matchup of report.matchups) lines.push(...matchupSection(matchup), '');
+  return lines.join('\n');
+}
+
+function matchupSection(matchup: MatchupReport): string[] {
+  const lines = [`## ${matchup.name}`, '', `${matchup.games} games, comboScope \`${matchup.comboScope}\`.`, ''];
+  lines.push('| Team | Wins | Win rate | 95% CI |', '| --- | --- | --- | --- |');
+  for (const [team, wins] of Object.entries(matchup.teamWins)) {
+    lines.push(`| ${team} | ${wins} | ${matchup.games === 0 ? '–' : percent(wins / matchup.games)} | ${range(matchup.winRateCI[Number(team)]!)} |`);
+  }
+  lines.push(
+    '',
+    `Draws: ${matchup.draws.wipe} wipe, ${matchup.draws.turnCap} turn cap.`,
+    `First mover wins ${matchup.firstMoverWinRate === null ? '–' : percent(matchup.firstMoverWinRate)} of decisive games.`,
+    `Rounds: mean ${fixed(matchup.rounds.mean, 1)}, sd ${fixed(matchup.rounds.sd, 1)}.`,
+    `AI health: ${matchup.health.rejections} rejections, ${matchup.health.stalls} stalls, ${matchup.health.turnCapHits} turn-cap hits.`,
+    `Waste per turn: ${fixed(matchup.waste.energyUnspentPerTurn)} energy unspent, ${fixed(matchup.waste.cardsDiscardedPerTurn)} cards discarded unplayed.`,
+    `Synergy: ${matchup.synergy.staged} staged, ${matchup.synergy.combosFired} combos fired, ${matchup.synergy.expired} expired (${matchup.synergy.fallbacksFired} fallbacks fired), ${matchup.synergy.fizzled} fizzled.`,
+    '',
+    'Poison is counted against the class that took it: events do not record who applied it. In a 1v1, one class\'s poison taken is the other\'s poison dealt.',
+    '',
+    '| Class | Damage dealt / round | Block absorbed / round | Poison taken / round |',
+    '| --- | --- | --- | --- |'
+  );
+  for (const [classId, perClass] of Object.entries(matchup.perClass)) {
+    lines.push(`| ${classId} | ${fixed(perClass.damagePerRound)} | ${fixed(perClass.blockAbsorbedPerRound)} | ${fixed(perClass.poisonPerRound)} |`);
+  }
+  lines.push(
+    '',
+    'Played-win rate is correlational only: cards are played more in long games and by the side already ahead. Compare decks that differ by one card on the same seeds to measure a card.',
+    '',
+    '| Card | Action plays / draw | Synergy plays / draw | Mean round played | Played-win rate (correlational) |',
+    '| --- | --- | --- | --- | --- |'
+  );
+  for (const [cardId, perCard] of Object.entries(matchup.perCard)) {
+    lines.push(`| ${cardId} | ${fixed(perCard.playRate.action)} | ${fixed(perCard.playRate.synergy)} | ${fixed(perCard.meanTurnPlayed, 1)} | ${perCard.playedWinRate === null ? '–' : percent(perCard.playedWinRate)} |`);
+  }
+  return lines;
+}
