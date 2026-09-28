@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadCanonicalCards, saveCanonicalCard } from '../src/card-editor/src/lib/canonical-store.js';
 import { loadCanonicalDecks, saveCanonicalDeck } from '../src/card-editor/src/lib/canonical-deck-store.js';
-import { blankCard, canonicalCardToDraft, draftToCanonicalCard, validateDraft } from '../src/card-editor/src/lib/card-draft.js';
+import { addActionRoll, blankCard, canonicalCardToDraft, draftToCanonicalCard, validateDraft } from '../src/card-editor/src/lib/card-draft.js';
 import { loadCanonicalClasses, saveCanonicalClass } from '../src/card-editor/src/lib/canonical-class-store.js';
 import { classDraftToDefinition, emptyClassDraft } from '../src/card-editor/src/lib/class-draft.js';
 import { validateContent, type RawContent } from '../src/content/catalog.js';
@@ -154,6 +154,65 @@ test('an editor-authored multi-effect Action card loads deep-equal to what was s
 		const reloaded = canonicalCardToDraft(raw);
 		assert.deepEqual(validateDraft(reloaded), []);
 		assert.deepEqual(draftToCanonicalCard(reloaded).card, saved);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// Chance cards ticket 17: Chance cards authored in the editor (a Gambit Guard
+// shape with a Roll after a plain effect, and a Reckless Blow shape with a
+// Lose HP backfire) save, load through the game catalog, and reload into the
+// editor to exactly what was saved.
+test('editor-authored Chance cards load deep-equal to what was saved', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'round-trip-chance-'));
+	try {
+		const file = join(dir, 'cards.json');
+		writeFileSync(file, JSON.stringify(BASE.cards, null, '\t') + '\n');
+
+		const gambit = blankCard();
+		Object.assign(gambit, { name: 'Gambit Guard', id: 'gambit_guard', idEdited: true, colour: 'blue' });
+		gambit.action.effects = [{ kind: 'effect', effectType: 'defend', params: { block: 4 } }];
+		addActionRoll(gambit);
+		Object.assign(gambit.action.effects[1]!, {
+			sides: 4,
+			hitsOn: 3,
+			success: [{ effectType: 'defend', params: { block: 4 } }, { effectType: 'draw', params: { amount: 1 } }],
+		});
+
+		const reckless = blankCard();
+		Object.assign(reckless, { name: 'Reckless Blow', id: 'reckless_blow', idEdited: true });
+		reckless.action.effects = [];
+		addActionRoll(reckless);
+		Object.assign(reckless.action.effects[0]!, {
+			success: [{ effectType: 'attack', params: { damage: 12 } }],
+			failure: [{ effectType: 'lose_hp', params: { amount: 3 } }],
+			failureEnabled: true,
+		});
+
+		const saved = [gambit, reckless].map((draft) => {
+			assert.deepEqual(validateDraft(draft), []);
+			const card = draftToCanonicalCard(draft).card;
+			assert.equal(saveCanonicalCard(file, card, { mode: 'create' }).status, 'saved');
+			return card;
+		});
+
+		const { cards } = loadCanonicalCards(file);
+		const validated = validateContent(minimalContent(cards));
+		assert.deepEqual(validated.cards.find((c) => c.id === 'gambit_guard')?.action, [
+			{ kind: 'defend', amount: 4 },
+			{ kind: 'roll', sides: 4, hitsOn: 3, success: [{ kind: 'defend', amount: 4 }, { kind: 'draw', amount: 1 }] },
+		]);
+		assert.deepEqual(validated.cards.find((c) => c.id === 'reckless_blow')?.action, [
+			{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], failure: [{ kind: 'loseHp', amount: 3 }] },
+		]);
+
+		for (const card of saved) {
+			const raw = cards.find((c) => c.id === card.id)!;
+			assert.deepEqual(raw, card);
+			const reloaded = canonicalCardToDraft(raw);
+			assert.deepEqual(validateDraft(reloaded), []);
+			assert.deepEqual(draftToCanonicalCard(reloaded).card, card);
+		}
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

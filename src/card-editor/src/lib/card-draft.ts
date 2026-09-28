@@ -16,7 +16,9 @@ import {
 	type CanonicalCard,
 	type CanonicalCondition,
 	type CanonicalEffect,
+	type CanonicalRoll,
 } from './canonical-card.js';
+import { DIE_SIDES, hitChance, isDieSides, isValidHitsOn } from '../../../rules/roll.js';
 import { ALL_EFFECT_TYPES, type Condition, type EffectParams, type EffectType, type FieldError, validateEffectParams } from './types.js';
 
 export const PARAM_FIELDS: Record<EffectType, string[]> = {
@@ -29,10 +31,17 @@ export const PARAM_FIELDS: Record<EffectType, string[]> = {
 	debuff_all: ['status_type', 'magnitude', 'duration', 'target'],
 	heal_team: ['health'],
 	draw: ['amount'],
+	lose_hp: ['amount'],
 };
 
 /** Effect types the canonical card contract can express. */
-export const CANONICAL_EFFECT_TYPES: EffectType[] = ['attack', 'attack_all', 'defend', 'defend_other', 'apply_status', 'heal_team', 'shield_team', 'draw'];
+export const CANONICAL_EFFECT_TYPES: EffectType[] = ['attack', 'attack_all', 'defend', 'defend_other', 'apply_status', 'heal_team', 'shield_team', 'draw', 'lose_hp'];
+
+/** Effect types a Roll branch item may be: every plain effect (a branch never holds a Roll). */
+export const BRANCH_EFFECT_TYPES: EffectType[] = ALL_EFFECT_TYPES;
+
+/** Effect types a Synergy fallback or combo may be: every plain effect except Lose HP (validateContent keeps HP loss to action lists). */
+export const SYNERGY_EFFECT_TYPES: EffectType[] = ALL_EFFECT_TYPES.filter((type) => type !== 'lose_hp');
 
 /** Condition types the canonical card contract can express (the rules engine checks these). */
 export const CANONICAL_CONDITION_TYPES: Condition['type'][] = ['self_hp_below', 'did_not_defend_last_turn'];
@@ -51,16 +60,29 @@ export interface EffectDraft {
 }
 
 /**
+ * A Roll as the form edits it (chance cards ticket 17). Branch items are plain
+ * effects only. An unticked failure branch keeps its contents here and is
+ * omitted on save, so ticking it again loses nothing. `sides` and `hitsOn`
+ * keep whatever the designer set, valid or not: validation reports, never clamps.
+ */
+export interface RollDraft {
+	kind: 'roll';
+	sides: number;
+	hitsOn: number;
+	success: EffectDraft[];
+	failure: EffectDraft[];
+	failureEnabled: boolean;
+}
+
+/**
  * One item in an Action card's ordered effect list, discriminated by `kind`.
  * - `effect`: a plain effect the form edits.
+ * - `roll`: a Roll with its success and failure branches.
  * - `unsupported`: a canonical effect the editor can't show (e.g. a kind added
  *   to the rules before the editor learnt it). It is written back unchanged
  *   in its place, and raises a field error until the designer removes it.
- *
- * Ticket 17 adds a `roll` item here (`sides`, `hitsOn`, `success` and
- * `failure` lists of EffectDraft, `failureEnabled`).
  */
-export type ActionItemDraft = ({ kind: 'effect' } & EffectDraft) | { kind: 'unsupported'; effect: CanonicalEffect };
+export type ActionItemDraft = ({ kind: 'effect' } & EffectDraft) | RollDraft | { kind: 'unsupported'; effect: CanonicalEffect };
 
 /** Fields both modes carry. Conditions and the combo are Synergy-only; on an Action card they are field errors. */
 interface ModeDraftBase {
@@ -122,6 +144,11 @@ function emptyModeBase(): ModeDraftBase {
 /** A new Action list item: Deal 1. */
 export function newActionEffect(): ActionItemDraft {
 	return { kind: 'effect', effectType: 'attack', params: { damage: 1 } };
+}
+
+/** A new Roll: d6, hits on 4+, success Deal 6, no failure branch. */
+export function newRoll(): RollDraft {
+	return { kind: 'roll', sides: 6, hitsOn: 4, success: [{ effectType: 'attack', params: { damage: 6 } }], failure: [], failureEnabled: false };
 }
 
 export function blankCard(firstFamily = ''): CardDraft {
@@ -189,6 +216,8 @@ function effectToCanonical(
 			return { kind: 'shieldTeam', amount: (params as { block: number }).block };
 		case 'draw':
 			return { kind: 'draw', amount: (params as { amount: number }).amount };
+		case 'lose_hp':
+			return { kind: 'loseHp', amount: (params as { amount: number }).amount };
 		case 'apply_status': {
 			const p = params as { status_type: string; magnitude: number; duration: number };
 			if (!(SUPPORTED_STATUS_KINDS as readonly string[]).includes(p.status_type)) {
@@ -250,6 +279,8 @@ function canonicalEffectToEditor(effect: CanonicalEffect): EffectDraft | null {
 			return { effectType: 'shield_team', params: { block: effect.amount } };
 		case 'draw':
 			return { effectType: 'draw', params: { amount: effect.amount } };
+		case 'loseHp':
+			return { effectType: 'lose_hp', params: { amount: effect.amount } };
 		case 'poison':
 		case 'strength':
 		case 'frail':
@@ -284,11 +315,20 @@ function actionToCanonical(effects: ActionItemDraft[], errors: FieldError[]): Ca
 	effects.forEach((item, i) => {
 		const prefix = `action.effects[${i}]`;
 		if (item.kind === 'unsupported') {
-			errors.push({
-				field: prefix,
-				message: `Effect kind "${kindOf(item.effect)}" can't be edited here yet. Remove it from the list to save, or edit cards.json directly.`,
-			});
+			const nested = nestedRollPaths(item.effect, prefix);
+			if (nested.length > 0) {
+				for (const field of nested) errors.push({ field, message: "Rolls can't be nested" });
+			} else {
+				errors.push({
+					field: prefix,
+					message: `Effect kind "${kindOf(item.effect)}" can't be edited here yet. Remove it from the list to save, or edit cards.json directly.`,
+				});
+			}
 			out.push(item.effect);
+			return;
+		}
+		if (item.kind === 'roll') {
+			out.push(rollToCanonical(item, prefix, errors));
 			return;
 		}
 		const effect = effectToCanonical(item.effectType, item.params, prefix, errors);
@@ -297,6 +337,29 @@ function actionToCanonical(effects: ActionItemDraft[], errors: FieldError[]): Ca
 	return out;
 }
 
+/** The branch-item paths of Rolls nested inside a held Roll (e.g. `action.effects[0].success[1]`). */
+function nestedRollPaths(effect: CanonicalEffect, prefix: string): string[] {
+	if (effect.kind !== 'roll') return [];
+	return (['success', 'failure'] as const).flatMap((branch) =>
+		(Array.isArray(effect[branch]) ? effect[branch] : []).flatMap((inner, j) => (inner.kind === 'roll' ? [`${prefix}.${branch}[${j}]`] : [])),
+	);
+}
+
+/** Maps one Roll branch to canonical effects, with errors under `prefix` (e.g. `action.effects[1].success`). */
+function branchToCanonical(branch: EffectDraft[], prefix: string, errors: FieldError[]): CanonicalEffect[] {
+	return branch.flatMap((effect, i) => effectToCanonical(effect.effectType, effect.params, `${prefix}[${i}]`, errors) ?? []);
+}
+
+/** Maps a Roll draft to a canonical Roll; the failure branch is written only while ticked. */
+function rollToCanonical(roll: RollDraft, prefix: string, errors: FieldError[]): CanonicalRoll {
+	const success = branchToCanonical(roll.success, `${prefix}.success`, errors);
+	const failure = roll.failureEnabled ? branchToCanonical(roll.failure, `${prefix}.failure`, errors) : undefined;
+	return { kind: 'roll', sides: roll.sides, hitsOn: roll.hitsOn, success, ...(failure ? { failure } : {}) };
+}
+
+/** Roll and Lose HP belong only in an Action list (validateContent rejects them in a synergy combo or fallback). */
+const NOT_A_SYNERGY_EFFECT = "Roll / Lose HP can't be a Synergy effect — move it to an Action card";
+
 /** The Synergy fallback to save: a held fallback unchanged, else the fallback field when enabled. */
 function fallbackToCanonical(draft: CardDraft, errors: FieldError[]): CanonicalEffect[] | null {
 	const mode = draft.synergy;
@@ -304,8 +367,9 @@ function fallbackToCanonical(draft: CardDraft, errors: FieldError[]): CanonicalE
 		const held = mode.heldFallback;
 		errors.push({
 			field: 'synergy.fallback',
-			message:
-				held.length > 1
+			message: held.some((e) => e.kind === 'roll')
+				? NOT_A_SYNERGY_EFFECT
+				: held.length > 1
 					? `This card's fallback has ${held.length} effects; a Synergy fallback here holds one. Discard the loaded fallback to author a single effect, or edit cards.json directly.`
 					: `Fallback effect kind "${held.map(kindOf).join(', ')}" can't be edited here. Discard the loaded fallback to author a new one, or edit cards.json directly.`,
 		});
@@ -321,7 +385,7 @@ function comboToCanonical(mode: SynergyModeDraft, errors: FieldError[]): Canonic
 	if (mode.heldCombo) {
 		errors.push({
 			field: 'synergy.combo',
-			message: `Combo effect kind "${kindOf(mode.heldCombo)}" can't be edited here. Discard the loaded combo effect to author a new one, or edit cards.json directly.`,
+			message: mode.heldCombo.kind === 'roll' ? NOT_A_SYNERGY_EFFECT : `Combo effect kind "${kindOf(mode.heldCombo)}" can't be edited here. Discard the loaded combo effect to author a new one, or edit cards.json directly.`,
 		});
 		return mode.heldCombo;
 	}
@@ -383,10 +447,23 @@ export function draftToCanonicalCard(draft: CardDraft): { card: CanonicalCard; e
 	return { card, errors };
 }
 
-/** A loaded action effect as a list item: a plain effect, or held unchanged when the editor can't show its kind. */
+/** A loaded action effect as a list item: a plain effect, a Roll, or held unchanged when the editor can't show it. */
 function canonicalActionItem(effect: CanonicalEffect): ActionItemDraft {
+	if (effect.kind === 'roll') return canonicalRollItem(effect) ?? { kind: 'unsupported', effect };
 	const editor = canonicalEffectToEditor(effect);
 	return editor ? { kind: 'effect', ...editor } : { kind: 'unsupported', effect };
+}
+
+/** A loaded Roll as a Roll draft, or null when a branch holds something the draft can't (a nested Roll, an unknown kind). */
+function canonicalRollItem(roll: CanonicalRoll): RollDraft | null {
+	const branch = (effects: unknown): EffectDraft[] | null => {
+		const drafts = (Array.isArray(effects) ? (effects as CanonicalEffect[]) : []).map(canonicalEffectToEditor);
+		return drafts.every((e) => e !== null) ? (drafts as EffectDraft[]) : null;
+	};
+	const success = branch(roll.success);
+	const failure = branch(roll.failure);
+	if (!success || !failure) return null;
+	return { kind: 'roll', sides: roll.sides, hitsOn: roll.hitsOn, success, failure, failureEnabled: roll.failure !== undefined };
 }
 
 /**
@@ -434,6 +511,11 @@ export function addActionEffect(draft: CardDraft): void {
 	draft.action.effects = [...draft.action.effects, newActionEffect()];
 }
 
+/** Appends a new Roll (d6, 4+, Deal 6) to the end of the Action list. */
+export function addActionRoll(draft: CardDraft): void {
+	draft.action.effects = [...draft.action.effects, newRoll()];
+}
+
 /** Removes the Action list item at `index`. */
 export function removeActionEffect(draft: CardDraft, index: number): void {
 	draft.action.effects = draft.action.effects.filter((_, i) => i !== index);
@@ -446,6 +528,47 @@ export function moveActionEffect(draft: CardDraft, from: number, to: number): vo
 	const [item] = effects.splice(from, 1);
 	effects.splice(to, 0, item!);
 	draft.action.effects = effects;
+}
+
+/** What an Action list item can be switched to: a plain effect type, or a Roll. */
+export type ActionItemType = EffectType | 'roll';
+
+/** Whether the card has no Roll yet, so the Action list may offer one. */
+export function canAddRoll(draft: CardDraft): boolean {
+	return !draft.action.effects.some((item) => item.kind === 'roll');
+}
+
+/** The Action list menu for the item at `index`: every plain effect type, and Roll unless another item is already a Roll. */
+export function actionItemTypeOptions(draft: CardDraft, index: number): ActionItemType[] {
+	const otherRoll = draft.action.effects.some((item, i) => i !== index && item.kind === 'roll');
+	return otherRoll ? [...ALL_EFFECT_TYPES] : [...ALL_EFFECT_TYPES, 'roll'];
+}
+
+/** Starting params for a newly picked effect type: 1 for numbers, empty for status and target. */
+export function defaultParams(effectType: EffectType): Record<string, string | number> {
+	return Object.fromEntries(PARAM_FIELDS[effectType].map((field) => [field, field === 'target' || field === 'status_type' ? '' : 1]));
+}
+
+/** Replaces the Action list item at `index` with a new Roll or a plain effect of `type` with starting params. */
+export function setActionItemType(draft: CardDraft, index: number, type: ActionItemType): void {
+	const item: ActionItemDraft = type === 'roll' ? newRoll() : { kind: 'effect', effectType: type, params: defaultParams(type) };
+	draft.action.effects = draft.action.effects.map((current, i) => (i === index ? item : current));
+}
+
+/** Appends a Deal 1 to a Roll's success or failure branch. */
+export function addBranchEffect(roll: RollDraft, branch: 'success' | 'failure'): void {
+	roll[branch] = [...roll[branch], { effectType: 'attack', params: { damage: 1 } }];
+}
+
+/** Removes the item at `index` from a Roll's success or failure branch. */
+export function removeBranchEffect(roll: RollDraft, branch: 'success' | 'failure', index: number): void {
+	roll[branch] = roll[branch].filter((_, i) => i !== index);
+}
+
+/** The inline odds next to the Hit number, e.g. "hits on 4+ · 50%"; empty while the die or Hit number is invalid. */
+export function rollOddsHint(sides: number, hitsOn: number): string {
+	if (!isDieSides(sides) || !isValidHitsOn(sides, hitsOn)) return '';
+	return `hits on ${hitsOn}+ · ${Math.round(hitChance(sides, hitsOn) * 100)}%`;
 }
 
 // ---------------------------------------------------------------------------
@@ -469,19 +592,48 @@ function effectErrors(effectType: EffectType, params: Record<string, string | nu
 	});
 }
 
+/** Mirrors validateContent's Roll rules as field errors pinned under `prefix` (e.g. `action.effects[1]`). */
+function rollErrors(roll: RollDraft, prefix: string): FieldError[] {
+	const errors: FieldError[] = [];
+	if (!isDieSides(roll.sides)) {
+		errors.push({ field: `${prefix}.sides`, message: `Die size must be ${DIE_SIDES.slice(0, -1).map((s) => `d${s}`).join(', ')} or d${DIE_SIDES.at(-1)}` });
+	} else if (!isValidHitsOn(roll.sides, roll.hitsOn)) {
+		errors.push({ field: `${prefix}.hitsOn`, message: `Hit number must be between 2 and ${roll.sides}` });
+	}
+	if (roll.success.length === 0) errors.push({ field: `${prefix}.success`, message: 'A Roll needs at least one success effect' });
+	roll.success.forEach((effect, j) => errors.push(...effectErrors(effect.effectType, effect.params, `${prefix}.success[${j}]`)));
+	if (roll.failureEnabled) {
+		if (roll.failure.length === 0) errors.push({ field: `${prefix}.failure`, message: 'Add a failure effect or untick the failure branch' });
+		roll.failure.forEach((effect, j) => errors.push(...effectErrors(effect.effectType, effect.params, `${prefix}.failure[${j}]`)));
+	}
+	return errors;
+}
+
 function validateActionMode(mode: ActionModeDraft): FieldError[] {
 	const errors = costErrors(mode.cost, 'action');
+	let rolls = 0;
 	mode.effects.forEach((item, i) => {
-		if (item.kind === 'effect') errors.push(...effectErrors(item.effectType, item.params, `action.effects[${i}]`));
+		const prefix = `action.effects[${i}]`;
+		if (item.kind === 'effect') errors.push(...effectErrors(item.effectType, item.params, prefix));
+		if (item.kind === 'roll') {
+			if (++rolls > 1) errors.push({ field: prefix, message: 'A card may have only one Roll' });
+			errors.push(...rollErrors(item, prefix));
+		}
 	});
 	return errors;
+}
+
+/** Editor checks for a Synergy fallback or combo effect: a plain effect that isn't Lose HP. */
+function synergyEffectErrors(effectType: EffectType, params: Record<string, string | number>, prefix: string): FieldError[] {
+	if (!SYNERGY_EFFECT_TYPES.includes(effectType)) return [{ field: `${prefix}.effect_type`, message: NOT_A_SYNERGY_EFFECT }];
+	return effectErrors(effectType, params, prefix);
 }
 
 function validateSynergyMode(draft: CardDraft): FieldError[] {
 	const mode = draft.synergy;
 	const errors = costErrors(mode.cost, 'synergy');
-	if (draft.synergyFallbackEnabled && !mode.heldFallback) errors.push(...effectErrors(mode.effectType, mode.params, 'synergy'));
-	if (mode.comboEnabled && !mode.heldCombo) errors.push(...effectErrors(mode.comboEffectType, mode.comboParams, 'synergy.combo'));
+	if (draft.synergyFallbackEnabled && !mode.heldFallback) errors.push(...synergyEffectErrors(mode.effectType, mode.params, 'synergy'));
+	if (mode.comboEnabled && !mode.heldCombo) errors.push(...synergyEffectErrors(mode.comboEffectType, mode.comboParams, 'synergy.combo'));
 	return errors;
 }
 

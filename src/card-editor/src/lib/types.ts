@@ -6,11 +6,11 @@ import type { CanonicalClass } from '../../../content/classes.js';
 // Effect types
 // ---------------------------------------------------------------------------
 
-export type ActionEffectType = 'attack' | 'defend' | 'defend_other' | 'apply_status' | 'draw';
+export type ActionEffectType = 'attack' | 'defend' | 'defend_other' | 'apply_status' | 'draw' | 'lose_hp';
 export type ComboEffectType = 'attack_all' | 'debuff_all' | 'heal_team' | 'shield_team';
 export type EffectType = ActionEffectType | ComboEffectType;
 
-export const ACTION_EFFECT_TYPES: ActionEffectType[] = ['attack', 'defend', 'defend_other', 'apply_status', 'draw'];
+export const ACTION_EFFECT_TYPES: ActionEffectType[] = ['attack', 'defend', 'defend_other', 'apply_status', 'draw', 'lose_hp'];
 export const COMBO_EFFECT_TYPES: ComboEffectType[] = ['attack_all', 'debuff_all', 'heal_team', 'shield_team'];
 export const ALL_EFFECT_TYPES: EffectType[] = [...ACTION_EFFECT_TYPES, ...COMBO_EFFECT_TYPES];
 
@@ -43,6 +43,11 @@ export interface DrawParams {
 	amount: number; // integer, > 0
 }
 
+/** HP the player loses (not damage: Block doesn't stop it). */
+export interface LoseHpParams {
+	amount: number; // integer, >= 1
+}
+
 export interface AttackAllParams {
 	damage: number; // integer, > 0
 }
@@ -68,6 +73,7 @@ export type EffectParams =
 	| DefendOtherParams
 	| ApplyStatusParams
 	| DrawParams
+	| LoseHpParams
 	| AttackAllParams
 	| DebuffAllParams
 	| HealTeamParams
@@ -79,6 +85,7 @@ export function effectParamsForType(type: 'defend'): DefendParams;
 export function effectParamsForType(type: 'defend_other'): DefendOtherParams;
 export function effectParamsForType(type: 'apply_status'): ApplyStatusParams;
 export function effectParamsForType(type: 'draw'): DrawParams;
+export function effectParamsForType(type: 'lose_hp'): LoseHpParams;
 export function effectParamsForType(type: 'attack_all'): AttackAllParams;
 export function effectParamsForType(type: 'debuff_all'): DebuffAllParams;
 export function effectParamsForType(type: 'heal_team'): HealTeamParams;
@@ -93,6 +100,7 @@ export function effectParamsForType(type: EffectType): EffectParams {
 		case 'apply_status':
 			return { status_type: '', magnitude: 1, duration: 1 };
 		case 'draw':
+		case 'lose_hp':
 			return { amount: 1 };
 		case 'attack_all':
 			return { damage: 1 };
@@ -432,8 +440,9 @@ export function validateEffectParams(effectType: EffectType, params: unknown): s
 			}
 			break;
 		}
-		case 'draw': {
-			const p = params as DrawParams;
+		case 'draw':
+		case 'lose_hp': {
+			const p = params as DrawParams | LoseHpParams;
 			if (p.amount === undefined) errors.push("'amount' is required");
 			else if (!Number.isInteger(p.amount)) errors.push("'amount' must be an integer");
 			else if (p.amount <= 0) errors.push("'amount' must be positive");

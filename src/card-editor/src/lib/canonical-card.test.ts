@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { validateCanonicalCard, type CanonicalCard } from './canonical-card';
+import { validateCanonicalCard, type CanonicalCard, type CanonicalRoll } from './canonical-card';
 import { deleteCanonicalCard, loadCanonicalCards, saveCanonicalCard } from './canonical-store';
 
 let dir: string;
@@ -261,5 +261,37 @@ describe('deleteCanonicalCard', () => {
 		expect((result as { error: string }).error).toMatch(/starter/);
 		// the card is untouched
 		expect(loadCanonicalCards(file).cards).toHaveLength(1);
+	});
+});
+
+// Chance cards ticket 17: the save endpoint accepts Chance cards and mirrors
+// validateContent's placement rules for Roll and Lose HP.
+describe('validateCanonicalCard with Rolls and Lose HP', () => {
+	const roll: CanonicalRoll = { kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], failure: [{ kind: 'loseHp', amount: 3 }] };
+	const chance: CanonicalCard = { ...validCard, id: 'reckless_blow', action: [{ kind: 'defend', amount: 2 }, roll] };
+
+	it('accepts a Roll with a Lose HP failure branch', () => {
+		expect(validateCanonicalCard(chance)).toEqual([]);
+	});
+
+	it('rejects a malformed Roll', () => {
+		const errors = validateCanonicalCard({ ...chance, action: [{ ...roll, sides: 7, success: [], failure: [] }, roll] });
+		expect(errors).toEqual([
+			expect.stringMatching(/action\[0\].*die.*d4, d6, d8, d10, d12 or d20/),
+			expect.stringMatching(/action\[0\].*at least one success effect/),
+			expect.stringMatching(/action\[0\].*failure.*empty/),
+			expect.stringMatching(/only one Roll/),
+		]);
+		expect(validateCanonicalCard({ ...chance, action: [{ ...roll, hitsOn: 7 }] })).toEqual([expect.stringMatching(/Hit number.*between 2 and 6/)]);
+		expect(validateCanonicalCard({ ...chance, action: [{ ...roll, success: [roll] }] })).toEqual([expect.stringMatching(/can't be nested/)]);
+	});
+
+	it('rejects Lose HP below 1 and Roll or Lose HP in a synergy', () => {
+		expect(validateCanonicalCard({ ...chance, action: [{ kind: 'loseHp', amount: 0 }] })).toEqual([expect.stringMatching(/at least 1 for loseHp/)]);
+		const synergyOnly = { ...validCard, action: undefined };
+		expect(validateCanonicalCard({ ...synergyOnly, synergy: { effect: roll, expiresAfterTurn: 1 } })).toEqual([expect.stringMatching(/synergy\.effect.*Action card/)]);
+		expect(
+			validateCanonicalCard({ ...synergyOnly, synergy: { fallback: [{ kind: 'loseHp', amount: 2 }], effect: { kind: 'damageAll', amount: 2 }, expiresAfterTurn: 1 } }),
+		).toEqual([expect.stringMatching(/synergy\.fallback\[0\].*Action card/)]);
 	});
 });

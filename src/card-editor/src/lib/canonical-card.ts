@@ -4,6 +4,7 @@
 // editor-owned parallel card format.
 //
 // Pure module: no node imports, safe to use from browser code.
+import { DIE_SIDES, isDieSides, isValidHitsOn } from '../../../rules/roll.js';
 
 /** Effect kinds supported by the canonical rules/content contract. */
 export const SUPPORTED_EFFECT_KINDS = [
@@ -17,6 +18,8 @@ export const SUPPORTED_EFFECT_KINDS = [
 	'shieldTeam',
 	'defendOther',
 	'damageAll',
+	'loseHp',
+	'roll',
 ] as const;
 
 export type CanonicalEffect =
@@ -29,7 +32,18 @@ export type CanonicalEffect =
 	| { kind: 'frail'; amount: number; duration: number }
 	| { kind: 'shieldTeam'; amount: number }
 	| { kind: 'defendOther'; amount: number }
-	| { kind: 'damageAll'; amount: number };
+	| { kind: 'damageAll'; amount: number }
+	| { kind: 'loseHp'; amount: number }
+	| CanonicalRoll;
+
+/** A Roll: one die roll; `success` fires on a face ≥ `hitsOn`, else `failure` (or nothing when absent). Only in an action list. */
+export interface CanonicalRoll {
+	kind: 'roll';
+	sides: number;
+	hitsOn: number;
+	success: CanonicalEffect[];
+	failure?: CanonicalEffect[];
+}
 
 /** Staging condition types supported by the canonical rules/content contract. */
 export const SUPPORTED_CONDITION_TYPES = ['selfHpBelow', 'didNotDefendLastTurn'] as const;
@@ -134,8 +148,11 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 
 	if (hasAction) {
 		actionList!.forEach((effect, i) => {
-			for (const error of validateCanonicalEffect(effect, `action[${i}]`)) errors.push(error);
+			for (const error of validateCanonicalEffect(effect, `action[${i}]`, 'action')) errors.push(error);
 		});
+		if (actionList!.filter((effect) => isObject(effect) && effect.kind === 'roll').length > 1) {
+			errors.push('action has more than one Roll; a card may have only one Roll');
+		}
 	}
 	if (hasSynergy) {
 		const synergy = card.synergy as { conditions?: unknown; fallback?: unknown; effect: unknown; expiresAfterTurn: unknown };
@@ -146,7 +163,7 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 		if (synergy.fallback !== undefined) {
 			if (!Array.isArray(synergy.fallback)) errors.push('synergy.fallback must be a list of effects');
 			else {
-				synergy.fallback.forEach((effect, i) => errors.push(...validateCanonicalEffect(effect, `synergy.fallback[${i}]`)));
+				synergy.fallback.forEach((effect, i) => errors.push(...validateCanonicalEffect(effect, `synergy.fallback[${i}]`, 'synergy')));
 				if (synergy.fallback.length > 1) {
 					errors.push(
 						`The card editor expresses a single fallback effect; this card has ${synergy.fallback.length}. Edit it in cards.json directly or reduce it to one effect`,
@@ -154,7 +171,7 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 				}
 			}
 		}
-		for (const error of validateCanonicalEffect(synergy.effect, 'synergy.effect')) errors.push(error);
+		for (const error of validateCanonicalEffect(synergy.effect, 'synergy.effect', 'synergy')) errors.push(error);
 		const expires = synergy.expiresAfterTurn;
 		if (typeof expires !== 'number' || !Number.isInteger(expires) || expires < 0) {
 			errors.push('synergy.expiresAfterTurn must be a non-negative integer');
@@ -164,7 +181,35 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 	return errors;
 }
 
-function validateCanonicalEffect(effect: unknown, path: string): string[] {
+/** Where an effect sits: a card's action list, a Roll branch in it, or a synergy combo effect or fallback. */
+type EffectPlacement = 'action' | 'branch' | 'synergy';
+
+/** A Roll's own checks (mirrors src/content/catalog.ts): only in an action list, an allowed die, a Hit number in range, non-empty branches. */
+function validateCanonicalRoll(roll: Record<string, unknown>, path: string, placement: EffectPlacement): string[] {
+	if (placement === 'branch') return [`${path} is a Roll inside a Roll's branch; Rolls can't be nested`];
+	if (placement === 'synergy') return [`${path} is a Roll; Roll / Lose HP can't be a Synergy effect — move it to an Action card`];
+	const errors: string[] = [];
+	if (!isDieSides(roll.sides)) {
+		errors.push(`${path}.sides: the die must be ${DIE_SIDES.slice(0, -1).map((s) => `d${s}`).join(', ')} or d${DIE_SIDES.at(-1)}`);
+	} else if (!isValidHitsOn(roll.sides, roll.hitsOn)) {
+		errors.push(`${path}.hitsOn: the Hit number must be an integer between 2 and ${roll.sides}`);
+	}
+	if (!Array.isArray(roll.success) || roll.success.length === 0) {
+		errors.push(`${path}.success: a Roll needs at least one success effect`);
+	} else {
+		roll.success.forEach((effect, i) => errors.push(...validateCanonicalEffect(effect, `${path}.success[${i}]`, 'branch')));
+	}
+	if (roll.failure !== undefined) {
+		if (!Array.isArray(roll.failure) || roll.failure.length === 0) {
+			errors.push(`${path}.failure: the failure branch is empty or not a list; add a failure effect or leave the branch out`);
+		} else {
+			roll.failure.forEach((effect, i) => errors.push(...validateCanonicalEffect(effect, `${path}.failure[${i}]`, 'branch')));
+		}
+	}
+	return errors;
+}
+
+function validateCanonicalEffect(effect: unknown, path: string, placement: EffectPlacement): string[] {
 	const errors: string[] = [];
 	if (!isObject(effect)) return [`${path} is not an effect object`];
 	const kind = effect.kind;
@@ -173,6 +218,10 @@ function validateCanonicalEffect(effect: unknown, path: string): string[] {
 			`Unsupported effect kind "${String(kind)}" at ${path} (supported: ${SUPPORTED_EFFECT_KINDS.join(', ')})`,
 		];
 	}
+	if (kind === 'roll') return validateCanonicalRoll(effect, path, placement);
+	if (kind === 'loseHp' && placement === 'synergy') {
+		return [`${path} is loseHp; Roll / Lose HP can't be a Synergy effect — move it to an Action card`];
+	}
 	const amount = effect.amount;
 	if (typeof amount !== 'number' || !Number.isInteger(amount)) {
 		errors.push(`${path}.amount must be an integer`);
@@ -180,6 +229,8 @@ function validateCanonicalEffect(effect: unknown, path: string): string[] {
 		errors.push(`${path}.amount must be non-negative`);
 	} else if (kind === 'damageAll' && amount === 0) {
 		errors.push(`${path}.amount must be positive for damageAll`);
+	} else if (kind === 'loseHp' && amount < 1) {
+		errors.push(`${path}.amount must be at least 1 for loseHp`);
 	}
 	if (kind === 'poison' || kind === 'strength' || kind === 'frail') {
 		const duration = effect.duration;

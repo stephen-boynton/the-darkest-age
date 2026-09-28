@@ -1,20 +1,33 @@
 <script lang="ts">
 	import {
+		actionItemTypeOptions,
 		addActionEffect,
+		addActionRoll,
+		addBranchEffect,
+		BRANCH_EFFECT_TYPES,
+		canAddRoll,
 		canonicalCardToDraft,
+		defaultParams,
 		errorsForField,
 		moveActionEffect,
 		removeActionEffect,
+		removeBranchEffect,
+		rollOddsHint,
+		setActionItemType,
+		SYNERGY_EFFECT_TYPES,
+		type ActionItemType,
 		type CardDraft,
 		type EffectDraft,
+		type RollDraft,
 		type SynergyModeDraft,
 		PARAM_FIELDS,
 	} from '../card-draft';
+	import { DIE_SIDES } from '../../../../rules/roll.js';
 	import type { ArtTuple } from '../api';
 	import type { EffectType } from '../types';
 	import { slugify } from '../slug';
 	import { SUPPORTED_COLOURS, type CanonicalCard } from '../canonical-card';
-	import { ALL_EFFECT_TYPES, CONDITION_TYPES } from '../types';
+	import { CONDITION_TYPES } from '../types';
 	import ArtPicker from './ArtPicker.svelte';
 
 	let {
@@ -49,16 +62,19 @@
 		return PARAM_FIELDS[effect.effectType].map((field) => ({ field, errors: errorList(`${prefix}.params.${field}`) }));
 	}
 
-	function onEffectTypeChange(effect: EffectDraft, event: Event) {
-		const type = (event.target as HTMLSelectElement).value as EffectType;
-		effect.effectType = type;
-		effect.params = {};
-		for (const field of PARAM_FIELDS[type]) {
-			if (field === 'target') effect.params.target = '';
-			else if (field === 'status_type') effect.params.status_type = '';
-			else effect.params[field] = 1;
-		}
+	/** The picked value of a type select. */
+	const selected = (event: Event) => (event.target as HTMLSelectElement).value;
+
+	function onEffectTypeChange(effect: EffectDraft, type: string) {
+		effect.effectType = type as EffectType;
+		effect.params = defaultParams(type as EffectType);
 	}
+
+	/** A menu's options, plus the current value when a loaded card holds one the menu doesn't offer (its error shows under the select). */
+	const withCurrent = <T extends string | number>(options: readonly T[], current: T): T[] => (options.includes(current) ? [...options] : [...options, current]);
+
+	/** Errors on a Roll's branch list or anything inside it (e.g. `action.effects[1].success[0].params.damage`). */
+	const errorsUnder = (prefix: string) => errors.filter((e) => e.field.startsWith(`${prefix}.`) || e.field.startsWith(`${prefix}[`)).map((e) => e.message);
 
 	function addCondition(mode: SynergyModeDraft) {
 		mode.conditions = [...mode.conditions, { type: 'self_hp_below', threshold: 0.5 }];
@@ -204,13 +220,16 @@
 	</div>
 {/snippet}
 
-<!-- One plain effect's type select and params. `prefix` is its error path (e.g. action.effects[1]); `idPrefix` keeps element ids unique. -->
-{#snippet EffectFields(effect: EffectDraft, prefix: string, idPrefix: string, typeLabel: string)}
+<!--
+	One plain effect's type select and params. `prefix` is its error path (e.g. action.effects[1]); `idPrefix` keeps element ids unique.
+	`types` is this menu's filtered option list; `onTypeChange` overrides the default (swap the effect type in place).
+-->
+{#snippet EffectFields(effect: EffectDraft, prefix: string, idPrefix: string, typeLabel: string, types: readonly string[], onTypeChange?: (type: string) => void)}
 	<div class="grid grid-cols-2 gap-3">
 		<div>
 			<label class="block text-xs text-gray-400" for={`${idPrefix}-effect-type`}>{typeLabel}</label>
-			<select id={`${idPrefix}-effect-type`} class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" value={effect.effectType} onchange={(e) => onEffectTypeChange(effect, e)}>
-				{#each ALL_EFFECT_TYPES as type}
+			<select id={`${idPrefix}-effect-type`} class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" value={effect.effectType} onchange={(e) => (onTypeChange ?? ((type: string) => onEffectTypeChange(effect, type)))(selected(e))}>
+				{#each withCurrent(types, effect.effectType) as type}
 					<option value={type}>{type}</option>
 				{/each}
 			</select>
@@ -251,7 +270,12 @@
 		<div class="mt-3">
 			<div class="flex items-center justify-between">
 				<span class="text-xs font-semibold uppercase tracking-wide text-gray-400">Effects (in order)</span>
-				<button type="button" class="rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => addActionEffect(draft)}>+ Add effect</button>
+				<div class="flex gap-1">
+					<button type="button" class="rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => addActionEffect(draft)}>+ Add effect</button>
+					{#if canAddRoll(draft)}
+						<button type="button" class="rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => addActionRoll(draft)}>+ Add Roll</button>
+					{/if}
+				</div>
 			</div>
 			{#if errorList('action.effects').length}
 				<p class="mt-1 text-xs text-red-400" data-testid="action-effects-error">{errorList('action.effects').join('; ')}</p>
@@ -266,9 +290,14 @@
 						<button type="button" class="rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10" aria-label={`Remove effect ${i + 1}`} onclick={() => removeActionEffect(draft, i)}>Remove</button>
 					</div>
 					{#if item.kind === 'effect'}
-						{@render EffectFields(item, prefix, `action-effects-${i}`, `Effect ${i + 1} type`)}
+						{@render EffectFields(item, prefix, `action-effects-${i}`, `Effect ${i + 1} type`, actionItemTypeOptions(draft, i), (type) => setActionItemType(draft, i, type as ActionItemType))}
+					{:else if item.kind === 'roll'}
+						{@render RollFields(item, i, prefix)}
 					{:else}
 						<pre class="overflow-x-auto rounded bg-gray-950 p-2 font-mono text-xs text-gray-300">{JSON.stringify(item.effect)}</pre>
+						{#if errorsUnder(prefix).length}
+							<p class="mt-1 text-xs text-red-400">{errorsUnder(prefix).join('; ')}</p>
+						{/if}
 					{/if}
 					{#if errorList(prefix).length}
 						<p class="mt-1 text-xs text-red-400">{errorList(prefix).join('; ')}</p>
@@ -276,6 +305,71 @@
 				</div>
 			{/each}
 		</div>
+	</div>
+{/snippet}
+
+<!-- A Roll list item: its type select, die size, Hit number with odds, and the success and failure branches. -->
+{#snippet RollFields(roll: RollDraft, i: number, prefix: string)}
+	{@const idPrefix = `action-effects-${i}`}
+	<div class="grid grid-cols-3 gap-3">
+		<div>
+			<label class="block text-xs text-gray-400" for={`${idPrefix}-effect-type`}>{`Effect ${i + 1} type`}</label>
+			<select id={`${idPrefix}-effect-type`} class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" value="roll" onchange={(e) => setActionItemType(draft, i, selected(e) as ActionItemType)}>
+				{#each actionItemTypeOptions(draft, i) as type}
+					<option value={type}>{type}</option>
+				{/each}
+			</select>
+		</div>
+		<div>
+			<label class="block text-xs text-gray-400" for={`${idPrefix}-sides`}>Die size</label>
+			<select id={`${idPrefix}-sides`} class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={roll.sides}>
+				{#each withCurrent<number>(DIE_SIDES, roll.sides) as sides}
+					<option value={sides}>d{sides}</option>
+				{/each}
+			</select>
+			{#if errorList(`${prefix}.sides`).length}
+				<p class="mt-1 text-xs text-red-400">{errorList(`${prefix}.sides`).join('; ')}</p>
+			{/if}
+		</div>
+		<div>
+			<label class="block text-xs text-gray-400" for={`${idPrefix}-hits-on`}>Hit number</label>
+			<input id={`${idPrefix}-hits-on`} type="number" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={roll.hitsOn} min="2" step="1" />
+			<p class="mt-1 text-xs text-gray-400" data-testid="roll-odds">{rollOddsHint(roll.sides, roll.hitsOn)}</p>
+			{#if errorList(`${prefix}.hitsOn`).length}
+				<p class="mt-1 text-xs text-red-400" data-testid="roll-hits-on-error">{errorList(`${prefix}.hitsOn`).join('; ')}</p>
+			{/if}
+		</div>
+	</div>
+
+	{@render BranchList(roll, 'success', prefix, idPrefix)}
+	<label class="mt-3 flex items-center gap-2 text-sm">
+		<input type="checkbox" bind:checked={roll.failureEnabled} />
+		Failure branch (weaker effect or backfire)
+	</label>
+	{#if roll.failureEnabled}
+		{@render BranchList(roll, 'failure', prefix, idPrefix)}
+	{/if}
+{/snippet}
+
+<!-- One Roll branch: its plain effects (never a Roll), each removable, and an add button. -->
+{#snippet BranchList(roll: RollDraft, branch: 'success' | 'failure', prefix: string, idPrefix: string)}
+	{@const title = branch === 'success' ? 'Success' : 'Failure'}
+	<div class="mt-3 border-l-2 border-gray-700 pl-3" data-testid={`roll-${branch}`}>
+		<div class="flex items-center justify-between">
+			<span class="text-xs font-semibold uppercase tracking-wide text-gray-400">{branch === 'success' ? 'On a hit' : 'On a miss'}</span>
+			<button type="button" class="rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => addBranchEffect(roll, branch)}>+ Add {branch} effect</button>
+		</div>
+		{#if errorList(`${prefix}.${branch}`).length}
+			<p class="mt-1 text-xs text-red-400" data-testid={`roll-${branch}-error`}>{errorList(`${prefix}.${branch}`).join('; ')}</p>
+		{/if}
+		{#each roll[branch] as effect, j}
+			<div class="mt-2 rounded border border-gray-700 p-2">
+				<div class="mb-2 flex">
+					<button type="button" class="ml-auto rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10" aria-label={`Remove ${branch} effect ${j + 1}`} onclick={() => removeBranchEffect(roll, branch, j)}>Remove</button>
+				</div>
+				{@render EffectFields(effect, `${prefix}.${branch}[${j}]`, `${idPrefix}-${branch}-${j}`, `${title} ${j + 1} type`, BRANCH_EFFECT_TYPES)}
+			</div>
+		{/each}
 	</div>
 {/snippet}
 
@@ -302,7 +396,7 @@
 
 		{#if showsFallback()}
 			<div class="mt-2">
-				{@render EffectFields(mode, 'synergy', 'synergy', 'Fallback effect type')}
+				{@render EffectFields(mode, 'synergy', 'synergy', 'Fallback effect type', SYNERGY_EFFECT_TYPES)}
 			</div>
 		{/if}
 
@@ -367,7 +461,7 @@
 					<div>
 						<label class="block text-xs text-gray-400" for="combo-effect-type">Combo effect type</label>
 						<select id="combo-effect-type" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={mode.comboEffectType} onchange={() => (mode.comboParams = {})}>
-							{#each ALL_EFFECT_TYPES as type}
+							{#each withCurrent(SYNERGY_EFFECT_TYPES, mode.comboEffectType) as type}
 								<option value={type}>{type}</option>
 							{/each}
 						</select>

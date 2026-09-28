@@ -79,3 +79,64 @@ describe('CardForm Action effect list', () => {
 		expect(validateDraft(draft)).toEqual([])
 	})
 })
+
+// Chance cards ticket 17: a designer authors a Roll in the form.
+describe('CardForm Roll authoring', () => {
+	const options = (label: string | RegExp) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.value)
+
+	it('adds a Roll with die size, Hit number and odds, and offers Roll only while the card has none', async () => {
+		const { draft } = renderForm({ ...bracing, action: [{ kind: 'defend', amount: 3 }] })
+		expect(options('Effect 1 type')).toContain('roll')
+		await fireEvent.click(screen.getByRole('button', { name: '+ Add Roll' }))
+		expect(screen.queryByRole('button', { name: '+ Add Roll' })).toBeNull()
+		expect(options('Effect 1 type')).not.toContain('roll')
+		expect(options('Effect 1 type')).toContain('lose_hp')
+		expect(options('Die size')).toEqual(['4', '6', '8', '10', '12', '20'])
+		expect((screen.getByLabelText('Die size') as HTMLSelectElement).value).toBe('6')
+		expect((screen.getByLabelText('Hit number') as HTMLInputElement).value).toBe('4')
+		expect(screen.getByTestId('roll-odds').textContent).toBe('hits on 4+ · 50%')
+		expect(options('Success 1 type')).not.toContain('roll')
+		expect(options('Success 1 type')).toContain('lose_hp')
+		expect(draftToCanonicalCard(draft).card.action).toEqual([
+			{ kind: 'defend', amount: 3 },
+			{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 6 }] },
+		])
+	})
+
+	it('keeps the Hit number when the die shrinks and shows the error under it', async () => {
+		const { draft } = renderForm({ ...bracing, action: [{ kind: 'roll', sides: 6, hitsOn: 5, success: [{ kind: 'damage', amount: 6 }] }] })
+		await fireEvent.change(screen.getByLabelText('Die size'), { target: { value: '4' } })
+		await tick()
+		expect((screen.getByLabelText('Hit number') as HTMLInputElement).value).toBe('5')
+		expect(screen.getByTestId('roll-hits-on-error').textContent).toBe('Hit number must be between 2 and 4')
+		expect(draft.action.effects[0]).toMatchObject({ sides: 4, hitsOn: 5 })
+	})
+
+	it('ticks a failure branch, adds a backfire, and keeps it when unticked', async () => {
+		const { draft } = renderForm({ ...bracing, action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }] }] })
+		await fireEvent.click(screen.getByLabelText('Failure branch (weaker effect or backfire)'))
+		await tick()
+		expect(screen.getByTestId('roll-failure-error').textContent).toBe('Add a failure effect or untick the failure branch')
+		await fireEvent.click(screen.getByRole('button', { name: '+ Add failure effect' }))
+		await fireEvent.change(screen.getByLabelText('Failure 1 type'), { target: { value: 'lose_hp' } })
+		expect(draftToCanonicalCard(draft).card.action?.[0]).toEqual({
+			kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], failure: [{ kind: 'loseHp', amount: 1 }],
+		})
+		await fireEvent.click(screen.getByLabelText('Failure branch (weaker effect or backfire)'))
+		expect(screen.queryByLabelText('Failure 1 type')).toBeNull()
+		expect(draftToCanonicalCard(draft).card.action?.[0]).not.toHaveProperty('failure')
+		await fireEvent.click(screen.getByLabelText('Failure branch (weaker effect or backfire)'))
+		expect((screen.getByLabelText('Failure 1 type') as HTMLSelectElement).value).toBe('lose_hp')
+	})
+
+	it('offers neither Roll nor Lose HP in the Synergy menus', () => {
+		renderForm({
+			id: 'ember', name: 'Ember', colour: 'red', actionCost: 1, synergyCost: 1,
+			synergy: { fallback: [{ kind: 'damage', amount: 3 }], effect: { kind: 'damageAll', amount: 4 }, expiresAfterTurn: 1 },
+		})
+		for (const label of ['Fallback effect type', 'Combo effect type']) {
+			expect(options(label)).not.toContain('lose_hp')
+			expect(options(label)).not.toContain('roll')
+		}
+	})
+})
