@@ -1,3 +1,5 @@
+import type { DieSides } from './roll.js';
+
 export type Mode = 'pve' | 'coop' | 'pvp';
 export type Phase = 'TURN_START' | 'MAIN' | 'TURN_END' | 'BATTLE_OVER';
 export type CardRow = 'action' | 'synergy';
@@ -31,7 +33,15 @@ export type Effect =
   /** Damages every living enemy of the source, snapshotted before the first hit. */
   | { kind: 'damageAll'; amount: number }
   /** HP loss: the source loses `amount` HP directly, skipping block and every status. Action lists only. */
-  | { kind: 'loseHp'; amount: number };
+  | { kind: 'loseHp'; amount: number }
+  | RollEffect;
+/**
+ * A Roll: one die of `sides` against the Hit number `hitsOn`. A face ≥ hitsOn fires `success`; any other fires
+ * `failure`, or nothing when absent. Action lists only, at most one per card, never nested (validateContent).
+ */
+export interface RollEffect { kind: 'roll'; sides: DieSides; hitsOn: number; success: Effect[]; failure?: Effect[] }
+/** Which way a Roll lands. */
+export type RollOutcome = 'success' | 'failure';
 /** A predicate on the staging combatant, checked at play time; a card's conditions must all hold to stage it. */
 export type StagingCondition =
   /** Holds when hp < threshold × maxHp; threshold is a fraction of max HP in (0, 1]. */
@@ -103,6 +113,8 @@ export type BattleEvent =
   | { type: 'SynergyFizzled'; ownerIndex: number; cardId: string }
   /** A pairing: the held slot's owner and card, and the ally and card that paired with it. */
   | { type: 'ComboFired'; ownerIndex: number; cardId: string; pairedIndex: number; pairedCardId: string }
+  /** A Roll: the face `value` rolled on a die of `sides` against the Hit number, and whether it hit. Public. */
+  | { type: 'DieRolled'; combatantIndex: number; cardId: string; sides: number; hitsOn: number; value: number; success: boolean }
   | { type: 'ActorDied'; combatantIndex: number }
   | { type: 'BattleEnded'; /** The sole surviving team, or -1 when all teams were eliminated simultaneously. */ winnerTeam: number };
 

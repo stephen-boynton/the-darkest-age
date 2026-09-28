@@ -1,15 +1,35 @@
 import { clonePlain } from './clone.js';
 import { battleDecided, checkBattleCompletion, die } from './defeat.js';
-import { shuffle } from './rng.js';
+import { nextRandom, shuffle } from './rng.js';
+import { rollFace } from './roll.js';
 import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, runStatusHooks, type StatusBehaviours } from './statuses.js';
 import { defaultComboScope } from './types.js';
-import type { BattleEvent, BattleState, CardDefinition, CardRow, Combatant, ComboScope, Effect, Intent, RejectReason, RulesConfig, StagingCondition, SynergySlot } from './types.js';
+import type { BattleEvent, BattleState, CardDefinition, CardRow, Combatant, ComboScope, Effect, Intent, RejectReason, RollEffect, RollOutcome, RulesConfig, StagingCondition, SynergySlot } from './types.js';
 
 /**
  * Pure rules seam: callers receive a new state and events; the input is never mutated. `behaviours` is
  * the status behaviour table, defaulting to the shipped one.
  */
 export function resolve(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}, behaviours: StatusBehaviours = STATUS_BEHAVIOURS): { state: BattleState; events: BattleEvent[] } {
+  return resolveStep(state, intent, cards, config, behaviours, undefined);
+}
+
+/**
+ * `resolve` with the played card's Roll forced to `outcome`: the Turn planner's chance-node seam (ADR 0007),
+ * rules-internal and never on the wire. The forced roll still takes its one rng step, so both outcomes leave
+ * identical `rngState` and deck state, and its `DieRolled` shows a representative face: the Hit number on a
+ * hit, 1 on a miss. For any other step it is exactly `resolve`.
+ */
+export function resolveForcedRoll(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>, outcome: RollOutcome, config: RulesConfig = {}, behaviours: StatusBehaviours = STATUS_BEHAVIOURS): { state: BattleState; events: BattleEvent[] } {
+  return resolveStep(state, intent, cards, config, behaviours, outcome);
+}
+
+/** The card's Roll, when its action list holds one: a play of it in the action row is a chance play. */
+export function rollOf(card: CardDefinition): RollEffect | undefined {
+  return card.action?.find((effect): effect is RollEffect => effect.kind === 'roll');
+}
+
+function resolveStep(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig, behaviours: StatusBehaviours, forcedRoll: RollOutcome | undefined): { state: BattleState; events: BattleEvent[] } {
   const draft = clonePlain(state); const events: BattleEvent[] = [];
   if (draft.phase === 'BATTLE_OVER') return { state: draft, events };
   if (checkBattleCompletion(draft, events)) return { state: draft, events };
@@ -44,7 +64,7 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
       fireCombo(draft, held, card, intent.targetIndex, cards, behaviours, events);
     } else stageSynergySlot(draft, card.id, card.colour, aimedTargetIndex(draft, actor, synergyEffects(card), intent.targetIndex), events);
   }
-  if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, behaviours, events);
+  if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, behaviours, events, { cardId: card.id, forcedRoll });
   fizzleBrokenCombos(draft, comboScope, events);
   checkBattleCompletion(draft, events);
   // A player whose own card killed them has no more turn: the next automatic step passes it on.
@@ -312,11 +332,13 @@ function isLivingOtherAlly(state: BattleState, actor: Combatant, targetIndex: nu
 
 /**
  * What a play of these effects aims at: 'enemy' when any lands on a single chosen enemy, else 'ally' when
- * any lands on a single chosen ally other than its source (defendOther), else nothing.
+ * any lands on a single chosen ally other than its source (defendOther), else nothing. A Roll's success and
+ * failure branches count alongside the unconditional effects: whichever fires uses the one chosen target.
  */
 export function aimOf(effects: readonly Effect[]): 'enemy' | 'ally' | undefined {
-  if (effects.some(effect => effect.kind === 'damage' || effect.kind === 'poison')) return 'enemy';
-  if (effects.some(effect => effect.kind === 'defendOther')) return 'ally';
+  const all = effects.flatMap(effect => effect.kind === 'roll' ? [...effect.success, ...(effect.failure ?? [])] : [effect]);
+  if (all.some(effect => effect.kind === 'damage' || effect.kind === 'poison')) return 'enemy';
+  if (all.some(effect => effect.kind === 'defendOther')) return 'ally';
   return undefined;
 }
 
@@ -373,18 +395,35 @@ function applyStatus(target: Combatant, kind: 'poison' | 'strength' | 'frail', a
   target.statuses[kind] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration) };
 }
 
+/** The action play whose effects are resolving: the card, and the outcome its Roll is forced to (planner only). */
+interface ActionPlay { cardId: string; forcedRoll: RollOutcome | undefined }
+
 /**
  * Resolves effects from `actor` in list order. Two stop rules end the list early: once the battle is decided
- * (one team or none left alive), and once the actor is dead, the remaining effects never fire.
+ * (one team or none left alive), and once the actor is dead, the remaining effects never fire. A Roll resolves
+ * only within an action `play`; a Roll's branch is itself resolved here, so the stop rules hold inside it too.
  */
-function applyEffects(state: BattleState, actor: Combatant, effects: readonly Effect[], targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[]): void {
+function applyEffects(state: BattleState, actor: Combatant, effects: readonly Effect[], targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[], play?: ActionPlay): void {
   for (const effect of effects) {
-    applyEffect(state, actor, effect, targetIndex, behaviours, events);
+    applyEffect(state, actor, effect, targetIndex, behaviours, events, play);
     if (battleDecided(state) || !actor.alive) return;
   }
 }
 
-function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[]): void {
+/**
+ * Rolls the die with one step of the battle rng, whatever the outcome, and announces it. A forced outcome
+ * still takes the step and shows the Hit number on a hit, 1 on a miss.
+ */
+function rollDie(state: BattleState, actor: Combatant, roll: RollEffect, play: ActionPlay, events: BattleEvent[]): boolean {
+  const random = nextRandom(state.rngState);
+  state.rngState = random.state;
+  const value = play.forcedRoll === undefined ? rollFace(random.value, roll.sides) : play.forcedRoll === 'success' ? roll.hitsOn : 1;
+  const success = value >= roll.hitsOn;
+  events.push({ type: 'DieRolled', combatantIndex: state.combatants.indexOf(actor), cardId: play.cardId, sides: roll.sides, hitsOn: roll.hitsOn, value, success });
+  return success;
+}
+
+function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[], play: ActionPlay | undefined): void {
   switch (effect.kind) {
     case 'damage': {
       const target = resolveEnemyTarget(state, actor, targetIndex);
@@ -437,6 +476,13 @@ function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targe
     case 'loseHp':
       loseHp(state, actor, effect.amount, events);
       break;
+    case 'roll': {
+      // validateContent keeps Rolls to action lists and out of branches, so outside a play there is none to roll.
+      if (!play) break;
+      const branch = rollDie(state, actor, effect, play, events) ? effect.success : effect.failure ?? [];
+      applyEffects(state, actor, branch, targetIndex, behaviours, events);
+      break;
+    }
   }
 }
 

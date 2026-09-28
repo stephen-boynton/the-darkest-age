@@ -1,5 +1,6 @@
 export * from './types.js';
 export * from './rng.js';
+export * from './roll.js';
 export * from './content.js';
 export * from './resolve.js';
 export { checkBattleCompletion } from './defeat.js';

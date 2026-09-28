@@ -58,6 +58,11 @@ test('non-CardsDrawn events pass through unchanged and the input array is not mu
   assert.equal(JSON.stringify(events), before);
 });
 
+test('a DieRolled passes through unchanged for every seat, spectators included', () => {
+  const rolled: BattleEvent = { type: 'DieRolled', combatantIndex: 0, cardId: 'reckless', sides: 6, hitsOn: 4, value: 5, success: true };
+  for (const seat of [0, 1, -1]) assert.deepEqual(redactEventsForViewer([rolled], seat), [rolled], `seat ${seat}`);
+});
+
 test('replay: redacted per-viewer event views are deterministic and seat-aware', () => {
   const initial = state();
   const intents = [{ combatantIndex: 0, intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' } as const }];

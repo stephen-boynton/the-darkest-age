@@ -4,10 +4,11 @@ import classesJson from './data/classes.json' with { type: 'json' };
 import { ADDED_ENEMY_AI_PROFILE, ADDED_ENEMY_CLASS, modeSpecs, type ModeSeat } from './modes.js';
 import { validateClass, type CanonicalClass } from './classes.js';
 import { retiredDeckTypeError } from './decks.js';
+import { DIE_SIDES, isDieSides, isValidHitsOn } from '../rules/roll.js';
 import type { AiProfileId, CardDefinition, Controller, Effect, Mode, StagingCondition, SynergyDefinition } from '../rules/types.js';
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
-export type RawEffect = { kind: string; amount?: unknown; duration?: unknown };
+export type RawEffect = { kind: string; amount?: unknown; duration?: unknown; sides?: unknown; hitsOn?: unknown; success?: unknown; failure?: unknown };
 export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; exhaust?: unknown; action?: RawEffect[]; synergy?: { conditions?: unknown; fallback?: unknown; effect: RawEffect; expiresAfterTurn?: unknown }; art_family?: unknown; art_tier?: unknown };
 export type RawDeck = { name?: unknown; description?: unknown; cards?: unknown };
 export type RawContent = {
@@ -40,7 +41,7 @@ export interface ContentCatalog {
   addedEnemyAiProfile?: string;
 }
 
-const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll', 'loseHp']);
+const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll', 'loseHp', 'roll']);
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -51,15 +52,19 @@ function requireNumber(value: unknown, what: string): number {
   return value;
 }
 
-/** Where an effect list sits on a card: its action, or a synergy combo effect or fallback. */
-type EffectPlacement = 'action' | 'effect' | 'fallback';
+/** Where an effect list sits on a card: its action, a Roll's branch in its action, or a synergy combo effect or fallback. */
+type EffectPlacement = 'action' | 'branch' | 'effect' | 'fallback';
 
 function validateEffect(effect: RawEffect, cardId: string, placement: EffectPlacement): void {
   if (!isObject(effect) || typeof effect.kind !== 'string' || !EFFECT_KINDS.has(effect.kind)) {
     throw new Error(`Card ${cardId} has an invalid effect kind: ${isObject(effect) ? String(effect.kind) : 'non-object'}`);
   }
-  if (effect.kind === 'loseHp' && placement !== 'action') {
+  if (effect.kind === 'loseHp' && (placement === 'effect' || placement === 'fallback')) {
     throw new Error(`Card ${cardId} has loseHp in its synergy ${placement}; HP loss may appear only in an action list`);
+  }
+  if (effect.kind === 'roll') {
+    validateRoll(effect, cardId, placement);
+    return;
   }
   const amount = requireNumber(effect.amount, `${cardId} effect amount`);
   if (amount < 0) throw new Error(`Card ${cardId} has a negative effect amount`);
@@ -75,7 +80,30 @@ function validateEffect(effect: RawEffect, cardId: string, placement: EffectPlac
 
 function validateEffects(effects: unknown, cardId: string, placement: 'action' | 'fallback'): Effect[] {
   if (!Array.isArray(effects)) throw new Error(`Card ${cardId} ${placement} is not a list of effects`);
-  return effects.map(effect => { validateEffect(effect as RawEffect, cardId, placement); return effect as Effect; });
+  const validated = effects.map(effect => { validateEffect(effect as RawEffect, cardId, placement); return effect as Effect; });
+  if (validated.filter(effect => effect.kind === 'roll').length > 1) throw new Error(`Card ${cardId} has more than one Roll; a card may have only one Roll`);
+  return validated;
+}
+
+/** The allowed die sizes as prose: "d4, d6, d8, d10, d12 or d20". */
+function dieSizesList(): string {
+  const names = DIE_SIDES.map(sides => `d${sides}`);
+  return `${names.slice(0, -1).join(', ')} or ${names.at(-1)!}`;
+}
+
+/**
+ * A Roll sits only in an action list, never nested in another Roll's branch: a die of an allowed size, a Hit
+ * number from 2 to that size, a non-empty success list and, when present, a non-empty failure list.
+ */
+function validateRoll(roll: RawEffect, cardId: string, placement: EffectPlacement): void {
+  if (placement === 'branch') throw new Error(`Card ${cardId} has a Roll nested inside a Roll's branch; Rolls can't be nested`);
+  if (placement !== 'action') throw new Error(`Card ${cardId} has a roll in its synergy ${placement}; a Roll may appear only in an action list`);
+  if (!isDieSides(roll.sides)) throw new Error(`Card ${cardId} has a Roll whose die is d${String(roll.sides)}; the die must be ${dieSizesList()}`);
+  if (!isValidHitsOn(roll.sides, roll.hitsOn)) throw new Error(`Card ${cardId} has a Roll whose Hit number is ${String(roll.hitsOn)}; it must be an integer between 2 and ${roll.sides}`);
+  if (!Array.isArray(roll.success) || roll.success.length === 0) throw new Error(`Card ${cardId} has a Roll with no success effects; a Roll needs at least one success effect`);
+  if (roll.failure !== undefined && !Array.isArray(roll.failure)) throw new Error(`Card ${cardId} has a Roll whose failure branch is not a list of effects`);
+  if (roll.failure?.length === 0) throw new Error(`Card ${cardId} has a Roll whose failure branch is empty; add a failure effect or leave the branch out`);
+  for (const effect of [...roll.success, ...(roll.failure ?? [])]) validateEffect(effect as RawEffect, cardId, 'branch');
 }
 
 /** The fields each staging condition type takes besides `type`. */

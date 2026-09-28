@@ -332,6 +332,8 @@ function describeEffect(effect: Effect): string {
 		case 'defendOther': return `block an ally ${effect.amount}`;
 		case 'damageAll': return `deal ${effect.amount} to all enemies`;
 		case 'loseHp': return `Lose ${effect.amount} HP`;
+		// Placeholder until the Chance card face (ticket 20) reads the face ranges.
+		case 'roll': return `roll d${effect.sides}, ${effect.hitsOn}+`;
 	}
 }
 

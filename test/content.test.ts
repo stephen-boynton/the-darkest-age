@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { ContentCatalogCache, loadContentCatalog, resetContentCatalogForTests, validateContent, type RawContent } from '../src/content/catalog.js';
+import { ContentCatalogCache, loadContentCatalog, resetContentCatalogForTests, validateContent, type RawContent, type RawEffect } from '../src/content/catalog.js';
 import { cards as tsCards } from '../src/content/data/cards.js';
 import { combatantSpecFor } from '../src/content/classes.js';
 import { retiredDeckTypeError } from '../src/content/decks.js';
@@ -253,6 +253,59 @@ test('HP loss in a synergy combo effect or fallback fails, pointing at the actio
   assert.throws(() => validateContent(withSynergyCard({ fallback: [{ kind: 'loseHp', amount: 2 }], effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), /fireball.*loseHp.*only.*action/i);
 });
 
+const roll = (fields: Record<string, unknown> = {}) => ({ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], ...fields });
+/** Content whose first card (attack) has `action` as its action list. */
+const withAction = (action: unknown[]): RawContent => {
+  const content = validContent();
+  content.cards[0]!.action = action as RawEffect[];
+  return content;
+};
+
+test('an action may carry one Roll among unconditional effects, with an optional failure branch', () => {
+  const action = [{ kind: 'defend', amount: 3 }, roll({ failure: [{ kind: 'loseHp', amount: 3 }, { kind: 'draw', amount: 1 }] })];
+  assert.deepEqual(validateContent(withAction(action)).cards[0]!.action, action);
+  for (const sides of [4, 6, 8, 10, 12, 20]) {
+    assert.doesNotThrow(() => validateContent(withAction([roll({ sides, hitsOn: 2 })])), `d${sides}, 2+`);
+    assert.doesNotThrow(() => validateContent(withAction([roll({ sides, hitsOn: sides })])), `d${sides}, ${sides}+`);
+  }
+});
+
+test('a Roll in a synergy combo effect or fallback fails, pointing at the action list', () => {
+  assert.throws(() => validateContent(withSynergyCard({ effect: roll(), expiresAfterTurn: 1 })), /fireball.*roll.*only.*action/i);
+  assert.throws(() => validateContent(withSynergyCard({ fallback: [roll()], effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), /fireball.*roll.*only.*action/i);
+});
+
+test('a card with more than one Roll, or a nested Roll, fails naming the card', () => {
+  assert.throws(() => validateContent(withAction([roll(), roll()])), /attack.*only one roll/i);
+  assert.throws(() => validateContent(withAction([roll({ success: [roll()] })])), /attack.*nested/i);
+  assert.throws(() => validateContent(withAction([roll({ failure: [roll()] })])), /attack.*nested/i);
+});
+
+test('a Roll whose die is not d4, d6, d8, d10, d12 or d20 fails naming the card and the allowed sizes', () => {
+  for (const sides of [2, 3, 5, 7, 100, 6.5, '6', undefined]) {
+    assert.throws(() => validateContent(withAction([roll({ sides, hitsOn: 2 })])), /attack.*die.*d4, d6, d8, d10, d12 or d20/i, String(sides));
+  }
+});
+
+test('a Roll whose Hit number is not an integer from 2 to its die size fails naming the card and the range', () => {
+  for (const hitsOn of [1, 0, 7, 3.5, '4', undefined]) {
+    assert.throws(() => validateContent(withAction([roll({ hitsOn })])), /attack.*hit number.*between 2 and 6/i, String(hitsOn));
+  }
+});
+
+test('a Roll with no success effects, or a failure branch present but empty, fails naming the card', () => {
+  assert.throws(() => validateContent(withAction([roll({ success: [] })])), /attack.*roll.*at least one success effect/i);
+  assert.throws(() => validateContent(withAction([roll({ success: undefined })])), /attack.*roll.*success/i);
+  assert.throws(() => validateContent(withAction([roll({ failure: [] })])), /attack.*failure.*empty/i);
+  assert.throws(() => validateContent(withAction([roll({ failure: 'loseHp' })])), /attack.*failure/i);
+});
+
+test('a Roll’s branch effects are validated like any other effect', () => {
+  assert.throws(() => validateContent(withAction([roll({ success: [{ kind: 'explode', amount: 1 }] })])), /attack.*invalid effect kind/i);
+  assert.throws(() => validateContent(withAction([roll({ failure: [{ kind: 'loseHp', amount: 0 }] })])), /attack.*loseHp/i);
+  assert.throws(() => validateContent(withAction([roll({ success: [{ kind: 'poison', amount: 2 }] })])), /attack.*duration/i);
+});
+
 test('a card with both action and synergy fails with an error naming the card', () => {
   const both = withSynergyCard({ effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }, { action: [{ kind: 'damage', amount: 6 }] });
   assert.throws(() => validateContent(both), /fireball.*both action and synergy/i);
@@ -499,6 +552,7 @@ test('rules structures carry the multi-combatant contract', () => {
       case 'SynergyExpired': return event.cardId;
       case 'SynergyFizzled': return event.cardId;
       case 'ComboFired': return event.cardId;
+      case 'DieRolled': return `d${event.sides} ${event.value}`;
       case 'ActorDied': return `died ${event.combatantIndex}`;
       case 'BattleEnded': return `team ${event.winnerTeam}`;
     }

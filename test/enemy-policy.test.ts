@@ -15,6 +15,8 @@ const cards = new Map([
   card('twin', { action: [{ kind: 'damage', amount: 4 }], synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
   card('ember', { synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
   card('expensive', { action: [{ kind: 'damage', amount: 20 }], actionCost: 5 }),
+  // A Chance card whose miss backfires: d6, hits on 4+: Deal 15, or lose 3 HP.
+  card('reckless', { action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 15 }], failure: [{ kind: 'loseHp', amount: 3 }] }] }),
   card('blue_ember', { colour: 'blue', synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
 ]);
 
@@ -47,6 +49,13 @@ test('rules profile pass order: stages a synergy slot when no combo is closable'
   const s = state([human(), ai()], { activeIndex: 1 });
   const intent = chooseEnemyIntent(s, cards);
   assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 1, row: 'synergy' });
+});
+
+test('rules profile pass order: plays a Chance card from the action row at its first valid target, even where a backfire could kill it', () => {
+  for (const hp of [20, 3, 1]) {
+    const s = state([human(), ai({ hand: ['reckless', 'attack'], hp }), combatant('p2', 0, { controller: 'human' })], { activeIndex: 1 });
+    assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 }, `at ${hp} HP`);
+  }
 });
 
 test('rules profile pass order: plays an affordable action card with a living-enemy target when no synergy play exists', () => {
