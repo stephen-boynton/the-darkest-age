@@ -51,6 +51,8 @@ export interface Combatant {
   /** The class this combatant plays as: opaque to rules, which never read class content. */
   classId: string;
   hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
+  /** The part of `block` gained before the current round: it clears at this combatant's next turn start, and damage spends it first. */
+  expiringBlock: number;
   /** Cards drawn at the start of each of this combatant's own turns. */
   handDraw: number;
   deck: string[]; hand: string[]; discard: string[]; exhaust: string[];

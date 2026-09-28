@@ -8,7 +8,7 @@ const cards: ReadonlyMap<string, CardDefinition> = new Map(fixtureCatalog.cards.
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
   id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 40, maxHp: 40, energy: 3, maxEnergy: 3,
-  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, ...overrides
+  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 
 test('Sharpshot paired with Fireball damages every living enemy with both combo effects', () => {

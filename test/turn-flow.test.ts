@@ -10,6 +10,8 @@ const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition
 const cards = new Map([
   card('attack', { action: [{ kind: 'damage', amount: 6 }] }),
   card('defend', { action: [{ kind: 'defend', amount: 5 }] }),
+  card('guard', { action: [{ kind: 'defendOther', amount: 5 }] }),
+  card('brace', { synergy: { fallback: [{ kind: 'defend', amount: 4 }], effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 1 } }),
   card('scout', { action: [{ kind: 'draw', amount: 2 }] }),
   card('second_wind', { action: [{ kind: 'heal', amount: 3 }], exhaust: true }),
   card('ember', { synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
@@ -17,7 +19,7 @@ const cards = new Map([
 
 const combatant = (id: string, team: number, overrides: Partial<BattleState['combatants'][number]> = {}): BattleState['combatants'][number] => ({
   id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
-  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, ...overrides
+  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 
 const state = (overrides: Partial<BattleState> = {}): BattleState => ({
@@ -258,4 +260,91 @@ test('a combatant killed at their turn start is not dealt a hand, and the battle
   assert.equal(result.state.phase, 'BATTLE_OVER');
   assert.equal(result.state.winnerTeam, 0);
   assert.deepEqual(eventsOf(result), ['TurnStarted', 'DamageDealt', 'ActorDied', 'BattleEnded']);
+});
+
+/** Ends the active turn and advances through TURN_END and TURN_START into the next MAIN phase. */
+const endAndAdvance = (s: BattleState): { state: BattleState; events: BattleEvent[] } => {
+  const ended = resolve(s, { kind: 'END_TURN' }, cards);
+  const started = resolve(ended.state, null, cards);
+  const main = resolve(started.state, null, cards);
+  return { state: main.state, events: [...ended.events, ...started.events, ...main.events] };
+};
+
+/** a and b (team 0) against c (team 1), a active on turn 1. */
+const alliesAgainstOne = (): BattleState => state({
+  synergySlots: [null, null, null],
+  combatants: [combatant('a', 0, { hand: ['guard'] }), combatant('b', 0), combatant('c', 1, { hand: ['attack'] })]
+});
+
+test('block an ally gives before their turn survives their turn start and absorbs a later attack', () => {
+  let s = resolve(alliesAgainstOne(), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, cards).state;
+  s = endAndAdvance(s).state;
+  assert.equal(s.activeIndex, 1);
+  assert.equal(s.combatants[1]!.block, 5);
+
+  s = endAndAdvance(s).state;
+  const attacked = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, cards);
+  assert.ok(attacked.events.some(e => e.type === 'DamageDealt' && e.targetIndex === 1 && e.blocked === 5 && e.amount === 1));
+});
+
+test("block gained in a round clears at each owner's turn start in the following round", () => {
+  let s = state({
+    activeIndex: 2, synergySlots: [null, null, null],
+    combatants: [combatant('a', 0, { block: 3 }), combatant('b', 0, { block: 5 }), combatant('c', 1, { block: 7 })]
+  });
+  s = endAndAdvance(s).state;
+  assert.equal(s.turnNumber, 2);
+  assert.deepEqual(s.combatants.map(c => c.block), [0, 5, 7]);
+  s = endAndAdvance(s).state;
+  assert.deepEqual(s.combatants.map(c => c.block), [0, 0, 7]);
+  s = endAndAdvance(s).state;
+  assert.deepEqual(s.combatants.map(c => c.block), [0, 0, 0]);
+});
+
+test("at an owner's turn start only last round's block clears; block an ally gave this round stays", () => {
+  let s = state({
+    activeIndex: 2, synergySlots: [null, null, null],
+    combatants: [combatant('a', 0, { hand: ['guard'] }), combatant('b', 0, { block: 3 }), combatant('c', 1)]
+  });
+  s = endAndAdvance(s).state;
+  s = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, cards).state;
+  assert.equal(s.combatants[1]!.block, 8);
+  s = endAndAdvance(s).state;
+  assert.equal(s.activeIndex, 1);
+  assert.equal(s.combatants[1]!.block, 5);
+});
+
+test("damage spends last round's block before this round's", () => {
+  // Turn order a, c, b: b holds 3 block from last round, a guards b for 5, then c hits b for 6.
+  let s = state({
+    activeIndex: 2, synergySlots: [null, null, null],
+    combatants: [combatant('a', 0, { hand: ['guard'] }), combatant('c', 1, { hand: ['attack'] }), combatant('b', 0, { block: 3 })]
+  });
+  s = endAndAdvance(s).state;
+  s = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }, cards).state;
+  s = endAndAdvance(s).state;
+  s = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }, cards).state;
+  assert.equal(s.combatants[2]!.block, 2);
+  s = endAndAdvance(s).state;
+  assert.equal(s.activeIndex, 2);
+  assert.equal(s.combatants[2]!.block, 2, "the 2 left is this round's, so b's turn start keeps it");
+});
+
+test('block does not reset at a turn change within the round', () => {
+  const s = state({ synergySlots: [null, null, null], combatants: [combatant('a', 0, { block: 3 }), combatant('b', 0, { block: 5 }), combatant('c', 1)] });
+  const next = endAndAdvance(s).state;
+  assert.equal(next.turnNumber, 1);
+  assert.deepEqual(next.combatants.map(c => c.block), [3, 5, 0]);
+});
+
+test('block from a fallback fired at the round boundary survives the reset', () => {
+  const s = state({
+    turnNumber: 2, activeIndex: 1,
+    synergySlots: [{ cardId: 'brace', ownerIndex: 0, colour: 'red', stagedTurn: 1 }, null],
+    combatants: [combatant('a', 0, { block: 2 }), combatant('b', 1)]
+  });
+  const next = endAndAdvance(s).state;
+  assert.equal(next.turnNumber, 3);
+  assert.deepEqual(next.synergySlots, [null, null]);
+  assert.equal(next.combatants[0]!.block, 4);
 });

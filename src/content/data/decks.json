@@ -9,7 +9,9 @@
 			"defend",
 			"defend",
 			"defend",
-			"bulwark"
+			"bulwark",
+			"shield_the_fallen",
+			"shield_the_fallen"
 		]
 	},
 	"pyrotechnik": {
@@ -22,7 +24,9 @@
 			"defend",
 			"defend",
 			"defend",
-			"fireball"
+			"fireball",
+			"aflame",
+			"aflame"
 		]
 	},
 	"spider_queen": {

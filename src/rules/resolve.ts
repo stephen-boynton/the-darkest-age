@@ -232,8 +232,8 @@ const TURN_BOUNDARY: readonly TurnStep[] = [
 /** Turn start, for the combatant whose turn is beginning; a combatant who dies here skips the remaining steps. */
 const TURN_START: readonly CombatantStep[] = [
   (_turn, combatant) => { combatant.energy = combatant.maxEnergy; },
-  // Block lasts until its owner's next turn: it protects them through every other combatant's turn.
-  (_turn, combatant) => { combatant.block = 0; },
+  // Block lasts until its owner's turn start in the following round: block gained this round, even from an ally before this turn, stays.
+  (_turn, combatant) => { combatant.block -= combatant.expiringBlock; combatant.expiringBlock = 0; },
   // Defend tracking: whether they defended during the turn just gone, for didNotDefendLastTurn.
   (_turn, combatant) => { combatant.defendedLastTurn = combatant.defended; combatant.defended = false; },
   ({ state, events, behaviours }, combatant) => runStatusHooks(state, combatant, 'onTurnStart', events, behaviours),
@@ -255,7 +255,12 @@ function changeTurn(turn: TurnChange): void {
 
   const previous = state.activeIndex;
   state.activeIndex = nextLivingIndex(state);
-  if (state.activeIndex <= previous) state.turnNumber++;
+  if (state.activeIndex <= previous) {
+    state.turnNumber++;
+    // All block held now was gained last round, so it expires at each owner's next turn start. Marked before
+    // the boundary so block from a fallback fired there counts as this round's.
+    for (const combatant of state.combatants) combatant.expiringBlock = combatant.block;
+  }
   for (const step of TURN_BOUNDARY) step(turn);
   // A fallback fired at the boundary can decide the battle before the next turn starts.
   if (checkBattleCompletion(state, events)) return;
@@ -342,6 +347,7 @@ function dealDamage(state: BattleState, source: Combatant, target: Combatant, am
   const blocked = Math.min(Math.max(target.block, 0), Math.max(amount, 0));
   const hpLoss = Math.max(amount, 0) - blocked;
   target.block -= blocked;
+  target.expiringBlock = Math.max(target.expiringBlock - blocked, 0);
   target.hp -= hpLoss;
   events.push({ type: 'DamageDealt', sourceIndex: state.combatants.indexOf(source), targetIndex: state.combatants.indexOf(target), amount: hpLoss, blocked });
   if (target.hp <= 0) die(state, target, events);

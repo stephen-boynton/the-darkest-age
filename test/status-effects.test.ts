@@ -21,7 +21,7 @@ const cards = new Map([
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
   id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 9, maxEnergy: 9,
-  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, ...overrides
+  block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 
 const state = (overrides: Partial<BattleState> = {}): BattleState => ({
@@ -118,11 +118,11 @@ test('a poison tick bypasses block', () => {
   const result = resolve(resolve(s, { kind: 'END_TURN' }, cards).state, null, cards);
   assert.equal(result.state.combatants[1]!.hp, 17, 'tick hits HP directly');
   assert.deepEqual(damageOf(result), { type: 'DamageDealt', sourceIndex: 1, targetIndex: 1, amount: 3, blocked: 0 });
-  assert.equal(result.state.combatants[1]!.block, 0, 'the victim turn start still clears their block');
+  assert.equal(result.state.combatants[1]!.block, 10, 'block untouched by the tick');
 });
 
 test('a poison tick bypasses block its owner holds at the time', () => {
-  // The turn-start reset clears block before any hook runs, so a stub status grants block first to make the bypass observable.
+  // Block a status hook grants at turn start is held when the tick lands, and the tick still bypasses it.
   const behaviours: StatusBehaviours = { ...STATUS_BEHAVIOURS, ward: { onTurnStart: owner => { owner.block += 10; } } };
   const statuses = { ward: { amount: 1, duration: 2 }, poison: { amount: 3, duration: 2 } };
   const s = state({ phase: 'TURN_END', combatants: [combatant('a', 0), combatant('b', 1, { statuses })] });
@@ -224,7 +224,7 @@ test('team shielding grants block to living allies other than the source', () =>
   assert.equal(after.combatants[3]!.block, 0, 'dead allies gain nothing');
 });
 
-test("block from an ally's team shield lasts through the enemy turn until the recipient's own turn start", () => {
+test("block from an ally's team shield lasts until the recipient's turn start in the following round", () => {
   let s = state({
     synergySlots: [null, null, null],
     combatants: [combatant('a', 0, { hand: ['shield_team', 'mend'] }), combatant('e', 1, { hand: ['mend'] }), combatant('ally', 0, { hand: ['mend'] })]
@@ -235,7 +235,13 @@ test("block from an ally's team shield lasts through the enemy turn until the re
   assert.equal(s.combatants[2]!.block, 4, 'the shield still covers the ally through the enemy turn');
   next(); // the ally's own turn
   assert.equal(s.activeIndex, 2);
-  assert.equal(s.combatants[2]!.block, 0, "the shield clears at the recipient's turn start");
+  assert.equal(s.combatants[2]!.block, 4, "the shield survives the recipient's turn start");
+  next(); // the round wraps
+  next(); // the enemy's turn
+  assert.equal(s.turnNumber, 2);
+  assert.equal(s.combatants[2]!.block, 4, 'the shield carries into the following round');
+  next(); // the ally's turn in the following round
+  assert.equal(s.combatants[2]!.block, 0, "the shield clears at the recipient's turn start in the following round");
 });
 
 // --- Clamping and lifecycle ---

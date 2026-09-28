@@ -22,7 +22,7 @@ export function createBattleFromSpecs(specs: readonly CombatantSpec[], seed: num
     return {
       id: spec.id, name: spec.name, team: spec.team, controller: spec.controller, classId: spec.classId, alive: true,
       hp: spec.maxHp, maxHp: spec.maxHp, energy: spec.energy, maxEnergy: spec.energy, block: 0, handDraw: spec.handDraw,
-      deck: shuffled.items, hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false
+      deck: shuffled.items, hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0
     };
   });
   const state: BattleState = {

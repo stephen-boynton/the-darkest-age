@@ -441,7 +441,7 @@ test('a seat, its class and a deck flatten into the combatant spec rules consume
 test('rules structures carry the multi-combatant contract', () => {
   const state: BattleState = {
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: [null, null],
-    combatants: [{ id: 'a', name: 'A', team: 0, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false }]
+    combatants: [{ id: 'a', name: 'A', team: 0, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0 }]
   };
   assert.equal(typeof state.rngState, 'number');
   assert.equal(state.winnerTeam, null);

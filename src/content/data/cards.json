@@ -146,5 +146,36 @@
 				"duration": 1
 			}
 		]
+	},
+	{
+		"id": "shield_the_fallen",
+		"name": "Shield the Fallen",
+		"colour": "blue",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"art_family": "Earth_Card",
+		"art_tier": 4,
+		"action": [
+			{
+				"kind": "defendOther",
+				"amount": 8
+			}
+		]
+	},
+	{
+		"id": "aflame",
+		"name": "Aflame",
+		"colour": "red",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"art_family": "Fire_Card",
+		"art_tier": 5,
+		"action": [
+			{
+				"kind": "poison",
+				"amount": 3,
+				"duration": 3
+			}
+		]
 	}
 ]
