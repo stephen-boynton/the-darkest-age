@@ -75,7 +75,7 @@ window.setInterval(() => {
 
 const animator = new EventBatchAnimator({
   clock: { schedule: (fn, delayMs) => window.setTimeout(fn, delayMs), cancel: id => window.clearTimeout(id) },
-  perEventMs: EVENT_MS,
+  eventMs: () => EVENT_MS,
   onEventPlayed: played => screen.showEvent(played),
   onCommit: commit => {
     if (latest && commit.view === latest.view && flow.room) {

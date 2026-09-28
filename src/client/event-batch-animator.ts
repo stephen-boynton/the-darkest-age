@@ -6,7 +6,7 @@
  * damage/effect feedback, and decides when an authoritative update may be
  * committed to the client and its input unlocked.
  *
- * Timing is fixed and injectable (`perEventMs` on an injected clock), so all
+ * Timing is injectable (a per-event hold, `eventMs`, on an injected clock), so all
  * behavior is deterministic in pure tests and the real per-event pacing is a
  * presentation decision, not a rules one.
  */
@@ -42,8 +42,13 @@ export interface PlayedEvent {
 
 export interface EventBatchAnimatorOptions {
   clock: AnimatorClock;
-  /** Fixed per-event playback interval in milliseconds. */
-  perEventMs: number;
+  /**
+   * How long an event holds, in milliseconds, once it starts playing: the gap
+   * before the next event plays (or, for a batch's final event, before the
+   * batch commits). A batch's first event also waits its own hold as the
+   * lead-in before it plays.
+   */
+  eventMs: (event: unknown) => number;
   /** Fires each time one event starts playing; the event object is exposed read-only. */
   onEventPlayed?: (played: PlayedEvent) => void;
   /** Fires exactly once per batch, after its final event has finished playing. */
@@ -58,7 +63,7 @@ interface QueuedBatch {
 
 export class EventBatchAnimator {
   private readonly clock: AnimatorClock;
-  private readonly perEventMs: number;
+  private readonly eventMs: (event: unknown) => number;
   private readonly onEventPlayed?: ((played: PlayedEvent) => void) | undefined;
   private readonly onCommit: (commit: CommittedUpdate) => void;
   private readonly onLockChange?: ((locked: boolean) => void) | undefined;
@@ -71,7 +76,7 @@ export class EventBatchAnimator {
 
   constructor(options: EventBatchAnimatorOptions) {
     this.clock = options.clock;
-    this.perEventMs = options.perEventMs;
+    this.eventMs = options.eventMs;
     this.onEventPlayed = options.onEventPlayed;
     this.onCommit = options.onCommit;
     this.onLockChange = options.onLockChange;
@@ -125,8 +130,11 @@ export class EventBatchAnimator {
   // --- internals ---
 
   private scheduleNextEvent(): void {
-    if (!this.playing) return;
-    this.timerId = this.clock.schedule(() => this.onEventTimer(), this.perEventMs);
+    const playing = this.playing;
+    if (!playing) return;
+    // The playing event's hold, or the first event's hold as the lead-in.
+    const holding = playing.batch.update.events[Math.max(playing.index, 0)];
+    this.timerId = this.clock.schedule(() => this.onEventTimer(), this.eventMs(holding));
   }
 
   private onEventTimer(): void {

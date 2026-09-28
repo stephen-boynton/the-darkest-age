@@ -427,7 +427,7 @@ test('client animator over integrated updates: batches animate before committing
         timers[id - 1] = undefined;
       }
     },
-    perEventMs: 40,
+    eventMs: () => 40,
     onEventPlayed: playedEvent => played.push({ index: playedEvent.index, batchIndex: playedEvent.batchIndex }),
     onCommit: commit => commits.push(commit),
     onLockChange: locked => locks.push(locked)

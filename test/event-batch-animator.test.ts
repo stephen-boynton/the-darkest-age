@@ -49,14 +49,15 @@ interface Harness {
   locks: boolean[];
 }
 
-function makeHarness(perEventMs = 400): Harness {
+/** A fixed hold for every event, or a per-event hold. */
+function makeHarness(eventMs: number | ((event: unknown) => number) = 400): Harness {
   const clock = new FakeClock();
   const played: Harness['played'] = [];
   const commits: Harness['commits'] = [];
   const locks: boolean[] = [];
   const animator = new EventBatchAnimator({
     clock,
-    perEventMs,
+    eventMs: typeof eventMs === 'number' ? () => eventMs : eventMs,
     onEventPlayed: p => played.push(p),
     onCommit: commit => commits.push(commit),
     onLockChange: locked => locks.push(locked)
@@ -83,6 +84,25 @@ test('an update with events queues one batch and plays its events in order with 
   clock.advance(400);
   assert.deepEqual(played.map(p => p.event), events, 'all three play in order');
   assert.deepEqual(played.map(p => p.index), [0, 1, 2]);
+});
+
+test('each event holds for its own duration, so a batch with mixed durations paces each event by its own hold', () => {
+  const holds: Record<string, number> = { CardPlayed: 400, DieRolled: 900, DamageDealt: 400 };
+  const { animator, clock, played, commits } = makeHarness(event => holds[(event as { type: string }).type]!);
+  animator.applyUpdate(update([{ type: 'CardPlayed' }, { type: 'DieRolled' }, { type: 'DamageDealt' }]));
+
+  clock.advance(400);
+  assert.deepEqual(played.map(p => p.index), [0], 'the first event plays after its own hold as the lead-in');
+  clock.advance(400);
+  assert.deepEqual(played.map(p => p.index), [0, 1], 'the 400 ms event held 400 ms before the roll');
+  clock.advance(899);
+  assert.deepEqual(played.map(p => p.index), [0, 1], 'the roll is still holding just before 900 ms');
+  clock.advance(1);
+  assert.deepEqual(played.map(p => p.index), [0, 1, 2], 'the next event plays once the roll has held 900 ms');
+  clock.advance(399);
+  assert.equal(commits.length, 0, "the final event's own hold has not elapsed");
+  clock.advance(1);
+  assert.equal(commits.length, 1, "commit fires as the final event's own hold completes");
 });
 
 test('the authoritative view commits only after the final event finishes playing', () => {
