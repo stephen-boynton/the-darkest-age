@@ -1,6 +1,7 @@
 import { createBattleFromSpecs } from '../rules/battle.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
 import { rowCost } from '../rules/resolve.js';
+import { hitChance } from '../rules/roll.js';
 import { defaultComboScope } from '../rules/types.js';
 import type { BattleEvent, BattleState, CardDefinition, ComboScope, CombatantSpec, Intent, RulesConfig } from '../rules/types.js';
 import { BattleSession } from '../session/battle-session.js';
@@ -40,6 +41,8 @@ export interface MatchupTotals {
   perClass: Record<string, ClassTotals>;
   /** Keyed by card id. */
   perCard: Record<string, CardTotals>;
+  /** Keyed by card id, then by die (`"d6/4+"`); holds only cards that rolled. A card whose die changed between merged runs keeps a row per die. */
+  perCardRolls: Record<string, Record<string, RollTotals>>;
   synergy: SynergyTotals;
   waste: WasteTotals;
 }
@@ -65,6 +68,14 @@ export interface CardTotals {
   playedGames: number;
   /** Of those, the games that team won. */
   playedWins: number;
+}
+export interface RollTotals {
+  rolls: number;
+  hits: number;
+  /** Of the hits, those whose roller's team won the game (draws count as not won). */
+  hitWins: number;
+  /** Of the misses, those whose roller's team won the game. */
+  missWins: number;
 }
 export interface SynergyTotals {
   /** Synergy plays that staged a slot rather than pairing. */
@@ -101,12 +112,30 @@ export interface MatchupReport {
    * rate is correlational only: cards get played more in long games and by the side already ahead.
    */
   perCard: Record<string, { playRate: { action: number; synergy: number }; meanTurnPlayed: number | null; playedWinRate: number | null }>;
+  /**
+   * Keyed by card id, then by die (`"d6/4+"`); only cards that rolled. The stated hit rate is the die's exact odds;
+   * nothing is flagged when it falls outside the interval. The win rates after a hit and after a miss are per roll
+   * and correlational only, like played-win rate; their gap is a rough measure of how much the roll swings games.
+   */
+  perCardRolls: Record<string, Record<string, RollReport>>;
   synergy: SynergyTotals;
   /** The matchup's combo scope, which synergy outcomes depend on. */
   comboScope: ComboScope;
   waste: { energyUnspentPerTurn: number; cardsDiscardedPerTurn: number };
   health: { rejections: number; turnCapHits: number; stalls: number };
   totals: MatchupTotals;
+}
+
+export interface RollReport {
+  rolls: number;
+  hits: number;
+  hitRate: number;
+  statedHitRate: number;
+  /** Wilson 95% interval on the hit rate. */
+  hitRateCI: [number, number];
+  /** Null when there were no hits (or, after a miss, no misses). */
+  winRateAfterHit: number | null;
+  winRateAfterMiss: number | null;
 }
 
 export interface BalanceReport { request: BalanceRequest; matchups: MatchupReport[] }
@@ -234,7 +263,7 @@ function emptyTotals(matchup: BalanceMatchup): MatchupTotals {
   const teams = Object.fromEntries([...new Set(matchup.seats.map(seat => seat.team))].sort((a, b) => a - b).map(team => [team, 0]));
   return {
     games: 0, teamWins: { ...teams }, wipeDraws: 0, turnCapDraws: 0, movedFirst: { ...teams }, firstMoverWins: 0, roundsSum: 0, roundsSquaredSum: 0, rejections: 0, stalls: 0,
-    perClass: {}, perCard: {},
+    perClass: {}, perCard: {}, perCardRolls: {},
     synergy: { staged: 0, combosFired: 0, expired: 0, fallbacksFired: 0, fizzled: 0 },
     waste: { turns: 0, energyUnspent: 0, cardsDiscarded: 0 }
   };
@@ -275,6 +304,7 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
   });
   const alive = combatants.map(combatant => combatant.alive);
   const playedByTeam = new Map<number, Set<string>>();
+  const rolled: Array<{ totals: RollTotals; team: number; success: boolean }> = [];
   let round = initial.turnNumber, active = -1, spent = 0, synergyPlays = 0;
   let previous: BattleEvent | undefined;
   for (const event of record.events) {
@@ -325,6 +355,14 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
       }
       case 'SynergyFizzled': totals.synergy.fizzled++; break;
       case 'ComboFired': totals.synergy.combosFired++; break;
+      case 'DieRolled': {
+        const byDie = (totals.perCardRolls[event.cardId] ??= {});
+        const die = (byDie[dieKey(event.sides, event.hitsOn)] ??= { rolls: 0, hits: 0, hitWins: 0, missWins: 0 });
+        die.rolls++;
+        if (event.success) die.hits++;
+        rolled.push({ totals: die, team: combatants[event.combatantIndex]!.team, success: event.success });
+        break;
+      }
       case 'ActorDied': alive[event.combatantIndex] = false; break;
       case 'BlockGained': case 'BattleEnded': break;
     }
@@ -338,6 +376,16 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
       if (winnerTeam === team) cardTotals(cardId).playedWins++;
     }
   }
+  for (const roll of rolled) {
+    if (roll.team !== winnerTeam) continue;
+    if (roll.success) roll.totals.hitWins++;
+    else roll.totals.missWins++;
+  }
+}
+
+/** The key a die is tallied under: `"d6/4+"` for a d6 hitting on 4+. */
+function dieKey(sides: number, hitsOn: number): string {
+  return `d${sides}/${hitsOn}+`;
 }
 
 /** Adds two trees of counts leaf by leaf; the result's keys are sorted at every level. */
@@ -384,12 +432,34 @@ function deriveMatchup(name: string, comboScope: ComboScope, totals: MatchupTota
       meanTurnPlayed: t.playedAction + t.playedSynergy === 0 ? null : t.turnSum / (t.playedAction + t.playedSynergy),
       playedWinRate: t.playedGames === 0 ? null : t.playedWins / t.playedGames
     }])),
+    perCardRolls: Object.fromEntries(Object.entries(totals.perCardRolls).map(([cardId, byDie]) => [cardId,
+      Object.fromEntries(Object.entries(byDie).map(([die, t]) => [die, deriveRolls(die, t)]))])),
     synergy: { ...totals.synergy },
     comboScope,
     waste: { energyUnspentPerTurn: ratio(totals.waste.energyUnspent, totals.waste.turns), cardsDiscardedPerTurn: ratio(totals.waste.cardsDiscarded, totals.waste.turns) },
     health: { rejections: totals.rejections, turnCapHits: totals.turnCapDraws, stalls: totals.stalls },
     totals: structuredClone(totals)
   };
+}
+
+function deriveRolls(die: string, t: RollTotals): RollReport {
+  const misses = t.rolls - t.hits;
+  return {
+    rolls: t.rolls,
+    hits: t.hits,
+    hitRate: ratio(t.hits, t.rolls),
+    statedHitRate: statedHitRate(die),
+    hitRateCI: wilsonInterval(t.hits, t.rolls),
+    winRateAfterHit: t.hits === 0 ? null : t.hitWins / t.hits,
+    winRateAfterMiss: misses === 0 ? null : t.missWins / misses
+  };
+}
+
+/** The exact odds a die key states: `"d6/4+"` hits 3 faces in 6. */
+function statedHitRate(die: string): number {
+  const match = /^d(\d+)\/(\d+)\+$/.exec(die);
+  if (!match) throw new Error(`Not a die key: ${die}`);
+  return hitChance(Number(match[1]), Number(match[2]));
 }
 
 /** `numerator / denominator`, or 0 when there is nothing to divide by. */

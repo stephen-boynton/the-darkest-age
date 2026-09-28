@@ -190,3 +190,102 @@ test('a battle stuck inside one turn is stopped, recorded as a stall and dropped
   assert.equal(matchup.health.stalls, 2);
   assert.equal(matchup.games, 0);
 });
+
+// --- Roll metrics ---
+
+/**
+ * A gambler, whose only card rolls `sides`/`hitsOn` to deal `hit` damage, against a wall that blocks and never hits.
+ * With a killing hit the gambler wins every game on its first hit; with a feeble one every game is a turn-cap draw.
+ */
+const gambleCatalog = ({ sides = 6, hitsOn = 4, hit = 50 } = {}) => createContentCatalog({
+  ...fixtureContent,
+  cards: [...fixtureContent.cards, { id: 'gamble', name: 'Gamble', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'roll', sides, hitsOn, success: [{ kind: 'damage', amount: hit }] }] }],
+  decks: { ...fixtureContent.decks, gamble: { name: 'Gamble', description: 'All or nothing.', cards: ['gamble', 'gamble', 'gamble'] }, walls: { name: 'Walls', description: 'Only block.', cards: ['defend', 'defend', 'defend'] } },
+  classes: {
+    ...fixtureContent.classes,
+    gambler: { name: 'Gambler', description: 'Trusts the dice.', classType: 'both', maxHp: 30, energy: 2, handDraw: 3, initiativeBonus: 0, defaultDeck: 'gamble' },
+    wall: { name: 'Wall', description: 'Never hits.', classType: 'both', maxHp: 20, energy: 3, handDraw: 3, initiativeBonus: 0, defaultDeck: 'walls' }
+  }
+});
+const gambleRequest = (seeds: { from: number; count: number }, turnCap = 30): BalanceRequest => ({
+  matchups: [{ name: 'gambler vs wall', seats: [{ team: 0, classId: 'gambler', aiProfile: 'rules' }, { team: 1, classId: 'wall', aiProfile: 'rules' }] }],
+  seeds, turnCap
+});
+
+test('rolls fold per card and die, and each roll counts toward the win rate after its outcome when its team won', () => {
+  const matchup = runBalance(gambleRequest({ from: 0, count: 5 }), { catalog: gambleCatalog() }).matchups[0]!;
+  assert.equal(matchup.teamWins[0], 10, 'a killing hit wins every game');
+  assert.deepEqual(Object.keys(matchup.totals.perCardRolls), ['gamble'], 'only cards that rolled appear');
+  const die = matchup.totals.perCardRolls.gamble!['d6/4+']!;
+  assert.equal(die.rolls, matchup.totals.perCard.gamble!.playedAction, 'every play rolls once');
+  assert.equal(die.hits, 10, 'the first hit of each game kills');
+  assert.deepEqual(die, { rolls: die.rolls, hits: 10, hitWins: 10, missWins: die.rolls - 10 });
+});
+
+test('rolls in a drawn game count toward neither win rate', () => {
+  const matchup = runBalance(gambleRequest({ from: 0, count: 3 }, 8), { catalog: gambleCatalog({ hit: 1 }) }).matchups[0]!;
+  assert.equal(matchup.draws.turnCap, 6);
+  const die = matchup.totals.perCardRolls.gamble!['d6/4+']!;
+  assert.ok(die.rolls > 0 && die.hits > 0 && die.hits < die.rolls);
+  assert.equal(die.hitWins, 0);
+  assert.equal(die.missWins, 0);
+});
+
+test('a matchup that makes no rolls has no roll totals', () => {
+  const matchup = runBalance(duel({ from: 0, count: 2 }), { catalog: fixtureCatalog }).matchups[0]!;
+  assert.deepEqual(matchup.totals.perCardRolls, {});
+  assert.deepEqual(matchup.perCardRolls, {});
+});
+
+test('the report gives each card and die its hit rate against the stated odds, a Wilson interval and the win rate after each outcome', () => {
+  const won = runBalance(gambleRequest({ from: 0, count: 5 }), { catalog: gambleCatalog({ sides: 20, hitsOn: 15 }) }).matchups[0]!;
+  const totals = won.totals.perCardRolls.gamble!['d20/15+']!;
+  assert.deepEqual(won.perCardRolls.gamble!['d20/15+'], {
+    rolls: totals.rolls, hits: 10,
+    hitRate: 10 / totals.rolls,
+    statedHitRate: 0.3,
+    hitRateCI: wilsonInterval(10, totals.rolls),
+    winRateAfterHit: 1,
+    winRateAfterMiss: 1
+  });
+  const drawn = runBalance(gambleRequest({ from: 0, count: 3 }, 8), { catalog: gambleCatalog({ hit: 1 }) }).matchups[0]!;
+  const die = drawn.perCardRolls.gamble!['d6/4+']!;
+  assert.equal(die.statedHitRate, 0.5);
+  assert.equal(die.winRateAfterHit, 0, 'draws count as not won');
+  assert.equal(die.winRateAfterMiss, 0);
+});
+
+test('roll totals merge exactly across seed ranges', () => {
+  const catalog = gambleCatalog({ hit: 12 });
+  const whole = runBalance(gambleRequest({ from: 20, count: 7 }), { catalog });
+  const merged = mergeBalanceReports([runBalance(gambleRequest({ from: 20, count: 4 }), { catalog }), runBalance(gambleRequest({ from: 24, count: 3 }), { catalog })]);
+  assert.ok(whole.matchups[0]!.totals.perCardRolls.gamble!['d6/4+']!.rolls > 0);
+  assert.deepEqual(merged, whole);
+});
+
+test('a card whose die changed between merged runs shows as two die rows, never blended', () => {
+  const d6 = runBalance(gambleRequest({ from: 0, count: 3 }), { catalog: gambleCatalog() });
+  const d10 = runBalance(gambleRequest({ from: 3, count: 3 }), { catalog: gambleCatalog({ sides: 10, hitsOn: 8 }) });
+  const merged = mergeBalanceReports([d10, d6]).matchups[0]!;
+  assert.deepEqual(merged.totals.perCardRolls.gamble, {
+    'd10/8+': d10.matchups[0]!.totals.perCardRolls.gamble!['d10/8+'],
+    'd6/4+': d6.matchups[0]!.totals.perCardRolls.gamble!['d6/4+']
+  });
+  assert.deepEqual(merged.perCardRolls.gamble!['d10/8+'], d10.matchups[0]!.perCardRolls.gamble!['d10/8+']);
+  assert.equal(merged.perCardRolls.gamble!['d10/8+']!.statedHitRate, 0.3);
+  assert.equal(merged.perCardRolls.gamble!['d6/4+']!.statedHitRate, 0.5);
+});
+
+test('the summary gains a Rolls table after the card table only when the matchup made rolls', () => {
+  const report = runBalance(gambleRequest({ from: 0, count: 5 }), { catalog: gambleCatalog({ sides: 20, hitsOn: 15 }) });
+  const rolls = report.matchups[0]!.perCardRolls.gamble!['d20/15+']!;
+  const summary = balanceSummaryMarkdown(report);
+  const header = '| Card | Die | Rolls | Hit rate | Stated | 95% CI | Win rate after hit | Win rate after miss |';
+  assert.ok(summary.indexOf(header) > summary.indexOf('| Card | Action plays / draw'), 'after the card table');
+  assert.match(summary, /correlational/i);
+  const [lo, hi] = rolls.hitRateCI;
+  assert.ok(summary.includes(
+    `| gamble | d20, 15+ | ${rolls.rolls} | ${(rolls.hitRate * 100).toFixed(1)}% | 30.0% | ${(lo * 100).toFixed(1)}–${(hi * 100).toFixed(1)}% | 100.0% | 100.0% |`
+  ), summary);
+  assert.doesNotMatch(balanceSummaryMarkdown(runBalance(duel({ from: 0, count: 2 }), { catalog: fixtureCatalog })), /Rolls|Die/);
+});

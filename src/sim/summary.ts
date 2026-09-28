@@ -2,6 +2,7 @@ import type { BalanceReport, MatchupReport } from './balance.js';
 
 const percent = (value: number): string => `${(value * 100).toFixed(1)}%`;
 const range = ([lo, hi]: readonly [number, number]): string => `${(lo * 100).toFixed(1)}–${(hi * 100).toFixed(1)}%`;
+const optionalPercent = (value: number | null): string => value === null ? '–' : percent(value);
 const fixed = (value: number | null, digits = 2): string => value === null ? '–' : value.toFixed(digits);
 
 /** A readable Markdown summary of a balance report; the JSON report stays the machine-readable record. */
@@ -46,7 +47,25 @@ function matchupSection(matchup: MatchupReport): string[] {
   for (const [cardId, perCard] of Object.entries(matchup.perCard)) {
     lines.push(`| ${cardId} | ${fixed(perCard.playRate.action)} | ${fixed(perCard.playRate.synergy)} | ${fixed(perCard.meanTurnPlayed, 1)} | ${perCard.playedWinRate === null ? '–' : percent(perCard.playedWinRate)} |`);
   }
+  lines.push(...rollsTable(matchup));
   return lines;
+}
+
+/** The Rolls table, one row per card and die; left out when the matchup made no rolls. */
+function rollsTable(matchup: MatchupReport): string[] {
+  const rows = Object.entries(matchup.perCardRolls).flatMap(([cardId, byDie]) => Object.entries(byDie).map(([die, rolls]) =>
+    `| ${cardId} | ${die.replace('/', ', ')} | ${rolls.rolls} | ${percent(rolls.hitRate)} | ${percent(rolls.statedHitRate)} | ${range(rolls.hitRateCI)} | ${optionalPercent(rolls.winRateAfterHit)} | ${optionalPercent(rolls.winRateAfterMiss)} |`));
+  if (rows.length === 0) return [];
+  return [
+    '',
+    '### Rolls',
+    '',
+    'Win rates after a hit and after a miss are per roll and correlational only, like played-win rate: the gap is a rough measure of how much the roll swings games.',
+    '',
+    '| Card | Die | Rolls | Hit rate | Stated | 95% CI | Win rate after hit | Win rate after miss |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...rows
+  ];
 }
 
 /** The per-class table; the HP loss column shows only when some class took HP loss. */
