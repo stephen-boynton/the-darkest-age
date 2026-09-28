@@ -234,6 +234,25 @@ test('a malformed damageAll effect fails with an error naming the card', () => {
   assert.throws(() => validateContent(action), /attack/i);
 });
 
+test('an action may carry HP loss, alone or beside other effects', () => {
+  const content = validContent();
+  content.cards[0]!.action = [{ kind: 'loseHp', amount: 2 }, { kind: 'draw', amount: 3 }];
+  assert.deepEqual(validateContent(content).cards[0]!.action, [{ kind: 'loseHp', amount: 2 }, { kind: 'draw', amount: 3 }]);
+});
+
+test('HP loss with an amount that is not an integer of at least 1, or with a duration, fails naming the card', () => {
+  for (const effect of [{ kind: 'loseHp' }, { kind: 'loseHp', amount: 0 }, { kind: 'loseHp', amount: -2 }, { kind: 'loseHp', amount: 1.5 }, { kind: 'loseHp', amount: 2, duration: 1 }]) {
+    const content = validContent();
+    content.cards[0]!.action = [effect];
+    assert.throws(() => validateContent(content), /attack.*loseHp|attack.*amount/i, JSON.stringify(effect));
+  }
+});
+
+test('HP loss in a synergy combo effect or fallback fails, pointing at the action list', () => {
+  assert.throws(() => validateContent(withSynergyCard({ effect: { kind: 'loseHp', amount: 2 }, expiresAfterTurn: 1 })), /fireball.*loseHp.*only.*action/i);
+  assert.throws(() => validateContent(withSynergyCard({ fallback: [{ kind: 'loseHp', amount: 2 }], effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), /fireball.*loseHp.*only.*action/i);
+});
+
 test('a card with both action and synergy fails with an error naming the card', () => {
   const both = withSynergyCard({ effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }, { action: [{ kind: 'damage', amount: 6 }] });
   assert.throws(() => validateContent(both), /fireball.*both action and synergy/i);

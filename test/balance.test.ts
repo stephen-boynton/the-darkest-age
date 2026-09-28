@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeBalanceReports, runBalance, wilsonInterval, type BalanceRequest } from '../src/sim/index.js';
+import { balanceSummaryMarkdown, mergeBalanceReports, runBalance, wilsonInterval, type BalanceRequest } from '../src/sim/index.js';
 import { createContentCatalog, loadContentCatalog } from '../src/content/catalog.js';
 import { fixtureCatalog, fixtureContent } from './content-fixture.js';
 
@@ -132,6 +132,46 @@ test('two decks that differ by one card compare on the same seeds', () => {
   assert.ok(swap.totals.perCard.ember!.drawn < base.totals.perCard.ember!.drawn, 'one seat no longer draws ember');
   assert.ok(swap.totals.perCard.fire_strike!.drawn > base.totals.perCard.fire_strike!.drawn, 'and draws a second fire_strike');
   assert.ok(swap.perCard.fire_strike!.playRate.action > 0);
+});
+
+/** A bleeder, whose only card deals 3 then costs it 1 HP, against a wall that blocks every hit: only the bleeder takes HP loss. */
+const bleedRun = () => {
+  const catalog = createContentCatalog({
+    ...fixtureContent,
+    cards: [...fixtureContent.cards, { id: 'bleed', name: 'Bleed', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 3 }, { kind: 'loseHp', amount: 1 }] }],
+    decks: { ...fixtureContent.decks, bleed: { name: 'Bleed', description: 'Hurts itself to hit.', cards: ['bleed', 'bleed', 'bleed'] }, walls: { name: 'Walls', description: 'Only block.', cards: ['defend', 'defend', 'defend'] } },
+    classes: {
+      ...fixtureContent.classes,
+      bleeder: { name: 'Bleeder', description: 'Pays in blood.', classType: 'both', maxHp: 30, energy: 2, handDraw: 3, initiativeBonus: 0, defaultDeck: 'bleed' },
+      wall: { name: 'Wall', description: 'Never hits.', classType: 'both', maxHp: 20, energy: 3, handDraw: 3, initiativeBonus: 0, defaultDeck: 'walls' }
+    }
+  });
+  return runBalance({
+    matchups: [{ name: 'bleeder vs wall', seats: [{ team: 0, classId: 'bleeder', aiProfile: 'rules' }, { team: 1, classId: 'wall', aiProfile: 'rules' }] }],
+    seeds: { from: 0, count: 3 }, turnCap: 20
+  }, { catalog });
+};
+
+test('HP loss is counted as HP loss taken, never as damage dealt or poison', () => {
+  const matchup = bleedRun().matchups[0]!;
+  const plays = matchup.totals.perCard.bleed!.playedAction;
+  assert.ok(plays > 0, 'the bleeder plays bleed');
+  const bleeder = matchup.totals.perClass.bleeder!;
+  assert.equal(bleeder.hpLoss, plays, 'each bleed costs 1 HP');
+  assert.equal(bleeder.damage, 3 * plays, 'only the card damage counts as dealt');
+  assert.equal(bleeder.poison, 0);
+  assert.equal(matchup.totals.perClass.wall!.hpLoss, 0);
+  assert.equal(matchup.perClass.bleeder!.hpLossPerRound, bleeder.hpLoss / bleeder.seatRounds);
+});
+
+test('the class table gains an HP loss column only when some class took HP loss', () => {
+  const withLoss = balanceSummaryMarkdown(bleedRun());
+  assert.match(withLoss, /\| Class \| Damage dealt \/ round \| Block absorbed \/ round \| Poison taken \/ round \| HP loss taken \/ round \|/);
+  assert.match(withLoss, /\| bleeder \| [\d.]+ \| [\d.]+ \| 0\.00 \| [1-9][\d.]* \|/);
+  assert.match(withLoss, /\| wall \| [\d.]+ \| [\d.]+ \| 0\.00 \| 0\.00 \|/);
+  const without = balanceSummaryMarkdown(runBalance(duel({ from: 0, count: 2 }), { catalog: fixtureCatalog }));
+  assert.doesNotMatch(without, /HP loss/);
+  assert.match(without, /\| Class \| Damage dealt \/ round \| Block absorbed \/ round \| Poison taken \/ round \|\n/);
 });
 
 test('a battle stuck inside one turn is stopped, recorded as a stall and dropped, rather than hanging the run', () => {

@@ -34,12 +34,8 @@ function matchupSection(matchup: MatchupReport): string[] {
     '',
     'Poison is counted against the class that took it: events do not record who applied it. In a 1v1, one class\'s poison taken is the other\'s poison dealt.',
     '',
-    '| Class | Damage dealt / round | Block absorbed / round | Poison taken / round |',
-    '| --- | --- | --- | --- |'
+    ...classTable(matchup)
   );
-  for (const [classId, perClass] of Object.entries(matchup.perClass)) {
-    lines.push(`| ${classId} | ${fixed(perClass.damagePerRound)} | ${fixed(perClass.blockAbsorbedPerRound)} | ${fixed(perClass.poisonPerRound)} |`);
-  }
   lines.push(
     '',
     'Played-win rate is correlational only: cards are played more in long games and by the side already ahead. Compare decks that differ by one card on the same seeds to measure a card.',
@@ -49,6 +45,19 @@ function matchupSection(matchup: MatchupReport): string[] {
   );
   for (const [cardId, perCard] of Object.entries(matchup.perCard)) {
     lines.push(`| ${cardId} | ${fixed(perCard.playRate.action)} | ${fixed(perCard.playRate.synergy)} | ${fixed(perCard.meanTurnPlayed, 1)} | ${perCard.playedWinRate === null ? '–' : percent(perCard.playedWinRate)} |`);
+  }
+  return lines;
+}
+
+/** The per-class table; the HP loss column shows only when some class took HP loss. */
+function classTable(matchup: MatchupReport): string[] {
+  const hpLoss = Object.values(matchup.totals.perClass).some(totals => totals.hpLoss > 0);
+  const lines = [
+    `| Class | Damage dealt / round | Block absorbed / round | Poison taken / round |${hpLoss ? ' HP loss taken / round |' : ''}`,
+    `| --- | --- | --- | --- |${hpLoss ? ' --- |' : ''}`
+  ];
+  for (const [classId, perClass] of Object.entries(matchup.perClass)) {
+    lines.push(`| ${classId} | ${fixed(perClass.damagePerRound)} | ${fixed(perClass.blockAbsorbedPerRound)} | ${fixed(perClass.poisonPerRound)} |${hpLoss ? ` ${fixed(perClass.hpLossPerRound)} |` : ''}`);
   }
   return lines;
 }

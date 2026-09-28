@@ -360,7 +360,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 				stage.renderPanels(panels);
 			}
 		}
-		for (const effect of computeVisualEffects(played, current?.model.panels ?? [])) {
+		for (const effect of computeVisualEffects(played, current?.model.panels ?? [], current?.view.combatants.map(combatant => combatant.name) ?? [])) {
 			if (effect.kind === 'log') {
 				eventLogLines = [...eventLogLines, effect.text].slice(-EVENT_LOG_LIMIT);
 				stage.renderEventLog(eventLogLines);

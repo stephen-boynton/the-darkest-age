@@ -40,7 +40,7 @@ export interface ContentCatalog {
   addedEnemyAiProfile?: string;
 }
 
-const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll']);
+const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll', 'loseHp']);
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -51,21 +51,31 @@ function requireNumber(value: unknown, what: string): number {
   return value;
 }
 
-function validateEffect(effect: RawEffect, cardId: string): void {
+/** Where an effect list sits on a card: its action, or a synergy combo effect or fallback. */
+type EffectPlacement = 'action' | 'effect' | 'fallback';
+
+function validateEffect(effect: RawEffect, cardId: string, placement: EffectPlacement): void {
   if (!isObject(effect) || typeof effect.kind !== 'string' || !EFFECT_KINDS.has(effect.kind)) {
     throw new Error(`Card ${cardId} has an invalid effect kind: ${isObject(effect) ? String(effect.kind) : 'non-object'}`);
+  }
+  if (effect.kind === 'loseHp' && placement !== 'action') {
+    throw new Error(`Card ${cardId} has loseHp in its synergy ${placement}; HP loss may appear only in an action list`);
   }
   const amount = requireNumber(effect.amount, `${cardId} effect amount`);
   if (amount < 0) throw new Error(`Card ${cardId} has a negative effect amount`);
   if (effect.kind === 'damageAll' && amount === 0) throw new Error(`Card ${cardId} has a damageAll effect with no amount`);
+  if (effect.kind === 'loseHp') {
+    if (amount < 1) throw new Error(`Card ${cardId} has a loseHp effect whose amount is not at least 1`);
+    if (Object.hasOwn(effect, 'duration')) throw new Error(`Card ${cardId} has a loseHp effect with a duration; HP loss is immediate`);
+  }
   if (effect.kind === 'poison' || effect.kind === 'strength' || effect.kind === 'frail') {
     if (requireNumber(effect.duration, `${cardId} effect duration`) < 0) throw new Error(`Card ${cardId} has a negative effect duration`);
   }
 }
 
-function validateEffects(effects: unknown, cardId: string, what: string): Effect[] {
-  if (!Array.isArray(effects)) throw new Error(`Card ${cardId} ${what} is not a list of effects`);
-  return effects.map(effect => { validateEffect(effect as RawEffect, cardId); return effect as Effect; });
+function validateEffects(effects: unknown, cardId: string, placement: 'action' | 'fallback'): Effect[] {
+  if (!Array.isArray(effects)) throw new Error(`Card ${cardId} ${placement} is not a list of effects`);
+  return effects.map(effect => { validateEffect(effect as RawEffect, cardId, placement); return effect as Effect; });
 }
 
 /** The fields each staging condition type takes besides `type`. */
@@ -96,7 +106,7 @@ function validateSynergy(synergy: NonNullable<RawCard['synergy']>, cardId: strin
     conditions = synergy.conditions.map(condition => validateCondition(condition, cardId));
   }
   const fallback = synergy.fallback === undefined ? undefined : validateEffects(synergy.fallback, cardId, 'fallback');
-  validateEffect(synergy.effect, cardId);
+  validateEffect(synergy.effect, cardId, 'effect');
   const expires = requireNumber(synergy.expiresAfterTurn, `Card ${cardId} expiresAfterTurn`);
   if (expires < 0) throw new Error(`Card ${cardId} has a negative expiresAfterTurn`);
   return {

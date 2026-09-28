@@ -331,6 +331,7 @@ function describeEffect(effect: Effect): string {
 		case 'shieldTeam': return `shield team ${effect.amount}`;
 		case 'defendOther': return `block an ally ${effect.amount}`;
 		case 'damageAll': return `deal ${effect.amount} to all enemies`;
+		case 'loseHp': return `Lose ${effect.amount} HP`;
 	}
 }
 
@@ -523,10 +524,12 @@ export type FloatEffect = Extract<VisualEffectRequest, { kind: 'float' }>;
  * entry, then a float when the event carries an amount and its target — by
  * `targetIndex`, else by `targetId` — has a panel. Damage floats `-amount`,
  * the HP lost (the rules already net it of block), or 'blocked' when block
- * absorbed the whole hit; any other amount floats `+amount`.
+ * absorbed the whole hit; any other amount floats `+amount`. HP loss floats
+ * like damage, on its own player's panel. `names` are the combatant names by
+ * seat index, for log lines that name who acted.
  */
-export function computeVisualEffects(played: PlayedEvent, panels: readonly CombatantPanel[]): VisualEffectRequest[] {
-	const effects: VisualEffectRequest[] = [{ kind: 'log', text: `#${played.batchIndex}.${played.index} ${describeEvent(played.event)}` }];
+export function computeVisualEffects(played: PlayedEvent, panels: readonly CombatantPanel[], names: readonly string[] = []): VisualEffectRequest[] {
+	const effects: VisualEffectRequest[] = [{ kind: 'log', text: `#${played.batchIndex}.${played.index} ${describeEvent(played.event, names)}` }];
 	const event = played.event as { type?: string; targetIndex?: number; amount?: number; blocked?: number; targetId?: string } | null;
 	if (!event || typeof event !== 'object' || typeof event.amount !== 'number') return effects;
 	const panel = typeof event.targetIndex === 'number'
@@ -543,9 +546,13 @@ export function computeVisualEffects(played: PlayedEvent, panels: readonly Comba
 	return effects;
 }
 
-function describeEvent(event: unknown): string {
-	const e = event as { type?: string; amount?: number; cardIds?: unknown } | null;
+/** One log line for a played event; `names` are the combatant names by seat index. */
+function describeEvent(event: unknown, names: readonly string[]): string {
+	const e = event as { type?: string; amount?: number; cardIds?: unknown; cause?: unknown; targetIndex?: unknown } | null;
 	if (!e || typeof e !== 'object') return String(event);
 	if (e.type === 'HandDiscarded' && Array.isArray(e.cardIds)) return `HandDiscarded (${e.cardIds.length})`;
+	if (e.type === 'DamageDealt' && e.cause === 'hpLoss' && typeof e.targetIndex === 'number' && typeof e.amount === 'number') {
+		return `${names[e.targetIndex] ?? `Combatant ${e.targetIndex}`} loses ${e.amount} HP`;
+	}
 	return typeof e.amount === 'number' ? `${e.type} (${e.amount})` : String(e.type ?? event);
 }

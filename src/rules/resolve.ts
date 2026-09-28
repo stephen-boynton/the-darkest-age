@@ -1,5 +1,5 @@
 import { clonePlain } from './clone.js';
-import { checkBattleCompletion, die } from './defeat.js';
+import { battleDecided, checkBattleCompletion, die } from './defeat.js';
 import { shuffle } from './rng.js';
 import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, runStatusHooks, type StatusBehaviours } from './statuses.js';
 import { defaultComboScope } from './types.js';
@@ -47,6 +47,8 @@ export function resolve(state: BattleState, intent: Intent | null, cards: Readon
   if (intent.row === 'action') applyEffects(draft, actor, card.action!, intent.targetIndex, behaviours, events);
   fizzleBrokenCombos(draft, comboScope, events);
   checkBattleCompletion(draft, events);
+  // A player whose own card killed them has no more turn: the next automatic step passes it on.
+  if (!actor.alive && draft.phase === 'MAIN') draft.phase = 'TURN_END';
   return { state: draft, events };
 }
 
@@ -356,6 +358,14 @@ function dealDamage(state: BattleState, source: Combatant, target: Combatant, am
   if (target.hp <= 0) die(state, target, events);
 }
 
+/** HP loss: the source loses `amount` HP straight off, skipping block and every status; it can kill them. */
+function loseHp(state: BattleState, source: Combatant, amount: number, events: BattleEvent[]): void {
+  source.hp -= amount;
+  const index = state.combatants.indexOf(source);
+  events.push({ type: 'DamageDealt', sourceIndex: index, targetIndex: index, amount, blocked: 0, cause: 'hpLoss' });
+  if (source.hp <= 0) die(state, source, events);
+}
+
 /** Stacks a status onto a combatant, clamping the total amount at ±99. */
 function applyStatus(target: Combatant, kind: 'poison' | 'strength' | 'frail', amount: number, duration: number): void {
   const existing = target.statuses[kind];
@@ -363,58 +373,70 @@ function applyStatus(target: Combatant, kind: 'poison' | 'strength' | 'frail', a
   target.statuses[kind] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration) };
 }
 
+/**
+ * Resolves effects from `actor` in list order. Two stop rules end the list early: once the battle is decided
+ * (one team or none left alive), and once the actor is dead, the remaining effects never fire.
+ */
 function applyEffects(state: BattleState, actor: Combatant, effects: readonly Effect[], targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[]): void {
   for (const effect of effects) {
-    switch (effect.kind) {
-      case 'damage': {
-        const target = resolveEnemyTarget(state, actor, targetIndex);
-        if (!target) break;
-        dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, behaviours), events);
-        break;
-      }
-      case 'damageAll':
-        for (const target of livingEnemies(state, actor)) {
-          dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, behaviours), events);
-        }
-        break;
-      case 'defend': {
-        const gain = blockGain(actor, effect.amount, behaviours);
-        actor.block += gain;
-        actor.defended = true;
-        events.push({ type: 'BlockGained', targetId: actor.id, amount: gain });
-        break;
-      }
-      case 'defendOther': {
-        // Unlike defend, this never marks the actor as having defended.
-        const target = resolveAllyTarget(state, actor, targetIndex);
-        if (!target) break;
-        const gain = blockGain(actor, effect.amount, behaviours);
-        target.block += gain;
-        events.push({ type: 'BlockGained', targetId: target.id, amount: gain });
-        break;
-      }
-      case 'heal':
-        actor.hp = Math.min(actor.maxHp, actor.hp + effect.amount);
-        break;
-      case 'draw':
-        drawCards(state, actor, effect.amount, events);
-        break;
-      case 'poison':
-      case 'strength':
-      case 'frail': {
-        // Poison targets enemies (defaulting to the first living enemy); self-buffs land on the actor.
-        const target = effect.kind === 'poison' ? resolveEnemyTarget(state, actor, targetIndex) : actor;
-        if (!target) break;
-        applyStatus(target, effect.kind, effect.amount, effect.duration);
-        break;
-      }
-      case 'shieldTeam':
-        for (const ally of livingAllies(state, actor)) {
-          ally.block += effect.amount;
-          events.push({ type: 'BlockGained', targetId: ally.id, amount: effect.amount });
-        }
-        break;
+    applyEffect(state, actor, effect, targetIndex, behaviours, events);
+    if (battleDecided(state) || !actor.alive) return;
+  }
+}
+
+function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[]): void {
+  switch (effect.kind) {
+    case 'damage': {
+      const target = resolveEnemyTarget(state, actor, targetIndex);
+      if (!target) break;
+      dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, behaviours), events);
+      break;
     }
+    case 'damageAll':
+      for (const target of livingEnemies(state, actor)) {
+        dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, behaviours), events);
+      }
+      break;
+    case 'defend': {
+      const gain = blockGain(actor, effect.amount, behaviours);
+      actor.block += gain;
+      actor.defended = true;
+      events.push({ type: 'BlockGained', targetId: actor.id, amount: gain });
+      break;
+    }
+    case 'defendOther': {
+      // Unlike defend, this never marks the actor as having defended.
+      const target = resolveAllyTarget(state, actor, targetIndex);
+      if (!target) break;
+      const gain = blockGain(actor, effect.amount, behaviours);
+      target.block += gain;
+      events.push({ type: 'BlockGained', targetId: target.id, amount: gain });
+      break;
+    }
+    case 'heal':
+      actor.hp = Math.min(actor.maxHp, actor.hp + effect.amount);
+      break;
+    case 'draw':
+      drawCards(state, actor, effect.amount, events);
+      break;
+    case 'poison':
+    case 'strength':
+    case 'frail': {
+      // Poison targets enemies (defaulting to the first living enemy); self-buffs land on the actor.
+      const target = effect.kind === 'poison' ? resolveEnemyTarget(state, actor, targetIndex) : actor;
+      if (!target) break;
+      applyStatus(target, effect.kind, effect.amount, effect.duration);
+      break;
+    }
+    case 'shieldTeam':
+      for (const ally of livingAllies(state, actor)) {
+        ally.block += effect.amount;
+        events.push({ type: 'BlockGained', targetId: ally.id, amount: effect.amount });
+      }
+      break;
+    case 'loseHp':
+      loseHp(state, actor, effect.amount, events);
+      break;
   }
 }
 

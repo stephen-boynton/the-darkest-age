@@ -317,6 +317,11 @@ test('effect summaries describe damage to all enemies', () => {
 	assert.equal(describeEffects(sweep), 'deal 8 to all enemies');
 });
 
+test('effect summaries read HP loss as Lose N HP, in list order', () => {
+	const bloodPrice = { id: 'blood_price', name: 'Blood Price', colour: 'red', actionCost: 0, synergyCost: 0, action: [{ kind: 'loseHp', amount: 2 }, { kind: 'draw', amount: 3 }] } as CardDefinition;
+	assert.equal(describeEffects(bloodPrice), 'Lose 2 HP, draw 3');
+});
+
 test('a Synergy card\'s summary reads condition, then fallback, then combo', () => {
 	const synergyCard = (synergy: NonNullable<CardDefinition['synergy']>): CardDefinition =>
 		({ id: 'x', name: 'X', colour: 'red', actionCost: 1, synergyCost: 1, synergy });
@@ -562,7 +567,7 @@ test('end turn is unavailable once the battle is over', () => {
 // --- event feedback ---
 
 function effectsFor(event: unknown, view: BattleView = makeView(0)): VisualEffectRequest[] {
-	return computeVisualEffects({ event, index: 1, batchIndex: 3 }, computeCombatantPanels(view, 0, classes));
+	return computeVisualEffects({ event, index: 1, batchIndex: 3 }, computeCombatantPanels(view, 0, classes), view.combatants.map(c => c.name));
 }
 
 const heroTarget = { index: 0, region: { kind: 'own-cluster', slot: 0 } } as const;
@@ -596,6 +601,18 @@ test('damage fully absorbed by block, with no HP lost, floats as blocked', () =>
 
 test('damage that neither hurt nor hit block floats nothing', () => {
 	assert.equal(effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 0, blocked: 0, cause: 'damage' }).length, 1);
+});
+
+test('HP loss logs who lost it and floats the loss on the player\'s own panel', () => {
+	assert.deepEqual(effectsFor({ type: 'DamageDealt', sourceIndex: 0, targetIndex: 0, amount: 3, blocked: 0, cause: 'hpLoss' }), [
+		{ kind: 'log', text: '#3.1 Hero loses 3 HP' },
+		{ kind: 'float', tone: 'damage', text: '-3', target: heroTarget }
+	]);
+});
+
+test('HP loss by a combatant with no name to hand logs them by seat', () => {
+	const effects = computeVisualEffects({ event: { type: 'DamageDealt', sourceIndex: 4, targetIndex: 4, amount: 2, blocked: 0, cause: 'hpLoss' }, index: 1, batchIndex: 3 }, [], []);
+	assert.deepEqual(effects, [{ kind: 'log', text: '#3.1 Combatant 4 loses 2 HP' }]);
 });
 
 test('other amount events float a positive effect, addressing the target by id when no index is given', () => {

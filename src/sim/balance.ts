@@ -50,6 +50,8 @@ export interface ClassTotals {
   blockAbsorbed: number;
   /** Poison damage its seats took. */
   poison: number;
+  /** HP loss its seats' own cards cost them; never counted as damage dealt or poison. */
+  hpLoss: number;
   /** Rounds summed over its seats: the per-round denominator. */
   seatRounds: number;
 }
@@ -92,8 +94,8 @@ export interface MatchupReport {
   /** The share of decisive games won by the team that acted first; null when no game was decisive. */
   firstMoverWinRate: number | null;
   rounds: { mean: number; sd: number };
-  /** Keyed by class id. Damage dealt counts hp lost plus blocked; block absorbed and poison are what the class's seats took. */
-  perClass: Record<string, { damagePerRound: number; blockAbsorbedPerRound: number; poisonPerRound: number }>;
+  /** Keyed by class id. Damage dealt counts hp lost plus blocked; block absorbed, poison and HP loss are what the class's seats took. */
+  perClass: Record<string, { damagePerRound: number; blockAbsorbedPerRound: number; poisonPerRound: number; hpLossPerRound: number }>;
   /**
    * Keyed by card id. Play rate is plays in that row per draw; the mean turn is the round number of its plays. Played-win
    * rate is correlational only: cards get played more in long games and by the side already ahead.
@@ -264,7 +266,7 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
   const { initial } = record;
   const combatants = initial.combatants;
   const classTotals = (index: number): ClassTotals =>
-    (totals.perClass[combatants[index]!.classId] ??= { damage: 0, blockAbsorbed: 0, poison: 0, seatRounds: 0 });
+    (totals.perClass[combatants[index]!.classId] ??= { damage: 0, blockAbsorbed: 0, poison: 0, hpLoss: 0, seatRounds: 0 });
   const cardTotals = (cardId: string): CardTotals =>
     (totals.perCard[cardId] ??= { drawn: 0, playedAction: 0, playedSynergy: 0, turnSum: 0, playedGames: 0, playedWins: 0 });
   combatants.forEach((combatant, index) => {
@@ -310,7 +312,7 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
             break;
           case 'poison': classTotals(event.targetIndex).poison += event.amount; break;
           // HP loss is self-inflicted and never counts as damage dealt.
-          case 'hpLoss': break;
+          case 'hpLoss': classTotals(event.targetIndex).hpLoss += event.amount; break;
         }
         break;
       case 'SynergyExpired': {
@@ -374,7 +376,8 @@ function deriveMatchup(name: string, comboScope: ComboScope, totals: MatchupTota
     firstMoverWinRate: decisive === 0 ? null : totals.firstMoverWins / decisive,
     rounds: { mean, sd: Math.sqrt(variance) },
     perClass: Object.fromEntries(Object.entries(totals.perClass).map(([classId, t]) => [classId, {
-      damagePerRound: ratio(t.damage, t.seatRounds), blockAbsorbedPerRound: ratio(t.blockAbsorbed, t.seatRounds), poisonPerRound: ratio(t.poison, t.seatRounds)
+      damagePerRound: ratio(t.damage, t.seatRounds), blockAbsorbedPerRound: ratio(t.blockAbsorbed, t.seatRounds), poisonPerRound: ratio(t.poison, t.seatRounds),
+      hpLossPerRound: ratio(t.hpLoss, t.seatRounds)
     }])),
     perCard: Object.fromEntries(Object.entries(totals.perCard).map(([cardId, t]) => [cardId, {
       playRate: { action: ratio(t.playedAction, t.drawn), synergy: ratio(t.playedSynergy, t.drawn) },

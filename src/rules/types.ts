@@ -29,7 +29,9 @@ export type Effect =
   /** Grants block, scaled by the source's statuses, to one chosen living ally other than the source. */
   | { kind: 'defendOther'; amount: number }
   /** Damages every living enemy of the source, snapshotted before the first hit. */
-  | { kind: 'damageAll'; amount: number };
+  | { kind: 'damageAll'; amount: number }
+  /** HP loss: the source loses `amount` HP directly, skipping block and every status. Action lists only. */
+  | { kind: 'loseHp'; amount: number };
 /** A predicate on the staging combatant, checked at play time; a card's conditions must all hold to stage it. */
 export type StagingCondition =
   /** Holds when hp < threshold × maxHp; threshold is a fraction of max HP in (0, 1]. */
