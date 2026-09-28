@@ -79,7 +79,7 @@ test('playing an action card spends energy, leaves the hand, and lands in discar
   assert.equal(result.state.combatants[1]!.hp, 14);
   assert.deepEqual(result.events, [
     { type: 'CardPlayed', combatantIndex: 0, cardId: 'attack', row: 'action', destination: 'discard' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 6, blocked: 0 }
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 6, blocked: 0, cause: 'damage' }
   ]);
 });
 
@@ -237,7 +237,7 @@ test('the turn-end discard follows the turn-end status hooks, and is skipped whe
     curse: {
       onTurnEnd(owner, status, { state: battle, events }) {
         owner.hp -= status.amount;
-        events.push({ type: 'DamageDealt', sourceIndex: -1, targetIndex: battle.combatants.indexOf(owner), amount: status.amount, blocked: 0 });
+        events.push({ type: 'DamageDealt', sourceIndex: -1, targetIndex: battle.combatants.indexOf(owner), amount: status.amount, blocked: 0, cause: 'poison' });
         if (owner.hp <= 0) die(battle, owner, events);
       }
     }

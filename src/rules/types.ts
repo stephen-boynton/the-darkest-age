@@ -86,10 +86,13 @@ export function defaultComboScope(config: RulesConfig | undefined): ComboScope {
 }
 export interface ValidAction { cardIndex: number; availableRows: CardRow[]; unavailableReasons: Partial<Record<CardRow, RejectReason>>; targetIndices: number[]; }
 
+export type DamageCause = 'damage' | 'poison' | 'hpLoss';
+
 export type BattleEvent =
   | { type: 'TurnStarted'; turnNumber: number; activeIndex: number }
   | { type: 'CardPlayed'; combatantIndex: number; cardId: string; row: CardRow; destination: 'discard' | 'exhaust' }
-  | { type: 'DamageDealt'; sourceIndex: number; targetIndex: number; amount: number; blocked: number }
+  /** Why the HP went: `damage` from a card (through block), `poison` from a tick, `hpLoss` self-inflicted by a card. */
+  | { type: 'DamageDealt'; sourceIndex: number; targetIndex: number; amount: number; blocked: number; cause: DamageCause }
   | { type: 'BlockGained'; targetId: string; amount: number }
   | { type: 'CardsDrawn'; combatantIndex: number; cardIds: string[] | null; count: number }
   /** A combatant's unplayed hand going to discard at its turn end. Public: the discard pile is. */

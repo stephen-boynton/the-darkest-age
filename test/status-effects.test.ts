@@ -71,7 +71,7 @@ test('poison applied this turn never ticks on the applying turn, only from the v
   assert.deepEqual(find([...applied.events, ...ended.events], 'DamageDealt'), [], 'no tick during the applying turn or its end');
   const victimTurn = resolve(ended.state, null, local);
   assert.deepEqual(victimTurn.events.map(e => e.type), ['TurnStarted', 'DamageDealt', 'CardsDrawn']);
-  assert.deepEqual(damageOf(victimTurn), { type: 'DamageDealt', sourceIndex: 1, targetIndex: 1, amount: 3, blocked: 0 });
+  assert.deepEqual(damageOf(victimTurn), { type: 'DamageDealt', sourceIndex: 1, targetIndex: 1, amount: 3, blocked: 0, cause: 'poison' });
   assert.equal(victimTurn.state.combatants[1]!.statuses.poison, undefined, 'a 1-turn poison ticks once, then expires');
 });
 
@@ -91,7 +91,7 @@ test('poison landing on the active combatant mid-turn does not tick until their 
   const enemyTurn = step(step(paired.state, { kind: 'END_TURN' }).state, null);
   const ownTurn = step(step(step(enemyTurn.state, null).state, { kind: 'END_TURN' }).state, null);
   assert.deepEqual(find(enemyTurn.events, 'DamageDealt'), [], 'no tick at the end of the applying turn or the next combatant start');
-  assert.deepEqual(damageOf(ownTurn), { type: 'DamageDealt', sourceIndex: 0, targetIndex: 0, amount: 3, blocked: 0 });
+  assert.deepEqual(damageOf(ownTurn), { type: 'DamageDealt', sourceIndex: 0, targetIndex: 0, amount: 3, blocked: 0, cause: 'poison' });
 });
 
 test('poison ticks with its magnitude at the victim turn start, for exactly its duration, then expires', () => {
@@ -117,7 +117,7 @@ test('a poison tick bypasses block', () => {
   const s = state({ combatants: [combatant('a', 0, { hand: ['defend'] }), combatant('b', 1, { hp: 20, block: 10, statuses: { poison: { amount: 3, duration: 2 } } })] });
   const result = resolve(resolve(s, { kind: 'END_TURN' }, cards).state, null, cards);
   assert.equal(result.state.combatants[1]!.hp, 17, 'tick hits HP directly');
-  assert.deepEqual(damageOf(result), { type: 'DamageDealt', sourceIndex: 1, targetIndex: 1, amount: 3, blocked: 0 });
+  assert.deepEqual(damageOf(result), { type: 'DamageDealt', sourceIndex: 1, targetIndex: 1, amount: 3, blocked: 0, cause: 'poison' });
   assert.equal(result.state.combatants[1]!.block, 10, 'block untouched by the tick');
 });
 
@@ -129,7 +129,7 @@ test('a poison tick bypasses block its owner holds at the time', () => {
   const result = resolve(s, null, cards, {}, behaviours);
   assert.equal(result.state.combatants[1]!.block, 10, 'block untouched by the tick');
   assert.equal(result.state.combatants[1]!.hp, 17, 'tick hits HP directly');
-  assert.deepEqual(damageOf(result), { type: 'DamageDealt', sourceIndex: 1, targetIndex: 1, amount: 3, blocked: 0 });
+  assert.deepEqual(damageOf(result), { type: 'DamageDealt', sourceIndex: 1, targetIndex: 1, amount: 3, blocked: 0, cause: 'poison' });
 });
 
 // --- Block ---
@@ -158,7 +158,7 @@ test('block gained on your turn absorbs the enemy turn, then clears at your own 
   s = resolve(resolve(s, { kind: 'END_TURN' }, cards).state, null, cards).state;
   assert.equal(s.combatants[0]!.block, 10, "block is untouched at the start of another combatant's turn");
   const hit = play(resolve(s, null, cards).state, 1, 'attack');
-  assert.deepEqual(damageOf(hit), { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 0, blocked: 6 });
+  assert.deepEqual(damageOf(hit), { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 0, blocked: 6, cause: 'damage' });
   s = resolve(hit.state, { kind: 'END_TURN' }, cards).state;
   assert.equal(s.combatants[0]!.block, 4, 'the unspent block is still held going into the owner turn start');
   const ownTurn = resolve(s, null, cards);

@@ -38,7 +38,7 @@ test('an omitted damage target selects the first living enemy', () => {
   assert.equal(result.state.combatants[2]!.hp, 20);
   assert.deepEqual(result.events, [
     { type: 'CardPlayed', combatantIndex: 0, cardId: 'attack', row: 'action', destination: 'discard' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 6, blocked: 0 }
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 6, blocked: 0, cause: 'damage' }
   ]);
 });
 
@@ -46,7 +46,7 @@ test('an omitted damage target skips dead enemies', () => {
   const s = state([combatant('a', 0, { hand: ['attack'] }), combatant('b', 1, { alive: false }), combatant('c', 1)]);
   const result = play(s);
   assert.equal(result.state.combatants[2]!.hp, 14);
-  assert.deepEqual(result.events.filter(e => e.type === 'DamageDealt'), [{ type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 6, blocked: 0 }]);
+  assert.deepEqual(result.events.filter(e => e.type === 'DamageDealt'), [{ type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 6, blocked: 0, cause: 'damage' }]);
 });
 
 test('an omitted poison target selects the first living enemy', () => {
@@ -66,7 +66,7 @@ test('a multi-hit card still plays after its last living enemy dies mid-effect',
   assert.equal(result.state.combatants[0]!.energy, 2);
   // ...but only one hit landed; the second had no living enemy.
   assert.deepEqual(result.events.filter(e => e.type === 'DamageDealt'), [
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 25, blocked: 0 }
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 25, blocked: 0, cause: 'damage' }
   ]);
   assert.equal(result.state.phase, 'BATTLE_OVER');
   assert.equal(result.state.winnerTeam, 0);

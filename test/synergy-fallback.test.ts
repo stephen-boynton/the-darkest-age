@@ -88,7 +88,7 @@ test('an unpaired slot that expires fires its fallback from the owner at the sto
   assert.deepEqual(result.events.slice(0, 4), [
     { type: 'HandDiscarded', combatantIndex: 3, cardIds: ['wait'] },
     { type: 'SynergyExpired', ownerIndex: 0, cardId: 'flare' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 7, blocked: 0 },
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 7, blocked: 0, cause: 'damage' },
     { type: 'TurnStarted', turnNumber: 3, activeIndex: 0 }
   ]);
   assert.equal(result.state.combatants[3]!.hp, 13);
@@ -103,12 +103,12 @@ test('every fallback effect lands on the stored target', () => {
 
 test('a fallback whose stored target has died hits the first living enemy', () => {
   const result = endAndAdvance(lastTurnOfRound([slot(0, 'flare', { targetIndex: 2 }), null, null, null], { 2: { alive: false, hp: 0 } }));
-  assert.deepEqual(damage(result.events), [{ type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 5, blocked: 0 }]);
+  assert.deepEqual(damage(result.events), [{ type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 5, blocked: 0, cause: 'damage' }]);
 });
 
 test('a slot staged without a target fires its fallback at the first living enemy', () => {
   const result = endAndAdvance(lastTurnOfRound([null, slot(1, 'flare'), null, null]));
-  assert.deepEqual(damage(result.events), [{ type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 5, blocked: 0 }]);
+  assert.deepEqual(damage(result.events), [{ type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 5, blocked: 0, cause: 'damage' }]);
 });
 
 test('a card with no fallback simply expires', () => {
@@ -154,7 +154,7 @@ test('fallback damage that kills the last enemy completes the battle in the same
   assert.deepEqual(result.events, [
     { type: 'HandDiscarded', combatantIndex: 3, cardIds: ['wait'] },
     { type: 'SynergyExpired', ownerIndex: 0, cardId: 'flare' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 5, blocked: 0 },
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 5, blocked: 0, cause: 'damage' },
     { type: 'ActorDied', combatantIndex: 3 },
     { type: 'BattleEnded', winnerTeam: 0 }
   ]);

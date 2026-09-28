@@ -175,7 +175,7 @@ test('a played card shows in its combatant\'s center play slot as the event play
 test('events other than a played card leave the center play area undrawn', () => {
 	const { screen, stage } = makeScreen(makeView(0));
 	const draws = stage.centerPlayDraws;
-	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 0 });
+	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2, cause: 'damage' }, index: 0, batchIndex: 0 });
 	assert.equal(stage.centerPlayDraws, draws);
 });
 
@@ -468,7 +468,7 @@ test('the end-turn control is disabled and ignores clicks when the turn cannot b
 
 test('the screen renders emitted log entries and stage floats, and clears floats on the next commit', () => {
 	const { screen, stage } = makeScreen(makeView(0));
-	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 3 });
+	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2, cause: 'damage' }, index: 0, batchIndex: 3 });
 	assert.deepEqual(stage.eventLog, ['#3.0 DamageDealt (7)']);
 	assert.deepEqual(stage.floats.map(float => [float.target.index, float.tone, float.text]), [[0, 'damage', '-7']]);
 	screen.commit(makeView(0), [], null, 0);
@@ -476,7 +476,7 @@ test('the screen renders emitted log entries and stage floats, and clears floats
 });
 
 function hit(targetIndex: number, amount: number, blocked: number, index = 0): PlayedEvent {
-	return { event: { type: 'DamageDealt', sourceIndex: 1 - targetIndex, targetIndex, amount, blocked }, index, batchIndex: 0 };
+	return { event: { type: 'DamageDealt', sourceIndex: 1 - targetIndex, targetIndex, amount, blocked, cause: 'damage' }, index, batchIndex: 0 };
 }
 
 /** The hero at 30 HP with 4 block, against a goblin. */
@@ -540,7 +540,7 @@ test('the next commit draws the authoritative panels over the hits played', () =
 test('the event log on the stage keeps only the 50 most recent entries', () => {
 	const { screen, stage } = makeScreen(makeView(0));
 	for (let index = 0; index < 52; index++) {
-		screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 1, blocked: 0 }, index, batchIndex: 0 });
+		screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 1, blocked: 0, cause: 'damage' }, index, batchIndex: 0 });
 	}
 	assert.equal(stage.eventLog.length, 50);
 	assert.equal(stage.eventLog[0], '#0.2 DamageDealt (1)');
@@ -595,7 +595,7 @@ test('the Leave button passes on to the caller, which confirms it', () => {
 
 test('reset clears the previous battle: event log, center play, aim, and banner', () => {
 	const { screen, stage } = makeScreen(makeView(0));
-	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2 }, index: 0, batchIndex: 0 });
+	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2, cause: 'damage' }, index: 0, batchIndex: 0 });
 	screen.showEndBanner({ title: 'Defeat', detail: '3 turns' });
 	assert.ok(stage.eventLog.length > 0);
 	screen.reset();

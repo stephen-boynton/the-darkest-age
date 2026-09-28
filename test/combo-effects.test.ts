@@ -43,8 +43,8 @@ test('pairing fires both combo effects: the held card from its owner at the held
   assert.deepEqual(result.events, [
     { type: 'CardPlayed', combatantIndex: 1, cardId: 'spark', row: 'synergy', destination: 'exhaust' },
     { type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'spark' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 4, amount: 8, blocked: 0 },
-    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 3, amount: 3, blocked: 0 }
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 4, amount: 8, blocked: 0, cause: 'damage' },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 3, amount: 3, blocked: 0, cause: 'damage' }
   ]);
   assert.deepEqual(result.state.synergySlots, [null, null, null, null, null], 'both slots clear');
   assert.deepEqual(result.state.combatants[1]!.exhaust, ['spark']);
@@ -98,9 +98,9 @@ test('combo damage that kills the last enemy ends the battle in the same resolve
   const result = play(pairing({ cardId: 'blast' }, 'ember', { 2: { hp: 6 }, 3: { hp: 2 }, 4: { alive: false, hp: 0 } }), 2);
   assert.deepEqual(result.events.slice(1), [
     { type: 'ComboFired', ownerIndex: 0, cardId: 'blast', pairedIndex: 1, pairedCardId: 'ember' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 6, blocked: 0 },
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 6, blocked: 0, cause: 'damage' },
     { type: 'ActorDied', combatantIndex: 2 },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 6, blocked: 0 },
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 6, blocked: 0, cause: 'damage' },
     { type: 'ActorDied', combatantIndex: 3 },
     { type: 'BattleEnded', winnerTeam: 0 }
   ]);

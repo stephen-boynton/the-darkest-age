@@ -54,8 +54,8 @@ test('a same-colour synergy play pairs with a held ally slot and fires both card
   assert.deepEqual(result.events, [
     { type: 'CardPlayed', combatantIndex: 1, cardId: 'ember2', row: 'synergy', destination: 'exhaust' },
     { type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'ember2' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 8, blocked: 0 },
-    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 3, blocked: 0 }
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 8, blocked: 0, cause: 'damage' },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 3, blocked: 0, cause: 'damage' }
   ]);
 });
 
@@ -99,8 +99,8 @@ test('the combo effect uses the held slot owner\u2019s stats and their first liv
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, cards);
   assert.equal(result.state.combatants[3]!.hp, 7);
   assert.deepEqual(result.events.filter(e => e.type === 'DamageDealt'), [
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 10, blocked: 0 },
-    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 3, amount: 3, blocked: 0 }
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 10, blocked: 0, cause: 'damage' },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 3, amount: 3, blocked: 0, cause: 'damage' }
   ]);
 });
 
@@ -114,8 +114,8 @@ test('the combo effect respects the target\u2019s block', () => {
   assert.equal(result.state.combatants[2]!.block, 0);
   assert.equal(result.state.combatants[2]!.hp, 12);
   assert.deepEqual(result.events.filter(e => e.type === 'DamageDealt'), [
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 5, blocked: 3 },
-    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 3, blocked: 0 }
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 5, blocked: 3, cause: 'damage' },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 3, blocked: 0, cause: 'damage' }
   ]);
 });
 
@@ -148,8 +148,8 @@ test('pairing clears the pairing combatant\u2019s own held slot with SynergyExpi
     { type: 'CardPlayed', combatantIndex: 1, cardId: 'ember2', row: 'synergy', destination: 'exhaust' },
     { type: 'SynergyExpired', ownerIndex: 1, cardId: 'frost' },
     { type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'ember2' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 8, blocked: 0 },
-    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 3, blocked: 0 }
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 8, blocked: 0, cause: 'damage' },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 2, amount: 3, blocked: 0, cause: 'damage' }
   ]);
 });
 
@@ -183,8 +183,8 @@ test('comboScope any permits cross-team pairing', () => {
   assert.deepEqual(result.events, [
     { type: 'CardPlayed', combatantIndex: 1, cardId: 'ember2', row: 'synergy', destination: 'exhaust' },
     { type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'ember2' },
-    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 8, blocked: 0 },
-    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 3, blocked: 0 }
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 8, blocked: 0, cause: 'damage' },
+    { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 3, blocked: 0, cause: 'damage' }
   ]);
 });
 

@@ -30,7 +30,7 @@ export const STATUS_BEHAVIOURS: StatusBehaviours = {
       const loss = Math.min(status.amount, Math.max(owner.hp, 0));
       owner.hp -= loss;
       const index = state.combatants.indexOf(owner);
-      events.push({ type: 'DamageDealt', sourceIndex: index, targetIndex: index, amount: loss, blocked: 0 });
+      events.push({ type: 'DamageDealt', sourceIndex: index, targetIndex: index, amount: loss, blocked: 0, cause: 'poison' });
       if (owner.hp <= 0) die(state, owner, events);
     }
   },

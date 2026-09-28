@@ -303,10 +303,15 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
         totals.waste.cardsDiscarded += event.cardIds.length;
         break;
       case 'DamageDealt':
-        // Only a poison tick has a combatant damage itself.
-        if (event.sourceIndex === event.targetIndex) { classTotals(event.targetIndex).poison += event.amount; break; }
-        classTotals(event.sourceIndex).damage += event.amount + event.blocked;
-        classTotals(event.targetIndex).blockAbsorbed += event.blocked;
+        switch (event.cause) {
+          case 'damage':
+            classTotals(event.sourceIndex).damage += event.amount + event.blocked;
+            classTotals(event.targetIndex).blockAbsorbed += event.blocked;
+            break;
+          case 'poison': classTotals(event.targetIndex).poison += event.amount; break;
+          // HP loss is self-inflicted and never counts as damage dealt.
+          case 'hpLoss': break;
+        }
         break;
       case 'SynergyExpired': {
         // A stage replacing a held slot expires it straight after the CardPlayed, with no fallback.

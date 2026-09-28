@@ -158,7 +158,7 @@ test('each combatant keeps only its most recently played card', () => {
 test('events other than a played card leave the tracked cards unchanged', () => {
 	const before = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(0, 'strike')));
 	for (const event of [
-		{ type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 6, blocked: 0 },
+		{ type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 6, blocked: 0, cause: 'damage' },
 		{ type: 'CardPlayed', combatantIndex: 'zero', cardId: 'bash' },
 		null,
 		'CardPlayed'
@@ -176,7 +176,7 @@ test('recording a played card does not mutate the prior tracked state', () => {
 // --- panels as events play ---
 
 function damage(targetIndex: number, amount: number, blocked: number) {
-	return { type: 'DamageDealt', sourceIndex: 1 - targetIndex, targetIndex, amount, blocked };
+	return { type: 'DamageDealt', sourceIndex: 1 - targetIndex, targetIndex, amount, blocked, cause: 'damage' };
 }
 
 const blockedGoblinView = makeView(0, { combatants: [makeView(0).combatants[0]!, combatant({ id: 'goblin', name: 'Goblin', team: 1, controller: 'ai', hp: 20, block: 4 })] });
@@ -573,29 +573,29 @@ test('every played event emits a log entry with its batch position', () => {
 });
 
 test('unblocked damage emits a damage float of the full amount on the target panel', () => {
-	assert.deepEqual(effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 0 }), [
+	assert.deepEqual(effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 0, cause: 'damage' }), [
 		{ kind: 'log', text: '#3.1 DamageDealt (7)' },
 		{ kind: 'float', tone: 'damage', text: '-7', target: heroTarget }
 	]);
 });
 
 test('partially blocked damage floats its amount, already the HP lost after block', () => {
-	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 5, blocked: 2 });
+	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 5, blocked: 2, cause: 'damage' });
 	assert.deepEqual(effects[1], { kind: 'float', tone: 'damage', text: '-5', target: heroTarget });
 });
 
 test('damage floats its full amount whatever block absorbed', () => {
-	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 7 });
+	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 7, cause: 'damage' });
 	assert.deepEqual(effects[1], { kind: 'float', tone: 'damage', text: '-7', target: heroTarget });
 });
 
 test('damage fully absorbed by block, with no HP lost, floats as blocked', () => {
-	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 0, blocked: 7 });
+	const effects = effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 0, blocked: 7, cause: 'damage' });
 	assert.deepEqual(effects[1], { kind: 'float', tone: 'damage', text: 'blocked', target: heroTarget });
 });
 
 test('damage that neither hurt nor hit block floats nothing', () => {
-	assert.equal(effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 0, blocked: 0 }).length, 1);
+	assert.equal(effectsFor({ type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 0, blocked: 0, cause: 'damage' }).length, 1);
 });
 
 test('other amount events float a positive effect, addressing the target by id when no index is given', () => {
@@ -614,5 +614,5 @@ test('an event with no amount, or whose target has no panel, emits only its log 
 	assert.equal(effectsFor({ type: 'CardPlayed', combatantIndex: 0, cardId: 'x' }).length, 1);
 	assert.equal(effectsFor({ type: 'BlockGained', targetId: 'nobody', amount: 4 }).length, 1);
 	const goblinDead = makeView(0, { combatants: [makeView(0).combatants[0]!, combatant({ id: 'goblin', name: 'Goblin', team: 1, alive: false })] });
-	assert.equal(effectsFor({ type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 3, blocked: 0 }, goblinDead).length, 1);
+	assert.equal(effectsFor({ type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 3, blocked: 0, cause: 'damage' }, goblinDead).length, 1);
 });

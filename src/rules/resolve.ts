@@ -352,7 +352,7 @@ function dealDamage(state: BattleState, source: Combatant, target: Combatant, am
   target.block -= blocked;
   target.expiringBlock = Math.max(target.expiringBlock - blocked, 0);
   target.hp -= hpLoss;
-  events.push({ type: 'DamageDealt', sourceIndex: state.combatants.indexOf(source), targetIndex: state.combatants.indexOf(target), amount: hpLoss, blocked });
+  events.push({ type: 'DamageDealt', sourceIndex: state.combatants.indexOf(source), targetIndex: state.combatants.indexOf(target), amount: hpLoss, blocked, cause: 'damage' });
   if (target.hp <= 0) die(state, target, events);
 }
 
