@@ -12,7 +12,7 @@
 import { ConnectionClient, deriveServerUrl, type ConnectionEvent } from './connection-client.js';
 import type { ClientSocket } from './socket-channel.js';
 import { healthUrlFor, probeGameHealth } from './connection-diagnostics.js';
-import { EventBatchAnimator } from './event-batch-animator.js';
+import { battleEventMs, EventBatchAnimator } from './event-batch-animator.js';
 import { createBattleScreen } from './battle-screen.js';
 import { createKonvaBattleStage } from './battle-stage.js';
 import { initialLobbyFlow, lobbyFlow, projectLobbyView, TOAST_MS, type EndBannerView, type LobbyFlowEvent, type LobbyFlowState } from './lobby-flow.js';
@@ -53,11 +53,11 @@ const screen = createBattleScreen({
 });
 
 // Event-batch animator: authoritative updates containing events play their
-// events in order with fixed pacing; the view commits only after the final
-// event finishes, and input stays locked while a batch animates. Empty
-// updates (e.g. resume snapshots) commit immediately with no fake animation.
-// Each event's feedback tweens (battle-stage.ts) finish inside this window.
-const EVENT_MS = 600;
+// events in order, each held for its own time (`battleEventMs`: a roll holds
+// longer than the rest); the view commits only after the final event
+// finishes, and input stays locked while a batch animates. Empty updates
+// (e.g. resume snapshots) commit immediately with no fake animation. Each
+// event's feedback tweens (battle-stage.ts) finish inside its hold.
 /** The latest authoritative update, committed when the animator reaches it. */
 let latest: { view: BattleView; validActions: ValidAction[]; turnMsRemaining: number | null } | null = null;
 /** Wall-clock deadline for the active human turn, if the server sent one. */
@@ -75,7 +75,7 @@ window.setInterval(() => {
 
 const animator = new EventBatchAnimator({
   clock: { schedule: (fn, delayMs) => window.setTimeout(fn, delayMs), cancel: id => window.clearTimeout(id) },
-  eventMs: () => EVENT_MS,
+  eventMs: battleEventMs,
   onEventPlayed: played => screen.showEvent(played),
   onCommit: commit => {
     if (latest && commit.view === latest.view && flow.room) {

@@ -4,7 +4,7 @@
 // every assertion is deterministic and no real browser is involved.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EventBatchAnimator, type AnimatorClock, type BatchUpdate } from '../src/client/event-batch-animator.js';
+import { battleEventMs, EventBatchAnimator, type AnimatorClock, type BatchUpdate } from '../src/client/event-batch-animator.js';
 
 // --- fakes ---
 
@@ -103,6 +103,26 @@ test('each event holds for its own duration, so a batch with mixed durations pac
   assert.equal(commits.length, 0, "the final event's own hold has not elapsed");
   clock.advance(1);
   assert.equal(commits.length, 1, "commit fires as the final event's own hold completes");
+});
+
+test('the battle client holds a roll 900 ms before its branch effects play, and every other event 600 ms', () => {
+  const { animator, clock, played, commits } = makeHarness(battleEventMs);
+  animator.applyUpdate(update([
+    { type: 'CardPlayed', combatantIndex: 0, cardId: 'gamble' },
+    { type: 'DieRolled', combatantIndex: 0, cardId: 'gamble', sides: 6, hitsOn: 4, value: 5, success: true },
+    { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 12, blocked: 0, cause: 'damage' }
+  ]));
+
+  clock.advance(600);
+  assert.deepEqual(played.map(p => p.index), [0]);
+  clock.advance(600);
+  assert.deepEqual(played.map(p => p.index), [0, 1], 'the played card holds 600 ms before the roll');
+  clock.advance(899);
+  assert.deepEqual(played.map(p => p.index), [0, 1], 'the branch effect waits while the roll holds');
+  clock.advance(1);
+  assert.deepEqual(played.map(p => p.index), [0, 1, 2], 'the branch effect plays once the roll has held 900 ms');
+  clock.advance(600);
+  assert.equal(commits.length, 1);
 });
 
 test('the authoritative view commits only after the final event finishes playing', () => {

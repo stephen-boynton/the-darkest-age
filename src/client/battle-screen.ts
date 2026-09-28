@@ -19,7 +19,7 @@ import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import type { CanonicalClass } from '../content/classes.js';
-import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, sameDropTarget, selectCardToPlay, setHoveredCard, setSelectedCard, snapAimTarget, startCardDrag, validDropTargets, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
+import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, sameDropTarget, selectCardToPlay, setHoveredCard, setSelectedCard, snapAimTarget, startCardDrag, validDropTargets, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
 
 /**
  * The canvas side of the screen: draws view-model data and reports clicks.
@@ -168,6 +168,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	let seat = 0;
 	let targeting: TargetingState = NOT_TARGETING;
 	let lastPlayedCards = NO_LAST_PLAYED_CARDS;
+	let lastRolls = NO_LAST_ROLLS;
 	let handInteraction: HandInteraction = NO_HAND_INTERACTION;
 	let eventLogLines: readonly string[] = [];
 	/** As last drawn: a submitted intent leaves it until the next commit. */
@@ -245,7 +246,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		seat = seatIndex;
 		// A new hand invalidates hover and selection indices.
 		handInteraction = NO_HAND_INTERACTION;
-		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, cards, classes, validActions, handInteraction });
+		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, lastRolls, cards, classes, validActions, handInteraction });
 		current = { view, validActions, model };
 		targeting = NOT_TARGETING;
 
@@ -340,14 +341,16 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 	// --- event feedback ---
 
 	function showEvent(played: PlayedEvent): void {
-		const previous = lastPlayedCards;
+		const previous = { lastPlayedCards, lastRolls };
 		lastPlayedCards = recordLastPlayedCard(lastPlayedCards, played);
-		// A played card shows in the center as it plays, not only on the next
-		// commit; any other event returns the history unchanged, same reference.
-		const cardWasPlayed = lastPlayedCards !== previous;
-		if (cardWasPlayed && current) {
+		lastRolls = recordLastRoll(lastRolls, played);
+		// A played card, and the die it rolls, show in the center as they play,
+		// not only on the next commit; any other event returns both histories
+		// unchanged, same reference.
+		const centerChanged = lastPlayedCards !== previous.lastPlayedCards || lastRolls !== previous.lastRolls;
+		if (centerChanged && current) {
 			current.model.lastPlayedCards = lastPlayedCards;
-			current.model.centerPlay = computeCenterPlaySlots(current.view, lastPlayedCards, cards);
+			current.model.centerPlay = computeCenterPlaySlots(current.view, lastPlayedCards, cards, lastRolls);
 			stage.renderCenterPlay(current.model.centerPlay);
 		}
 		// A hit moves its target's panel as it lands; the next commit redraws
@@ -401,6 +404,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		current = null;
 		targeting = NOT_TARGETING;
 		lastPlayedCards = NO_LAST_PLAYED_CARDS;
+		lastRolls = NO_LAST_ROLLS;
 		handInteraction = NO_HAND_INTERACTION;
 		eventLogLines = [];
 		draggingIndex = null;

@@ -13,7 +13,7 @@
 import Konva from 'konva';
 import type { CardRow } from '../rules/types.js';
 import { NO_HAND_INPUT, type AimLine, type BattleStage, type ChromeState, type EndBanner, type HandBlock, type HandInput } from './battle-screen.js';
-import { isDragEligible, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type SynergySlotState, type TurnState } from './battle-view-model.js';
+import { isDragEligible, type CenterPlaySlot, type DieBadge, type DieGlyph, type ResultDie, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type SynergySlotState, type TurnState } from './battle-view-model.js';
 import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
 import { centerPlaySlotRect, CHROME, END_BANNER, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
 
@@ -38,9 +38,18 @@ const SYNERGY_COLOURS: Record<string, { stroke: string; fill: string }> = {
 	green: { stroke: '#27ae60', fill: 'rgba(39, 174, 96, 0.22)' }
 };
 const FLOAT_TONES: Record<FloatEffect['tone'], string> = { damage: '#ff6b6b', effect: '#7ad97a' };
+/** A Chance card's die badge, and the result die its roll shows: green for a hit, red for a miss. */
+const DIE = { fill: '#ecdfb8', text: '#111', stroke: '#111', hit: '#2e9e4f', miss: '#c0392b', captionFill: 'rgba(0, 0, 0, 0.7)' };
+/** Each die glyph as a regular polygon: how many sides, and its turn (a d6 square sits flat; a d8 diamond stands on a point). */
+const DIE_GLYPHS: Record<DieGlyph, { sides: number; rotation: number }> = {
+	triangle: { sides: 3, rotation: 0 },
+	square: { sides: 4, rotation: 45 },
+	diamond: { sides: 4, rotation: 0 },
+	hexagon: { sides: 6, rotation: 30 }
+};
 /*
  * Event feedback tweens, in seconds. Each must finish well inside the event
- * batch animator's per-event window (`EVENT_MS` in main.ts) so events never
+ * batch animator's shortest per-event hold (`EVENT_MS` in event-batch-animator.ts) so events never
  * overlap their feedback.
  */
 /** How far a float rises while it fades out, and how long that takes. */
@@ -625,13 +634,18 @@ function centerPlaySlotNode(slot: CenterPlaySlot, rect: Rect, cardArt: CardArtNo
 		group.add(new Konva.Rect({ ...card, cornerRadius: 8, stroke: STROKE, strokeWidth: 1, dash: [6, 4] }));
 		return group;
 	}
-	const artHeight = card.height - 40;
+	const summaryHeight = 30;
+	const artHeight = card.height - 40 - summaryHeight;
 	const artWidth = Math.min(card.width - 16, artHeight * 0.625);
+	const art = { x: (rect.width - artWidth) / 2, y: card.y + 8, width: artWidth, height: artHeight };
 	group.add(
 		new Konva.Rect({ ...card, cornerRadius: 8, fill: CARD_FILL, stroke: STROKE, strokeWidth: 1 }),
-		cardArt(slot.card, { x: (rect.width - artWidth) / 2, y: card.y + 8, width: artWidth, height: artHeight }),
+		cardArt(slot.card, art),
+		text({ y: art.y + art.height + 2, text: slot.summary, fontSize: 9, fill: MUTED, height: summaryHeight, wrap: 'word' }),
 		text({ y: card.y + card.height - 26, text: slot.cardName, fontSize: 13, fontStyle: 'bold' })
 	);
+	if (slot.badge) group.add(dieBadgeNode(slot.badge, art));
+	if (slot.roll) group.add(resultDieNode(slot.roll, art));
 	return group;
 }
 
@@ -673,6 +687,7 @@ function handCardNode(card: HandCardState, draw: HandDraw): Konva.Group {
 	const group = new Konva.Group({ x: rect.x, y: rect.y - (card.selected ? SELECTED_LIFT : 0), width: rect.width, height: rect.height });
 	const text = (config: Konva.TextConfig): Konva.Text => new Konva.Text({ fontFamily: FONT, fill: TEXT, x: 6, width: rect.width - 12, align: 'center', listening: false, ...config });
 	const artWidth = 60;
+	const art = { x: (rect.width - artWidth) / 2, y: 26, width: artWidth, height: 96 };
 
 	group.add(
 		new Konva.Rect({
@@ -681,11 +696,12 @@ function handCardNode(card: HandCardState, draw: HandDraw): Konva.Group {
 			stroke: card.selected ? GOLD : card.hovered ? HOVER_STROKE : STROKE, strokeWidth: card.selected ? 3 : 1
 		}),
 		text({ y: 6, text: card.name, fontSize: 13, fontStyle: 'bold', height: 16, ellipsis: true, wrap: 'none' }),
-		draw.cardArt(card.card, { x: (rect.width - artWidth) / 2, y: 26, width: artWidth, height: 96 }),
+		draw.cardArt(card.card, art),
 		text({ y: 128, text: card.summary, fontSize: 11, fill: MUTED, height: 40, ellipsis: true, wrap: 'word' }),
 		rowNode(card, 'action', 172, draw),
 		rowNode(card, 'synergy', 198, draw)
 	);
+	if (card.badge) group.add(dieBadgeNode(card.badge, art));
 	group.on('mouseenter', () => draw.input.enter(card.cardIndex));
 	group.on('mouseleave', () => draw.input.leave(card.cardIndex));
 	return group;
@@ -706,5 +722,47 @@ function rowNode(card: HandCardState, row: CardRow, y: number, draw: HandDraw): 
 		group.on('mouseenter', () => { draw.container.style.cursor = 'pointer'; });
 		group.on('mouseleave', () => { draw.container.style.cursor = ''; });
 	}
+	return group;
+}
+
+/** A die-shaped glyph centred on its group's origin, `radius` to its corners. */
+function dieGlyphNode(glyph: DieGlyph, radius: number, fill: string): Konva.RegularPolygon {
+	const { sides, rotation } = DIE_GLYPHS[glyph];
+	return new Konva.RegularPolygon({ sides, rotation, radius, fill, stroke: DIE.stroke, strokeWidth: 1.5 });
+}
+
+/**
+ * A Chance card's die badge over the art's top-right corner: the glyph
+ * carrying the Hit number, with the die size and odds underneath.
+ */
+function dieBadgeNode(badge: DieBadge, art: Rect): Konva.Group {
+	const radius = 15;
+	const group = new Konva.Group({ x: art.x + art.width, y: art.y + 4, listening: false });
+	const label = (y: number, content: string, fontSize: number, fill: string, fontStyle = 'normal'): Konva.Text => new Konva.Text({
+		x: -radius - 8, y, width: 2 * radius + 16, text: content, fontFamily: FONT, fontSize, fontStyle, fill, align: 'center', wrap: 'none'
+	});
+	group.add(
+		dieGlyphNode(badge.glyph, radius, DIE.fill),
+		label(-6, `${badge.hitsOn}+`, 12, DIE.text, 'bold'),
+		new Konva.Rect({ x: -radius - 2, y: radius + 1, width: 2 * radius + 4, height: 24, cornerRadius: 3, fill: DIE.captionFill }),
+		label(radius + 3, `d${badge.sides}`, 10, TEXT, 'bold'),
+		label(radius + 14, `${badge.odds}%`, 9, GOLD)
+	);
+	return group;
+}
+
+/** The roll's result die over the middle of the played card's art: the face value on a hit-green or miss-red glyph, captioned. */
+function resultDieNode(roll: ResultDie, art: Rect): Konva.Group {
+	const radius = 24;
+	const group = new Konva.Group({ x: art.x + art.width / 2, y: art.y + art.height / 2 - 6, listening: false });
+	const label = (y: number, content: string, fontSize: number, fill: string): Konva.Text => new Konva.Text({
+		x: -art.width / 2, y, width: art.width, text: content, fontFamily: FONT, fontSize, fontStyle: 'bold', fill, align: 'center', wrap: 'none'
+	});
+	group.add(
+		dieGlyphNode(roll.glyph, radius, roll.success ? DIE.hit : DIE.miss),
+		label(-9, `${roll.value}`, 18, TEXT),
+		new Konva.Rect({ x: -30, y: radius + 2, width: 60, height: 16, cornerRadius: 3, fill: DIE.captionFill }),
+		label(radius + 5, roll.caption, 11, roll.success ? DIE.hit : DIE.miss)
+	);
 	return group;
 }

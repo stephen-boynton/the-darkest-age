@@ -56,6 +56,17 @@ export interface EventBatchAnimatorOptions {
   /** Fires whenever the input lock state transitions. */
   onLockChange?: (locked: boolean) => void;}
 
+/** How long the battle client holds each played event, in milliseconds. */
+export const EVENT_MS = 600;
+/** A roll holds longer, so the die reads before its branch effects play. */
+export const DIE_ROLLED_MS = 900;
+
+/** The battle client's per-event hold (`eventMs`): `DIE_ROLLED_MS` for a `DieRolled`, `EVENT_MS` for any other event. */
+export function battleEventMs(event: unknown): number {
+  const type = event && typeof event === 'object' ? (event as { type?: unknown }).type : undefined;
+  return type === 'DieRolled' ? DIE_ROLLED_MS : EVENT_MS;
+}
+
 interface QueuedBatch {
   readonly update: BatchUpdate;
   readonly batchIndex: number;

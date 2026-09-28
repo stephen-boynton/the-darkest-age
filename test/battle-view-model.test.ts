@@ -4,7 +4,7 @@
 // never the battle screen — so this coverage survives any rendering change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, describeEffects, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NOT_TARGETING, recordLastPlayedCard, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type VisualEffectRequest } from '../src/client/battle-view-model.js';
+import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, describeEffectLines, describeEffects, dieBadge, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type LastPlayedCards, type LastRolls, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView } from '../src/session/battle-session.js';
 import type { CardDefinition, ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -123,7 +123,7 @@ test('a seat with no combatant sees every living combatant in the enemy row', ()
 });
 
 test('the screen view-model carries the combatant panels for the committed seat', () => {
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, lastRolls: NO_LAST_ROLLS, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.panels, computeCombatantPanels(makeView(0), 0, classes));
 });
 
@@ -215,12 +215,12 @@ test('events other than damage, or damage to a combatant with no panel, return t
 
 test('the screen view-model carries the last played card per combatant', () => {
 	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, 'strike')));
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, lastRolls: NO_LAST_ROLLS, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.lastPlayedCards, { 1: 'strike' });
 });
 
 test('the center play area has one empty slot per combatant index before any card is played', () => {
-	assert.deepEqual(computeCenterPlaySlots(makeView(0), NO_LAST_PLAYED_CARDS, cards), [
+	assert.deepEqual(computeCenterPlaySlots(makeView(0), NO_LAST_PLAYED_CARDS, cards, NO_LAST_ROLLS), [
 		{ kind: 'empty', combatantIndex: 0, combatantName: 'Hero' },
 		{ kind: 'empty', combatantIndex: 1, combatantName: 'Goblin' }
 	]);
@@ -229,14 +229,14 @@ test('the center play area has one empty slot per combatant index before any car
 test('a combatant\'s center play slot shows its last played card, with the catalog definition', () => {
 	const card = catalog.cards[0]!;
 	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, card.id)));
-	const [hero, goblin] = computeCenterPlaySlots(makeView(0), lastPlayedCards, cards);
+	const [hero, goblin] = computeCenterPlaySlots(makeView(0), lastPlayedCards, cards, NO_LAST_ROLLS);
 	assert.deepEqual(hero, { kind: 'empty', combatantIndex: 0, combatantName: 'Hero' });
-	assert.deepEqual(goblin, { kind: 'played', combatantIndex: 1, combatantName: 'Goblin', cardId: card.id, card, cardName: card.name });
+	assert.deepEqual(goblin, { kind: 'played', combatantIndex: 1, combatantName: 'Goblin', cardId: card.id, card, cardName: card.name, summary: describeEffects(card), badge: null, roll: null });
 });
 
 test('a center play slot for an unknown card shows the card id with no definition', () => {
-	const [hero] = computeCenterPlaySlots(makeView(0), { 0: 'no_such_card' }, cards);
-	assert.deepEqual(hero, { kind: 'played', combatantIndex: 0, combatantName: 'Hero', cardId: 'no_such_card', card: null, cardName: 'no_such_card' });
+	const [hero] = computeCenterPlaySlots(makeView(0), { 0: 'no_such_card' }, cards, NO_LAST_ROLLS);
+	assert.deepEqual(hero, { kind: 'played', combatantIndex: 0, combatantName: 'Hero', cardId: 'no_such_card', card: null, cardName: 'no_such_card', summary: '', badge: null, roll: null });
 });
 
 test('dead combatants keep their center play slot', () => {
@@ -246,14 +246,90 @@ test('dead combatants keep their center play slot', () => {
 			combatant({ id: 'goblin', name: 'Goblin', team: 1, alive: false })
 		]
 	});
-	const slots = computeCenterPlaySlots(view, { 1: catalog.cards[0]!.id }, cards);
+	const slots = computeCenterPlaySlots(view, { 1: catalog.cards[0]!.id }, cards, NO_LAST_ROLLS);
 	assert.deepEqual(slots.map(slot => [slot.combatantIndex, slot.kind]), [[0, 'empty'], [1, 'played']]);
 });
 
 test('the screen view-model carries the center play slots', () => {
 	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, catalog.cards[0]!.id)));
-	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
-	assert.deepEqual(model.centerPlay, computeCenterPlaySlots(makeView(0), lastPlayedCards, cards));
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, lastRolls: NO_LAST_ROLLS, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
+	assert.deepEqual(model.centerPlay, computeCenterPlaySlots(makeView(0), lastPlayedCards, cards, NO_LAST_ROLLS));
+});
+
+// --- center play area: the roll readout ---
+
+const gamble = chanceCard([
+	{ kind: 'draw', amount: 1 },
+	{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], failure: [{ kind: 'loseHp', amount: 3 }] }
+]);
+const chanceCards = new Map([...cards, [gamble.id, gamble]]);
+
+function dieRolled(combatantIndex: number, value: number, success: boolean) {
+	return { type: 'DieRolled', combatantIndex, cardId: 'gamble', sides: 6, hitsOn: 4, value, success };
+}
+
+/** Folds played events into both center-play histories, in order. */
+function foldCenterPlay(events: readonly unknown[]) {
+	return events.reduce<{ lastPlayedCards: LastPlayedCards; lastRolls: LastRolls }>((state, event, index) => ({
+		lastPlayedCards: recordLastPlayedCard(state.lastPlayedCards, played(event, index)),
+		lastRolls: recordLastRoll(state.lastRolls, played(event, index))
+	}), { lastPlayedCards: NO_LAST_PLAYED_CARDS, lastRolls: NO_LAST_ROLLS });
+}
+
+test('no combatant has a roll before any die is rolled', () => {
+	assert.deepEqual(NO_LAST_ROLLS, {});
+});
+
+test('a played Chance card\'s center play slot carries its badge and face-range lines', () => {
+	const { lastPlayedCards, lastRolls } = foldCenterPlay([cardPlayed(1, 'gamble')]);
+	const [, goblin] = computeCenterPlaySlots(makeView(0), lastPlayedCards, chanceCards, lastRolls);
+	assert.deepEqual(goblin, {
+		kind: 'played', combatantIndex: 1, combatantName: 'Goblin', cardId: 'gamble', card: gamble, cardName: 'Gamble',
+		summary: 'Draw 1\n4–6: Deal 12\n1–3: Lose 3 HP',
+		badge: { sides: 6, hitsOn: 4, odds: 50, glyph: 'square' },
+		roll: null
+	});
+});
+
+test('a hit shows on the roller\'s center play slot as a result die', () => {
+	const { lastPlayedCards, lastRolls } = foldCenterPlay([cardPlayed(1, 'gamble'), dieRolled(1, 5, true)]);
+	const [hero, goblin] = computeCenterPlaySlots(makeView(0), lastPlayedCards, chanceCards, lastRolls);
+	assert.equal(hero!.kind, 'empty');
+	assert.deepEqual(goblin!.kind === 'played' && goblin!.roll, { sides: 6, hitsOn: 4, value: 5, success: true, glyph: 'square', caption: '4+ hit' });
+});
+
+test('a miss shows as a result die captioned as a miss', () => {
+	const { lastPlayedCards, lastRolls } = foldCenterPlay([cardPlayed(0, 'gamble'), dieRolled(0, 2, false)]);
+	const [hero] = computeCenterPlaySlots(makeView(0), lastPlayedCards, chanceCards, lastRolls);
+	assert.deepEqual(hero!.kind === 'played' && hero!.roll, { sides: 6, hitsOn: 4, value: 2, success: false, glyph: 'square', caption: '4+ miss' });
+});
+
+test('the result die stays through other events and other combatants\' plays, until its roller plays another card', () => {
+	const kept = foldCenterPlay([cardPlayed(1, 'gamble'), dieRolled(1, 5, true), damage(0, 12, 0), cardPlayed(0, 'ember')]);
+	assert.deepEqual(kept.lastRolls, { 1: { sides: 6, hitsOn: 4, value: 5, success: true } });
+	const cleared = foldCenterPlay([cardPlayed(1, 'gamble'), dieRolled(1, 5, true), cardPlayed(1, 'ember')]);
+	assert.deepEqual(cleared.lastRolls, {});
+	const [, goblin] = computeCenterPlaySlots(makeView(0), cleared.lastPlayedCards, chanceCards, cleared.lastRolls);
+	assert.equal(goblin!.kind === 'played' && goblin!.roll, null);
+});
+
+test('events that change no roll leave the tracked rolls unchanged', () => {
+	const before = foldCenterPlay([cardPlayed(1, 'gamble'), dieRolled(1, 5, true)]).lastRolls;
+	for (const event of [
+		cardPlayed(0, 'ember'),
+		damage(0, 12, 0),
+		{ type: 'DieRolled', combatantIndex: '1', sides: 6, hitsOn: 4, value: 5, success: true },
+		null,
+		'DieRolled'
+	]) {
+		assert.equal(recordLastRoll(before, played(event)), before);
+	}
+});
+
+test('the screen view-model carries the result die in the center play slots', () => {
+	const { lastPlayedCards, lastRolls } = foldCenterPlay([cardPlayed(1, 'gamble'), dieRolled(1, 5, true)]);
+	const model = computeBattleViewModel({ view: makeView(0), turnMsRemaining: null, seat: 0, lastPlayedCards, lastRolls, cards: chanceCards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
+	assert.deepEqual(model.centerPlay, computeCenterPlaySlots(makeView(0), lastPlayedCards, chanceCards, lastRolls));
 });
 
 // --- synergy strip ---
@@ -284,7 +360,7 @@ test('a synergy slot with an unknown owner or card falls back to placeholders an
 
 test('the screen view-model carries the synergy strip', () => {
 	const view = makeView(0, { synergySlots: [{ cardId: 'ember', ownerIndex: 1, colour: 'red', stagedTurn: 1 }, null] });
-	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
+	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, lastRolls: NO_LAST_ROLLS, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.synergySlots, computeSynergySlots(view, cards));
 });
 
@@ -304,7 +380,7 @@ test('hand cards carry each own card in hand order with its definition and row c
 	assert.equal(first!.rows.action.cost, 1);
 	assert.equal(first!.rows.synergy.cost, 1);
 	// ember has no action row effects, only an 8-damage synergy.
-	assert.equal(first!.summary, 'synergy: deal 8');
+	assert.equal(first!.summary, 'Synergy: Deal 8');
 	// An unknown card shows by its id with unknown costs.
 	assert.deepEqual([second!.cardIndex, second!.cardId, second!.card, second!.name], [1, 'no-such-card', null, 'no-such-card']);
 	assert.equal(second!.rows.action.cost, null);
@@ -314,12 +390,67 @@ test('hand cards carry each own card in hand order with its definition and row c
 
 test('effect summaries describe damage to all enemies', () => {
 	const sweep = { id: 'sweep', name: 'Sweep', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damageAll', amount: 8 }] } as CardDefinition;
-	assert.equal(describeEffects(sweep), 'deal 8 to all enemies');
+	assert.equal(describeEffects(sweep), 'Deal 8 to all enemies');
 });
 
 test('effect summaries read HP loss as Lose N HP, in list order', () => {
 	const bloodPrice = { id: 'blood_price', name: 'Blood Price', colour: 'red', actionCost: 0, synergyCost: 0, action: [{ kind: 'loseHp', amount: 2 }, { kind: 'draw', amount: 3 }] } as CardDefinition;
 	assert.equal(describeEffects(bloodPrice), 'Lose 2 HP, draw 3');
+});
+
+// --- Chance card face ---
+
+function chanceCard(action: CardDefinition['action']): CardDefinition {
+	return { id: 'gamble', name: 'Gamble', colour: 'red', actionCost: 1, synergyCost: 1, action } as CardDefinition;
+}
+
+test('a Chance card lists unconditional effects, then the success face range, then the failure face range', () => {
+	const gamble = chanceCard([
+		{ kind: 'draw', amount: 1 },
+		{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], failure: [{ kind: 'loseHp', amount: 3 }] }
+	]);
+	assert.deepEqual(describeEffectLines(gamble), ['Draw 1', '4–6: Deal 12', '1–3: Lose 3 HP']);
+	assert.equal(describeEffects(gamble), 'Draw 1\n4–6: Deal 12\n1–3: Lose 3 HP');
+});
+
+test('a Chance card that hits only on its top face names that one face, and a missing failure branch has no line', () => {
+	const longShot = chanceCard([{ kind: 'roll', sides: 20, hitsOn: 20, success: [{ kind: 'damage', amount: 20 }, { kind: 'draw', amount: 1 }] }]);
+	assert.deepEqual(describeEffectLines(longShot), ['20: Deal 20, draw 1']);
+});
+
+test('a one-face failure range names that one face', () => {
+	const coinFlip = chanceCard([{ kind: 'roll', sides: 4, hitsOn: 2, success: [{ kind: 'defend', amount: 5 }], failure: [{ kind: 'loseHp', amount: 1 }] }]);
+	assert.deepEqual(describeEffectLines(coinFlip), ['2–4: Block 5', '1: Lose 1 HP']);
+});
+
+test('unconditional effects after the Roll still read first', () => {
+	const card = chanceCard([
+		{ kind: 'roll', sides: 8, hitsOn: 5, success: [{ kind: 'heal', amount: 4 }] },
+		{ kind: 'defend', amount: 3 }
+	]);
+	assert.deepEqual(describeEffectLines(card), ['Block 3', '5–8: Heal 4']);
+});
+
+test('a Chance card in hand carries a die badge: die size, Hit number, rounded odds and glyph', () => {
+	const gamble = chanceCard([{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], failure: [{ kind: 'loseHp', amount: 3 }] }]);
+	const chanceCards = new Map([...cards, [gamble.id, gamble]]);
+	const [chance, plain] = computeHandCards({ view: viewWithHand(['gamble', 'ember']), seat: 0, validActions: [], cards: chanceCards, interaction: NO_HAND_INTERACTION });
+	assert.deepEqual(chance!.badge, { sides: 6, hitsOn: 4, odds: 50, glyph: 'square' });
+	assert.equal(chance!.summary, '4–6: Deal 12\n1–3: Lose 3 HP');
+	assert.equal(plain!.badge, null);
+});
+
+test('badge odds round the share of hitting faces to a whole percent', () => {
+	const odds = (sides: 4 | 6 | 8 | 10 | 12 | 20, hitsOn: number) => dieBadge({ kind: 'roll', sides, hitsOn, success: [{ kind: 'draw', amount: 1 }] }).odds;
+	assert.equal(odds(6, 5), 33);
+	assert.equal(odds(6, 3), 67);
+	assert.equal(odds(20, 20), 5);
+	assert.equal(odds(8, 2), 88);
+});
+
+test('the badge glyph matches the die: d4 triangle, d6 square, d8 diamond, larger dice hexagonal', () => {
+	const glyph = (sides: 4 | 6 | 8 | 10 | 12 | 20) => dieBadge({ kind: 'roll', sides, hitsOn: 2, success: [{ kind: 'draw', amount: 1 }] }).glyph;
+	assert.deepEqual([4, 6, 8, 10, 12, 20].map(sides => glyph(sides as 4)), ['triangle', 'square', 'diamond', 'hexagon', 'hexagon', 'hexagon']);
 });
 
 test('a Synergy card\'s summary reads condition, then fallback, then combo', () => {
@@ -330,13 +461,13 @@ test('a Synergy card\'s summary reads condition, then fallback, then combo', () 
 		fallback: [{ kind: 'damage', amount: 10 }],
 		effect: { kind: 'damageAll', amount: 8 },
 		expiresAfterTurn: 1
-	})), 'Requires: below 50% HP · fallback: deal 10 · synergy: deal 8 to all enemies');
+	})), 'Requires: below 50% HP · Fallback: Deal 10 · Synergy: Deal 8 to all enemies');
 	assert.equal(describeEffects(synergyCard({
 		conditions: [{ type: 'didNotDefendLastTurn' }, { type: 'selfHpBelow', threshold: 0.25 }],
 		effect: { kind: 'damage', amount: 6 },
 		expiresAfterTurn: 1
-	})), 'Requires: did not defend last turn, below 25% HP · synergy: deal 6');
-	assert.equal(describeEffects(synergyCard({ conditions: [], fallback: [], effect: { kind: 'damage', amount: 6 }, expiresAfterTurn: 1 })), 'synergy: deal 6');
+	})), 'Requires: did not defend last turn, below 25% HP · Synergy: Deal 6');
+	assert.equal(describeEffects(synergyCard({ conditions: [], fallback: [], effect: { kind: 'damage', amount: 6 }, expiresAfterTurn: 1 })), 'Synergy: Deal 6');
 });
 
 test('a seat whose combatant carries no hand has no hand cards', () => {
@@ -411,7 +542,7 @@ test('hover and selection transitions do not mutate the prior interaction state'
 test('the screen view-model carries the hand cards', () => {
 	const view = viewWithHand(['ember']);
 	const validActions: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] }];
-	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, cards, classes, validActions, handInteraction: NO_HAND_INTERACTION });
+	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, lastRolls: NO_LAST_ROLLS, cards, classes, validActions, handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.hand, handCards(view, validActions));
 });
 
@@ -613,6 +744,15 @@ test('HP loss logs who lost it and floats the loss on the player\'s own panel', 
 test('HP loss by a combatant with no name to hand logs them by seat', () => {
 	const effects = computeVisualEffects({ event: { type: 'DamageDealt', sourceIndex: 4, targetIndex: 4, amount: 2, blocked: 0, cause: 'hpLoss' }, index: 1, batchIndex: 3 }, [], []);
 	assert.deepEqual(effects, [{ kind: 'log', text: '#3.1 Combatant 4 loses 2 HP' }]);
+});
+
+test('a roll logs the roller, die, face and Hit number, and floats nothing', () => {
+	assert.deepEqual(effectsFor({ type: 'DieRolled', combatantIndex: 1, cardId: 'gamble', sides: 6, hitsOn: 4, value: 5, success: true }), [
+		{ kind: 'log', text: '#3.1 Goblin: d6 → 5 (4+) HIT' }
+	]);
+	assert.deepEqual(effectsFor({ type: 'DieRolled', combatantIndex: 0, cardId: 'gamble', sides: 20, hitsOn: 11, value: 3, success: false }), [
+		{ kind: 'log', text: '#3.1 Hero: d20 → 3 (11+) MISS' }
+	]);
 });
 
 test('other amount events float a positive effect, addressing the target by id when no index is given', () => {

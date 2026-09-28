@@ -172,6 +172,20 @@ test('a played card shows in its combatant\'s center play slot as the event play
 	assert.deepEqual(stage.centerPlay.map(slot => slot.kind === 'played' ? slot.cardName : null), [null, second!.name]);
 });
 
+test('a roll shows its result die on the roller\'s center play slot as it plays, through the next commit, until the roller plays again', () => {
+	const [first, second] = catalog.cards;
+	const { screen, stage } = makeScreen(makeView(0));
+	const cardPlayed = (cardId: string) => ({ type: 'CardPlayed', combatantIndex: 1, cardId, row: 'action', destination: 'discard' });
+	const rollOf = () => stage.centerPlay.map(slot => slot.kind === 'played' ? slot.roll?.caption ?? null : null);
+	screen.showEvent({ event: cardPlayed(first!.id), index: 0, batchIndex: 0 });
+	screen.showEvent({ event: { type: 'DieRolled', combatantIndex: 1, cardId: first!.id, sides: 6, hitsOn: 4, value: 2, success: false }, index: 1, batchIndex: 0 });
+	assert.deepEqual(rollOf(), [null, '4+ miss']);
+	screen.commit(makeView(0), [], null, 0);
+	assert.deepEqual(rollOf(), [null, '4+ miss']);
+	screen.showEvent({ event: cardPlayed(second!.id), index: 0, batchIndex: 1 });
+	assert.deepEqual(rollOf(), [null, null]);
+});
+
 test('events other than a played card leave the center play area undrawn', () => {
 	const { screen, stage } = makeScreen(makeView(0));
 	const draws = stage.centerPlayDraws;

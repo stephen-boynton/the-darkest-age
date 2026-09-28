@@ -11,9 +11,10 @@
  * (`computeVisualEffects`) that the renderer plays back.
  */
 import type { BattleView } from '../session/battle-session.js';
-import type { CardDefinition, CardRow, Effect, Intent, RejectReason, StagingCondition, ValidAction } from '../rules/types.js';
+import type { CardDefinition, CardRow, Effect, RollEffect, Intent, RejectReason, StagingCondition, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { classImageUrl } from '../content/art.js';
+import { hitChance } from '../rules/roll.js';
 import { classPlaceholder, energyNameOf, type CanonicalClass } from '../content/classes.js';
 
 type PlayCardIntent = Extract<Intent, { kind: 'PLAY_CARD' }>;
@@ -84,9 +85,37 @@ export type LastPlayedCards = Readonly<Record<number, string>>;
 
 export const NO_LAST_PLAYED_CARDS: LastPlayedCards = Object.freeze({});
 
+/** A die a combatant rolled: its size, Hit number, the face it showed, and whether it hit. */
+export interface DieRoll {
+	sides: number;
+	hitsOn: number;
+	value: number;
+	success: boolean;
+}
+
+/**
+ * Each combatant's latest roll, keyed by combatant index, until that combatant
+ * plays another card — the center play area's result die. Client-side event
+ * history only, like `LastPlayedCards`: derived from played `DieRolled` and
+ * `CardPlayed` events, never from server state.
+ */
+export type LastRolls = Readonly<Record<number, DieRoll>>;
+
+export const NO_LAST_ROLLS: LastRolls = Object.freeze({});
+
+/**
+ * The result die on a center play slot: the die's glyph, green for a hit and
+ * red for a miss, showing the face value, captioned "4+ hit" or "4+ miss".
+ */
+export interface ResultDie extends DieRoll {
+	glyph: DieGlyph;
+	caption: string;
+}
+
 /**
  * One combatant's slot in the center play area: empty until that combatant
- * plays a card, then its most recently played card.
+ * plays a card, then its most recently played card, drawn as a card face, and
+ * the die that card rolled once it rolls.
  */
 export type CenterPlaySlot =
 	| { kind: 'empty'; combatantIndex: number; combatantName: string }
@@ -96,6 +125,12 @@ export type CenterPlaySlot =
 		card: CardDefinition | null;
 		/** Display name, or the card id when unknown. */
 		cardName: string;
+		/** Short effect summary (`describeEffects`); empty for an unknown card. */
+		summary: string;
+		/** A Chance card's die badge; null for any other card, or an unknown one. */
+		badge: DieBadge | null;
+		/** The roll since this card was played; null before it rolls, or for a card with no Roll. */
+		roll: ResultDie | null;
 	};
 
 /**
@@ -128,11 +163,29 @@ export interface HandCardState {
 	card: CardDefinition | null;
 	/** Display name, or the card id when unknown. */
 	name: string;
-	/** Short effect summary (`describeEffects`); empty for an unknown card. */
+	/** Short effect summary (`describeEffects`), one line per face range; empty for an unknown card. */
 	summary: string;
+	/** A Chance card's die badge; null for any other card, or an unknown one. */
+	badge: DieBadge | null;
 	rows: Record<CardRow, HandRowState>;
 	hovered: boolean;
 	selected: boolean;
+}
+
+/** The die-shaped glyph a die size draws as. */
+export type DieGlyph = 'triangle' | 'square' | 'diamond' | 'hexagon';
+
+/**
+ * A Chance card's die badge, over the art's top-right corner: the die's glyph
+ * carrying the Hit number ("4+"), with the die size ("d6") and the success
+ * odds ("50%") underneath.
+ */
+export interface DieBadge {
+	sides: number;
+	hitsOn: number;
+	/** The chance to hit as a whole percent, rounded. */
+	odds: number;
+	glyph: DieGlyph;
 }
 
 /** Which hand card, by index, the pointer is over and which is selected. */
@@ -157,6 +210,8 @@ export interface BattleViewModelInput {
 	seat: number;
 	/** Tracked via `recordLastPlayedCard`. */
 	lastPlayedCards: LastPlayedCards;
+	/** Tracked via `recordLastRoll`. */
+	lastRolls: LastRolls;
 	/** Catalog for synergy and hand card names, costs, and expiry offsets. */
 	cards: ReadonlyMap<string, CardDefinition>;
 	/** Classes, for each panel's class name, energy name, and image. */
@@ -187,7 +242,7 @@ export function computeBattleViewModel(input: BattleViewModelInput): BattleViewM
 		panels: computeCombatantPanels(input.view, input.seat, input.classes),
 		synergySlots: computeSynergySlots(input.view, input.cards),
 		lastPlayedCards: input.lastPlayedCards,
-		centerPlay: computeCenterPlaySlots(input.view, input.lastPlayedCards, input.cards),
+		centerPlay: computeCenterPlaySlots(input.view, input.lastPlayedCards, input.cards, input.lastRolls),
 		hand: computeHandCards({ view: input.view, seat: input.seat, validActions: input.validActions, cards: input.cards, interaction: input.handInteraction })
 	};
 }
@@ -289,6 +344,7 @@ export function computeHandCards(input: HandCardsInput): HandCardState[] {
 			card,
 			name: card?.name ?? cardId,
 			summary: card ? describeEffects(card) : '',
+			badge: badgeOf(card),
 			rows: { action: rowState('action', card?.actionCost), synergy: rowState('synergy', card?.synergyCost) },
 			hovered: interaction.hoveredIndex === cardIndex,
 			selected: interaction.selectedIndex === cardIndex
@@ -297,19 +353,76 @@ export function computeHandCards(input: HandCardsInput): HandCardState[] {
 }
 
 /**
- * A short human-readable effect summary for one canonical card. A Synergy
- * card reads condition, then fallback, then combo effect.
+ * A short human-readable effect summary for one canonical card: its
+ * `describeEffectLines`, one per line.
  */
 export function describeEffects(card: CardDefinition): string {
-	const parts: string[] = [];
-	if (card.action) parts.push(card.action.map(describeEffect).join(', '));
+	return describeEffectLines(card).join('\n');
+}
+
+/**
+ * A card's effect summary, line by line. An action list reads its
+ * unconditional effects first; a Chance card then reads its Roll by face
+ * range, the success range ("4–6: Deal 12", or "6: Deal 20" when only the top
+ * face hits) and then the failure range when it has a failure branch ("1–3:
+ * Lose 3 HP"). A Synergy card reads condition, then fallback, then combo
+ * effect, on one line. Each effect list reads in sentence case.
+ */
+export function describeEffectLines(card: CardDefinition): string[] {
+	const lines: string[] = [];
+	if (card.action) {
+		const unconditional = card.action.filter(effect => effect.kind !== 'roll');
+		if (unconditional.length > 0) lines.push(describeEffectList(unconditional));
+		const roll = rollOf(card);
+		if (roll) {
+			lines.push(`${faceRange(roll.hitsOn, roll.sides)}: ${describeEffectList(roll.success)}`);
+			if (roll.failure) lines.push(`${faceRange(1, roll.hitsOn - 1)}: ${describeEffectList(roll.failure)}`);
+		}
+	}
 	if (card.synergy) {
+		const parts: string[] = [];
 		const { conditions = [], fallback = [], effect } = card.synergy;
 		if (conditions.length > 0) parts.push(`Requires: ${conditions.map(describeCondition).join(', ')}`);
-		if (fallback.length > 0) parts.push(`fallback: ${fallback.map(describeEffect).join(', ')}`);
-		parts.push(`synergy: ${describeEffect(effect)}`);
+		if (fallback.length > 0) parts.push(`Fallback: ${describeEffectList(fallback)}`);
+		parts.push(`Synergy: ${describeEffectList([effect])}`);
+		lines.push(parts.join(' · '));
 	}
-	return parts.join(' · ');
+	return lines;
+}
+
+/** The die badge for a Roll. */
+export function dieBadge(roll: RollEffect): DieBadge {
+	return { sides: roll.sides, hitsOn: roll.hitsOn, odds: Math.round(hitChance(roll.sides, roll.hitsOn) * 100), glyph: dieGlyph(roll.sides) };
+}
+
+/** d4 triangle, d6 square, d8 diamond, larger dice hexagonal. */
+export function dieGlyph(sides: number): DieGlyph {
+	if (sides === 4) return 'triangle';
+	if (sides === 6) return 'square';
+	if (sides === 8) return 'diamond';
+	return 'hexagon';
+}
+
+/** A Chance card's badge; null for any other card, or none. */
+function badgeOf(card: CardDefinition | null): DieBadge | null {
+	const roll = rollOf(card);
+	return roll ? dieBadge(roll) : null;
+}
+
+/** A card's action-list Roll, if it has one (at most one per card). */
+function rollOf(card: CardDefinition | null): RollEffect | undefined {
+	return card?.action?.find((effect): effect is RollEffect => effect.kind === 'roll');
+}
+
+/** Die faces `low` to `high` inclusive, as "4–6", or just "6" for one face. */
+function faceRange(low: number, high: number): string {
+	return low === high ? `${low}` : `${low}–${high}`;
+}
+
+/** An effect list in sentence case: "Lose 2 HP, draw 3". */
+function describeEffectList(effects: readonly Effect[]): string {
+	const text = effects.map(describeEffect).join(', ');
+	return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function describeCondition(condition: StagingCondition): string {
@@ -319,6 +432,7 @@ function describeCondition(condition: StagingCondition): string {
 	}
 }
 
+/** One effect, in lower case. */
 function describeEffect(effect: Effect): string {
 	switch (effect.kind) {
 		case 'damage': return `deal ${effect.amount}`;
@@ -331,8 +445,8 @@ function describeEffect(effect: Effect): string {
 		case 'shieldTeam': return `shield team ${effect.amount}`;
 		case 'defendOther': return `block an ally ${effect.amount}`;
 		case 'damageAll': return `deal ${effect.amount} to all enemies`;
-		case 'loseHp': return `Lose ${effect.amount} HP`;
-		// Placeholder until the Chance card face (ticket 20) reads the face ranges.
+		case 'loseHp': return `lose ${effect.amount} HP`;
+		// Never reached from a card's action list, which reads its Roll by face range.
 		case 'roll': return `roll d${effect.sides}, ${effect.hitsOn}+`;
 	}
 }
@@ -470,6 +584,28 @@ export function recordLastPlayedCard(state: LastPlayedCards, played: PlayedEvent
 }
 
 /**
+ * Folds one played event into the roll history: a `DieRolled` records the
+ * roll against its combatant, and a `CardPlayed` clears that combatant's roll;
+ * any other event, or a `CardPlayed` by a combatant with no roll, returns
+ * `state` as is.
+ */
+export function recordLastRoll(state: LastRolls, played: PlayedEvent): LastRolls {
+	const event = played.event as { type?: unknown; combatantIndex?: unknown; sides?: unknown; hitsOn?: unknown; value?: unknown; success?: unknown } | null;
+	if (!event || typeof event !== 'object' || typeof event.combatantIndex !== 'number') return state;
+	const { combatantIndex } = event;
+	if (event.type === 'CardPlayed') {
+		if (!(combatantIndex in state)) return state;
+		const next: Record<number, DieRoll> = { ...state };
+		delete next[combatantIndex];
+		return next;
+	}
+	if (event.type !== 'DieRolled') return state;
+	const { sides, hitsOn, value, success } = event;
+	if (typeof sides !== 'number' || typeof hitsOn !== 'number' || typeof value !== 'number' || typeof success !== 'boolean') return state;
+	return { ...state, [combatantIndex]: { sides, hitsOn, value, success } };
+}
+
+/**
  * Folds one played event into the drawn combatant panels, so a hit moves its
  * target's panel as it lands rather than at the next commit: a `DamageDealt`
  * lowers the panel at `targetIndex` — `hp` by `amount` (the HP lost) and
@@ -490,15 +626,26 @@ export function applyPlayedEventToPanels(panels: CombatantPanel[], played: Playe
 
 /**
  * The center play area: one persistent slot per combatant index, dead or
- * alive, showing its last played card from `lastPlayedCards`.
+ * alive, showing its last played card from `lastPlayedCards` and its roll
+ * since, from `lastRolls`.
  */
-export function computeCenterPlaySlots(view: BattleView, lastPlayedCards: LastPlayedCards, cards: ReadonlyMap<string, CardDefinition>): CenterPlaySlot[] {
+export function computeCenterPlaySlots(view: BattleView, lastPlayedCards: LastPlayedCards, cards: ReadonlyMap<string, CardDefinition>, lastRolls: LastRolls): CenterPlaySlot[] {
 	return view.combatants.map((combatant, combatantIndex) => {
 		const cardId = lastPlayedCards[combatantIndex];
 		if (cardId === undefined) return { kind: 'empty', combatantIndex, combatantName: combatant.name };
 		const card = cards.get(cardId) ?? null;
-		return { kind: 'played', combatantIndex, combatantName: combatant.name, cardId, card, cardName: card?.name ?? cardId };
+		const roll = lastRolls[combatantIndex];
+		return {
+			kind: 'played', combatantIndex, combatantName: combatant.name, cardId, card, cardName: card?.name ?? cardId,
+			summary: card ? describeEffects(card) : '',
+			badge: badgeOf(card),
+			roll: roll ? resultDie(roll) : null
+		};
 	});
+}
+
+function resultDie(roll: DieRoll): ResultDie {
+	return { ...roll, glyph: dieGlyph(roll.sides), caption: `${roll.hitsOn}+ ${roll.success ? 'hit' : 'miss'}` };
 }
 
 /** The combatant panel a visual effect lands on. */
@@ -550,11 +697,16 @@ export function computeVisualEffects(played: PlayedEvent, panels: readonly Comba
 
 /** One log line for a played event; `names` are the combatant names by seat index. */
 function describeEvent(event: unknown, names: readonly string[]): string {
-	const e = event as { type?: string; amount?: number; cardIds?: unknown; cause?: unknown; targetIndex?: unknown } | null;
+	const e = event as { type?: string; amount?: number; cardIds?: unknown; cause?: unknown; targetIndex?: unknown; combatantIndex?: unknown } | null;
 	if (!e || typeof e !== 'object') return String(event);
+	const nameOf = (index: number): string => names[index] ?? `Combatant ${index}`;
 	if (e.type === 'HandDiscarded' && Array.isArray(e.cardIds)) return `HandDiscarded (${e.cardIds.length})`;
 	if (e.type === 'DamageDealt' && e.cause === 'hpLoss' && typeof e.targetIndex === 'number' && typeof e.amount === 'number') {
-		return `${names[e.targetIndex] ?? `Combatant ${e.targetIndex}`} loses ${e.amount} HP`;
+		return `${nameOf(e.targetIndex)} loses ${e.amount} HP`;
+	}
+	if (e.type === 'DieRolled' && typeof e.combatantIndex === 'number') {
+		const roll = e as unknown as DieRoll;
+		return `${nameOf(e.combatantIndex)}: d${roll.sides} → ${roll.value} (${roll.hitsOn}+) ${roll.success ? 'HIT' : 'MISS'}`;
 	}
 	return typeof e.amount === 'number' ? `${e.type} (${e.amount})` : String(e.type ?? event);
 }
