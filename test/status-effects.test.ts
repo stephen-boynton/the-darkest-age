@@ -207,7 +207,7 @@ test('healing respects maximum HP', () => {
 
 // --- Team shielding ---
 
-test('team shielding grants block to living allies other than the source', () => {
+test('team shielding grants block to every living ally, including the source', () => {
   const s = state({
     synergySlots: [null, null, null, null],
     combatants: [
@@ -218,7 +218,7 @@ test('team shielding grants block to living allies other than the source', () =>
     ]
   });
   const after = play(s, 0, 'shield_team').state;
-  assert.equal(after.combatants[0]!.block, 0, 'source gains nothing');
+  assert.equal(after.combatants[0]!.block, 4, 'the source is shielded too');
   assert.equal(after.combatants[1]!.block, 0, 'enemies gain nothing');
   assert.equal(after.combatants[2]!.block, 4);
   assert.equal(after.combatants[3]!.block, 0, 'dead allies gain nothing');

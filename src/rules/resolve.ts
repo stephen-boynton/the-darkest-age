@@ -410,10 +410,8 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
       }
       case 'shieldTeam':
         for (const ally of livingAllies(state, actor)) {
-          if (ally !== actor) {
-            ally.block += effect.amount;
-            events.push({ type: 'BlockGained', targetId: ally.id, amount: effect.amount });
-          }
+          ally.block += effect.amount;
+          events.push({ type: 'BlockGained', targetId: ally.id, amount: effect.amount });
         }
         break;
     }

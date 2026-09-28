@@ -63,7 +63,7 @@ Replaces "fewer than 2 combatants"; identical in 1v1
 BattleEnded.winnerTeam
 Co-op has a winning team, not one winner index
 BlockGained.targetId
-SHIELD_TEAM grants block to allies other than the source
+SHIELD_TEAM grants block to every living ally, including the source
 CardsDrawn.cardIds: string[] | null + count
 Allows redaction for other viewers
 Implementation rules:

@@ -98,10 +98,10 @@ test('an explicit allied target is rejected as a no-op', () => {
 
 // --- Ally effects ---
 
-test('shieldTeam hits every living ally including the source? no — allies other than the source', () => {
+test('shieldTeam hits every living ally, including the source', () => {
   const s = state([combatant('a', 0, { hand: ['shield'] }), combatant('b', 0, { alive: false }), combatant('c', 0), combatant('d', 1)]);
   const result = play(s);
-  assert.equal(result.state.combatants[0]!.block, 0);
+  assert.equal(result.state.combatants[0]!.block, 4);
   assert.equal(result.state.combatants[2]!.block, 4);
   assert.equal(result.state.combatants[3]!.block, 0);
 });

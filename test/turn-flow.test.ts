@@ -174,13 +174,13 @@ test('poison without a target is a no-op, not self-poison', () => {
   assert.deepEqual(result.state.combatants[0]!.statuses, {});
 });
 
-test('shieldTeam grants block to living teammates but not the source', () => {
+test('shieldTeam grants block to living teammates, the source included', () => {
   const shield: [string, CardDefinition] = card('ward', { action: [{ kind: 'shieldTeam', amount: 4 }] });
   const local = new Map(cards); local.set(...shield);
   const s = state({ combatants: [combatant('a', 0, { hand: ['ward'] }), combatant('b', 0), combatant('c', 0, { alive: false }), combatant('d', 1)] });
   s.synergySlots = [null, null, null, null];
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, local);
-  assert.equal(result.state.combatants[0]!.block, 0);
+  assert.equal(result.state.combatants[0]!.block, 4);
   assert.equal(result.state.combatants[1]!.block, 4);
   assert.equal(result.state.combatants[2]!.block, 0);
   assert.equal(result.state.combatants[3]!.block, 0);

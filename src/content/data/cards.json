@@ -41,7 +41,7 @@
 		"action": [
 			{
 				"kind": "shieldTeam",
-				"amount": 5
+				"amount": 10
 			}
 		]
 	},

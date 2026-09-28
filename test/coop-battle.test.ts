@@ -98,9 +98,10 @@ test('a seeded coop battle demonstrates Ember and Mend combos plus team shieldin
   assert.ok(events.some(e => e.type === 'DamageDealt' && e.sourceIndex === 0 && e.targetIndex === 2 && e.amount === 8 && e.blocked === 0));
   assert.ok(events.some(e => e.type === 'DamageDealt' && e.sourceIndex === 1 && e.targetIndex === 2 && e.amount === 8 && e.blocked === 0));
 
-  // Team shielding: one BlockGained per living ally other than the source (pyre), correct targetId.
+  // Team shielding: one BlockGained per living ally, the source (pyre) included, correct targetId.
   assert.deepEqual(events.filter(e => e.type === 'BlockGained'), [
-    { type: 'BlockGained', targetId: 'warden', amount: 4 }
+    { type: 'BlockGained', targetId: 'warden', amount: 4 },
+    { type: 'BlockGained', targetId: 'pyre', amount: 4 }
   ]);
 
   // Mend combo: heals the held slot's owner (pyre) from 30 back to full, and the pairing warden too.
@@ -109,9 +110,10 @@ test('a seeded coop battle demonstrates Ember and Mend combos plus team shieldin
   // Wight's attack was partly absorbed by the team shield (4 blocked, 2 hp loss for warden).
   assert.ok(events.some(e => e.type === 'DamageDealt' && e.sourceIndex === 2 && e.targetIndex === 0 && e.amount === 2 && e.blocked === 4));
 
-  // Final state: both combos resolved cleanly, no dead slots, correct hp/block, turn advanced.
+  // Final state: both combos resolved cleanly, no dead slots, correct hp/block, turn advanced. Pyre
+  // keeps its own team shield until its next turn start.
   assert.deepEqual(state.synergySlots, [null, null, null]);
-  assert.deepEqual(state.combatants.map(c => [c.hp, c.block]), [[35, 0], [35, 0], [74, 0]]);
+  assert.deepEqual(state.combatants.map(c => [c.hp, c.block]), [[35, 0], [35, 4], [74, 0]]);
   assert.equal(state.turnNumber, 2);
   assert.equal(state.phase, 'MAIN');
 });
