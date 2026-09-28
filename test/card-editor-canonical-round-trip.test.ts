@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadCanonicalCards, saveCanonicalCard } from '../src/card-editor/src/lib/canonical-store.js';
 import { loadCanonicalDecks, saveCanonicalDeck } from '../src/card-editor/src/lib/canonical-deck-store.js';
-import { blankCard, draftToCanonicalCard, validateDraft } from '../src/card-editor/src/lib/card-draft.js';
+import { blankCard, canonicalCardToDraft, draftToCanonicalCard, validateDraft } from '../src/card-editor/src/lib/card-draft.js';
 import { loadCanonicalClasses, saveCanonicalClass } from '../src/card-editor/src/lib/canonical-class-store.js';
 import { classDraftToDefinition, emptyClassDraft } from '../src/card-editor/src/lib/class-draft.js';
 import { validateContent, type RawContent } from '../src/content/catalog.js';
@@ -120,6 +120,40 @@ test('an editor-authored gated Synergy card loads through validateContent with i
 			expiresAfterTurn: 1,
 		});
 		assert.equal(card?.action, undefined);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// Chance cards ticket 16: an Action card holds an ordered effect list. One
+// authored in the editor saves in order, loads through the game catalog, and
+// reloads into the editor to exactly what was saved.
+test('an editor-authored multi-effect Action card loads deep-equal to what was saved', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'round-trip-multi-'));
+	try {
+		const file = join(dir, 'cards.json');
+		writeFileSync(file, JSON.stringify(BASE.cards, null, '\t') + '\n');
+		const draft = blankCard();
+		Object.assign(draft, { name: 'Bracing Strike', id: 'bracing_strike', idEdited: true });
+		draft.action.cost = 2;
+		draft.action.effects = [
+			{ kind: 'effect', effectType: 'defend', params: { block: 3 } },
+			{ kind: 'effect', effectType: 'attack', params: { damage: 5 } },
+			{ kind: 'effect', effectType: 'draw', params: { amount: 1 } },
+		];
+		assert.deepEqual(validateDraft(draft), []);
+		const saved = draftToCanonicalCard(draft).card;
+		assert.equal(saveCanonicalCard(file, saved, { mode: 'create' }).status, 'saved');
+
+		const { cards } = loadCanonicalCards(file);
+		const card = validateContent(minimalContent(cards)).cards.find((c) => c.id === 'bracing_strike');
+		assert.deepEqual(card?.action, [{ kind: 'defend', amount: 3 }, { kind: 'damage', amount: 5 }, { kind: 'draw', amount: 1 }]);
+
+		const raw = cards.find((c) => c.id === 'bracing_strike')!;
+		assert.deepEqual(raw, saved);
+		const reloaded = canonicalCardToDraft(raw);
+		assert.deepEqual(validateDraft(reloaded), []);
+		assert.deepEqual(draftToCanonicalCard(reloaded).card, saved);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import {
+	addActionEffect,
 	blankCard,
 	canonicalCardToDraft,
 	draftToCanonicalCard,
+	moveActionEffect,
+	removeActionEffect,
 	validateDraft,
 } from './card-draft'
 import type { CanonicalCard } from './canonical-card'
-import type { ConditionDraft } from './card-draft'
+import type { CardDraft, ConditionDraft, EffectDraft } from './card-draft'
+
+/** The plain effect at `index` in the draft's Action list. */
+function effectAt(draft: CardDraft, index: number): EffectDraft {
+	const item = draft.action.effects[index]
+	if (item?.kind !== 'effect') throw new Error(`action.effects[${index}] is not a plain effect`)
+	return item
+}
 
 /** A valid Synergy-only draft: fallback attack 10, combo attack_all 8. */
 function gatedDraft() {
@@ -25,8 +35,8 @@ describe('blankCard', () => {
 		expect(draft.actionEnabled).toBe(true)
 		expect(draft.synergyEnabled).toBe(false)
 		expect(draft.action.cost).toBe(1)
-		expect(draft.action.effectType).toBe('attack')
-		expect(draft.action.params.damage).toBe(1)
+		expect(effectAt(draft, 0).effectType).toBe('attack')
+		expect(effectAt(draft, 0).params.damage).toBe(1)
 		expect(draft.colour).toBe('red')
 		expect(draft.name).toBe('')
 		expect(draft.id).toBe('')
@@ -49,7 +59,7 @@ describe('canonicalCardToDraft round-trips', () => {
 		expect(draft.actionEnabled).toBe(true)
 		expect(draft.synergyEnabled).toBe(false)
 		expect(draft.colour).toBe('red')
-		expect(draft.action.params.damage).toBe(6)
+		expect(effectAt(draft, 0).params.damage).toBe(6)
 		expect(draft.action.cost).toBe(1)
 		expect(draft.artFamily).toBe('Attack_Card')
 		const { card: out } = draftToCanonicalCard(draft)
@@ -67,9 +77,9 @@ describe('canonicalCardToDraft round-trips', () => {
 			action: [{ kind: 'poison', amount: 3, duration: 2 }],
 		}
 		const draft = canonicalCardToDraft(card)
-		expect(draft.action.effectType).toBe('apply_status')
-		expect(draft.action.params.status_type).toBe('poison')
-		expect(draft.action.params.duration).toBe(2)
+		expect(effectAt(draft, 0).effectType).toBe('apply_status')
+		expect(effectAt(draft, 0).params.status_type).toBe('poison')
+		expect(effectAt(draft, 0).params.duration).toBe(2)
 		expect(draft.exhaust).toBe(true)
 		const { card: out } = draftToCanonicalCard(draft)
 		expect(out).toEqual(card)
@@ -85,7 +95,7 @@ describe('canonicalCardToDraft round-trips', () => {
 			action: [{ kind: 'frail', amount: -2, duration: 1 }],
 		}
 		const draft = canonicalCardToDraft(card)
-		expect(draft.action.params.magnitude).toBe(-2)
+		expect(effectAt(draft, 0).params.magnitude).toBe(-2)
 		const { card: out } = draftToCanonicalCard(draft)
 		expect(out).toEqual(card)
 	})
@@ -132,7 +142,7 @@ describe('canonicalCardToDraft round-trips', () => {
 			action: [{ kind: 'shieldTeam', amount: 4 }],
 		}
 		const draft = canonicalCardToDraft(card)
-		expect(draft.action.effectType).toBe('shield_team')
+		expect(effectAt(draft, 0).effectType).toBe('shield_team')
 		const { card: out } = draftToCanonicalCard(draft)
 		expect(out).toEqual(card)
 	})
@@ -147,8 +157,8 @@ describe('canonicalCardToDraft round-trips', () => {
 			action: [{ kind: 'defendOther', amount: 6 }],
 		}
 		const draft = canonicalCardToDraft(card)
-		expect(draft.action.effectType).toBe('defend_other')
-		expect(draft.action.params).toEqual({ block: 6 })
+		expect(effectAt(draft, 0).effectType).toBe('defend_other')
+		expect(effectAt(draft, 0).params).toEqual({ block: 6 })
 		const { card: out } = draftToCanonicalCard(draft)
 		expect(out).toEqual(card)
 	})
@@ -261,8 +271,8 @@ describe('draftToCanonicalCard', () => {
 		const draft = blankCard()
 		draft.name = 'X'
 		draft.id = 'x'
-		draft.action.effectType = 'shield_team'
-		draft.action.params = { block: 7 }
+		effectAt(draft, 0).effectType = 'shield_team'
+		effectAt(draft, 0).params = { block: 7 }
 		expect(draftToCanonicalCard(draft).card.action).toEqual([{ kind: 'shieldTeam', amount: 7 }])
 	})
 })
@@ -303,10 +313,10 @@ describe('validateDraft (canonical contract)', () => {
 		const draft = blankCard()
 		draft.name = 'X'
 		draft.id = 'x'
-		draft.action.params.damage = 0
+		effectAt(draft, 0).params.damage = 0
 		const errors = validateDraft(draft)
 		expect(errors).toContainEqual({
-			field: 'action.params.damage',
+			field: 'action.effects[0].params.damage',
 			message: expect.stringContaining('damage'),
 		})
 	})
@@ -315,11 +325,11 @@ describe('validateDraft (canonical contract)', () => {
 		const draft = blankCard()
 		draft.name = 'X'
 		draft.id = 'x'
-		draft.action.effectType = 'debuff_all'
-		draft.action.params = { status_type: 'poison', magnitude: 1, duration: 1 }
+		effectAt(draft, 0).effectType = 'debuff_all'
+		effectAt(draft, 0).params = { status_type: 'poison', magnitude: 1, duration: 1 }
 		const errors = validateDraft(draft)
 		expect(errors).toContainEqual({
-			field: 'action.effect_type',
+			field: 'action.effects[0].effect_type',
 			message: expect.stringMatching(/not supported by the canonical card contract/),
 		})
 	})
@@ -328,11 +338,11 @@ describe('validateDraft (canonical contract)', () => {
 		const draft = blankCard()
 		draft.name = 'X'
 		draft.id = 'x'
-		draft.action.effectType = 'apply_status'
-		draft.action.params = { status_type: 'terrified', magnitude: 1, duration: 2 }
+		effectAt(draft, 0).effectType = 'apply_status'
+		effectAt(draft, 0).params = { status_type: 'terrified', magnitude: 1, duration: 2 }
 		const errors = validateDraft(draft)
 		expect(errors).toContainEqual({
-			field: 'action.params.status_type',
+			field: 'action.effects[0].params.status_type',
 			message: expect.stringMatching(/Supported statuses: poison, strength, frail/),
 		})
 	})
@@ -429,5 +439,111 @@ describe('validateDraft (canonical contract)', () => {
 			field: 'colour',
 			message: expect.stringContaining('red, blue, green'),
 		})
+	})
+})
+
+describe('Action effect list (chance cards ticket 16)', () => {
+	const bracing: CanonicalCard = {
+		id: 'bracing_strike',
+		name: 'Bracing Strike',
+		colour: 'blue',
+		actionCost: 2,
+		synergyCost: 1,
+		action: [{ kind: 'defend', amount: 3 }, { kind: 'damage', amount: 5 }, { kind: 'draw', amount: 1 }],
+	}
+
+	it('loads every canonical action effect into the list, in order', () => {
+		const draft = canonicalCardToDraft(bracing)
+		expect(draft.action.effects).toEqual([
+			{ kind: 'effect', effectType: 'defend', params: { block: 3 } },
+			{ kind: 'effect', effectType: 'attack', params: { damage: 5 } },
+			{ kind: 'effect', effectType: 'draw', params: { amount: 1 } },
+		])
+	})
+
+	it('saves the list in order and loads back to what was saved', () => {
+		const draft = canonicalCardToDraft(bracing)
+		expect(validateDraft(draft)).toEqual([])
+		expect(draftToCanonicalCard(draft).card).toEqual(bracing)
+	})
+
+	it('adds a Deal 1 to the end, removes by index and reorders', () => {
+		const draft = canonicalCardToDraft(bracing)
+		addActionEffect(draft)
+		expect(draft.action.effects.map((e) => e.kind === 'effect' && e.effectType)).toEqual(['defend', 'attack', 'draw', 'attack'])
+		expect(effectAt(draft, 3).params).toEqual({ damage: 1 })
+		removeActionEffect(draft, 1)
+		expect(draft.action.effects.map((e) => e.kind === 'effect' && e.effectType)).toEqual(['defend', 'draw', 'attack'])
+		moveActionEffect(draft, 2, 0)
+		expect(draft.action.effects.map((e) => e.kind === 'effect' && e.effectType)).toEqual(['attack', 'defend', 'draw'])
+		moveActionEffect(draft, 0, 3) // out of range: nothing moves
+		expect(draftToCanonicalCard(draft).card.action).toEqual([{ kind: 'damage', amount: 1 }, { kind: 'defend', amount: 3 }, { kind: 'draw', amount: 1 }])
+	})
+
+	it('errors on an Action card with no effects', () => {
+		const draft = canonicalCardToDraft(bracing)
+		for (let i = 0; i < 3; i++) removeActionEffect(draft, 0)
+		expect(validateDraft(draft)).toContainEqual({ field: 'action.effects', message: 'An Action card needs at least one effect' })
+	})
+
+	it('pins item errors to list-index paths', () => {
+		const draft = canonicalCardToDraft(bracing)
+		effectAt(draft, 1).params.damage = 0
+		effectAt(draft, 2).params.amount = 0
+		const errors = validateDraft(draft)
+		expect(errors).toContainEqual({ field: 'action.effects[1].params.damage', message: expect.stringContaining('damage') })
+		expect(errors).toContainEqual({ field: 'action.effects[2].params.amount', message: expect.stringContaining('amount') })
+		expect(errors.filter((e) => e.field.startsWith('action.effects[0]'))).toEqual([])
+	})
+})
+
+describe('loading never silently drops content (chance cards ticket 16)', () => {
+	const twinFallback: CanonicalCard = {
+		id: 'twin_ember',
+		name: 'Twin Ember',
+		colour: 'red',
+		actionCost: 1,
+		synergyCost: 1,
+		synergy: { fallback: [{ kind: 'damage', amount: 3 }, { kind: 'draw', amount: 1 }], effect: { kind: 'damageAll', amount: 4 }, expiresAfterTurn: 1 },
+	}
+
+	it('holds a multi-effect Synergy fallback with an actionable error and saves it unchanged', () => {
+		const draft = canonicalCardToDraft(twinFallback)
+		expect(validateDraft(draft)).toEqual([
+			{ field: 'synergy.fallback', message: expect.stringMatching(/2 effects.*Discard the loaded fallback/) },
+		])
+		expect(draftToCanonicalCard(draft).card).toEqual(twinFallback)
+	})
+
+	it('saves the fallback field once the held fallback is discarded', () => {
+		const draft = canonicalCardToDraft(twinFallback)
+		delete draft.synergy.heldFallback
+		expect(validateDraft(draft)).toEqual([])
+		expect(draftToCanonicalCard(draft).card.synergy?.fallback).toEqual([{ kind: 'damage', amount: 1 }])
+	})
+
+	it('keeps an action effect of a kind the editor cannot show, in place, with an error on its item', () => {
+		const card = {
+			id: 'odd',
+			name: 'Odd',
+			colour: 'red',
+			actionCost: 1,
+			synergyCost: 1,
+			action: [{ kind: 'defend', amount: 2 }, { kind: 'mystery', amount: 1 }, { kind: 'damage', amount: 4 }],
+		} as unknown as CanonicalCard
+		const draft = canonicalCardToDraft(card)
+		expect(draft.action.effects[1]).toEqual({ kind: 'unsupported', effect: { kind: 'mystery', amount: 1 } })
+		expect(validateDraft(draft)).toEqual([{ field: 'action.effects[1]', message: expect.stringMatching(/"mystery".*Remove it/) }])
+		expect(draftToCanonicalCard(draft).card).toEqual(card)
+		removeActionEffect(draft, 1)
+		expect(validateDraft(draft)).toEqual([])
+	})
+
+	it('holds a combo effect of a kind the editor cannot show, with an error on the combo', () => {
+		const card = { ...twinFallback, synergy: { effect: { kind: 'mystery', amount: 1 }, expiresAfterTurn: 1 } } as unknown as CanonicalCard
+		const draft = canonicalCardToDraft(card)
+		expect(draft.synergyEnabled).toBe(true)
+		expect(validateDraft(draft)).toEqual([{ field: 'synergy.combo', message: expect.stringMatching(/"mystery".*Discard/) }])
+		expect(draftToCanonicalCard(draft).card).toEqual(card)
 	})
 })

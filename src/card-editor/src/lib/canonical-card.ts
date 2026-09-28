@@ -136,11 +136,6 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 		actionList!.forEach((effect, i) => {
 			for (const error of validateCanonicalEffect(effect, `action[${i}]`)) errors.push(error);
 		});
-		if (actionList!.length > 1) {
-			errors.push(
-				`The card editor expresses a single action effect; this card has ${actionList!.length}. Edit it in cards.json directly or reduce it to one effect`,
-			);
-		}
 	}
 	if (hasSynergy) {
 		const synergy = card.synergy as { conditions?: unknown; fallback?: unknown; effect: unknown; expiresAfterTurn: unknown };

@@ -47,6 +47,11 @@ describe('validateCanonicalCard', () => {
 		expect(validateCanonicalCard(card)).toEqual([]);
 	});
 
+	it('accepts an ordered list of action effects (chance cards ticket 16)', () => {
+		const card: CanonicalCard = { ...validCard, action: [{ kind: 'defend', amount: 3 }, { kind: 'damage', amount: 5 }, { kind: 'draw', amount: 1 }] };
+		expect(validateCanonicalCard(card)).toEqual([]);
+	});
+
 	it('rejects duplicate ids with an actionable message', () => {
 		const errors = validateCanonicalCard(validCard, new Set(['fire_bolt']));
 		expect(errors).toHaveLength(1);
