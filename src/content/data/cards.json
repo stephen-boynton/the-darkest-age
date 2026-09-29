@@ -177,5 +177,85 @@
 				"duration": 3
 			}
 		]
+	},
+	{
+		"id": "wild_swing",
+		"name": "Wild Swing",
+		"colour": "red",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"action": [
+			{
+				"kind": "roll",
+				"sides": 6,
+				"hitsOn": 3,
+				"success": [
+					{
+						"kind": "damage",
+						"amount": 8
+					}
+				]
+			}
+		],
+		"art_family": "Moon_Card",
+		"art_tier": 2
+	},
+	{
+		"id": "reckless_blow",
+		"name": "Reckless Blow",
+		"colour": "red",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"action": [
+			{
+				"kind": "roll",
+				"sides": 6,
+				"hitsOn": 4,
+				"success": [
+					{
+						"kind": "damage",
+						"amount": 13
+					}
+				],
+				"failure": [
+					{
+						"kind": "loseHp",
+						"amount": 5
+					}
+				]
+			}
+		],
+		"art_family": "Moon_Card",
+		"art_tier": 7
+	},
+	{
+		"id": "gambit_guard",
+		"name": "Gambit Guard",
+		"colour": "blue",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"action": [
+			{
+				"kind": "defend",
+				"amount": 2
+			},
+			{
+				"kind": "roll",
+				"sides": 4,
+				"hitsOn": 3,
+				"success": [
+					{
+						"kind": "defend",
+						"amount": 4
+					},
+					{
+						"kind": "draw",
+						"amount": 1
+					}
+				]
+			}
+		],
+		"art_family": "Moon_Card",
+		"art_tier": 4
 	}
 ]

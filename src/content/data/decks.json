@@ -63,5 +63,20 @@
 			"defend",
 			"defend"
 		]
+	},
+	"warden_chance": {
+		"name": "Warden (Chance)",
+		"description": "A protector who trusts the dice.",
+		"cards": [
+			"wild_swing",
+			"wild_swing",
+			"reckless_blow",
+			"gambit_guard",
+			"gambit_guard",
+			"defend",
+			"bulwark",
+			"shield_the_fallen",
+			"shield_the_fallen"
+		]
 	}
 }

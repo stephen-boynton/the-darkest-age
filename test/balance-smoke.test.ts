@@ -11,7 +11,7 @@ import { loadContentCatalog } from '../src/content/catalog.js';
 
 const catalog = loadContentCatalog();
 const cards = new Map(catalog.cards.map(card => [card.id, card]));
-/** About 200 fixed seeds across the three presets, each seed played by both profiles with the seats both ways round. */
+/** About 270 fixed seeds across the four presets, each seed played by both profiles with the seats both ways round. */
 const SEEDS_PER_PRESET = 67;
 const smoke = (name: string): BalanceRequest => ({ ...BALANCE_PRESETS[name]!, seeds: { from: 1000, count: SEEDS_PER_PRESET } });
 const reports = Object.fromEntries(Object.keys(BALANCE_PRESETS).map(name => [name, runBalance(smoke(name), { catalog })]));
@@ -57,5 +57,12 @@ test('the Warden mirror falls inside a loose band under both profiles', () => {
   for (const matchup of reports['pvp-warden-mirror']!.matchups) {
     const rate = matchup.teamWins[0]! / matchup.games;
     assert.ok(rate >= 0.35 && rate <= 0.65, `${matchup.name}: team 0 won ${rate}`);
+  }
+});
+
+test('the Chance deck rolls in the smoke run under both profiles', () => {
+  for (const matchup of reports['chance-warden']!.matchups) {
+    const rolls = Object.values(matchup.totals.perCardRolls).flatMap(Object.values).reduce((sum, die) => sum + die.rolls, 0);
+    assert.ok(rolls > 0, `${matchup.name} made no rolls`);
   }
 });

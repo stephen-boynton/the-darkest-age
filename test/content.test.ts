@@ -88,6 +88,42 @@ test('the shipped catalog carries the Sharpshot and Fireball reference Synergy c
   assert.deepEqual([byId.get('fireball')?.colour, byId.get('fireball')?.synergyCost, byId.get('fireball')?.action], ['red', 2, undefined]);
 });
 
+/** A card's action list with every amount dropped: its shape, which retuning within the balance band never changes. */
+const shapeOf = (effects: readonly RawEffect[] | undefined): unknown => effects?.map(effect => effect.kind === 'roll'
+  ? { kind: 'roll', sides: effect.sides, hitsOn: effect.hitsOn, success: shapeOf(effect.success as RawEffect[]), failure: shapeOf(effect.failure as RawEffect[] | undefined) }
+  : effect.kind);
+
+test('the shipped catalog carries the starter Chance cards: Wild Swing, Reckless Blow and Gambit Guard', () => {
+  const catalog = loadContentCatalog();
+  const byId = new Map(catalog.cards.map(c => [c.id, c]));
+  const summary = (id: string) => {
+    const c = byId.get(id);
+    return c && { name: c.name, colour: c.colour, actionCost: c.actionCost, exhaust: c.exhaust ?? false, action: shapeOf(c.action as RawEffect[]) };
+  };
+  assert.deepEqual(summary('wild_swing'), {
+    name: 'Wild Swing', colour: 'red', actionCost: 1, exhaust: false,
+    action: [{ kind: 'roll', sides: 6, hitsOn: 3, success: ['damage'], failure: undefined }]
+  });
+  assert.deepEqual(summary('reckless_blow'), {
+    name: 'Reckless Blow', colour: 'red', actionCost: 1, exhaust: false,
+    action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: ['damage'], failure: ['loseHp'] }]
+  });
+  assert.deepEqual(summary('gambit_guard'), {
+    name: 'Gambit Guard', colour: 'blue', actionCost: 1, exhaust: false,
+    action: ['defend', { kind: 'roll', sides: 4, hitsOn: 3, success: ['defend', 'draw'], failure: undefined }]
+  });
+});
+
+test('the shipped warden_chance deck keeps the Warden\'s nine cards with the Chance cards in its attack and defend slots', () => {
+  const catalog = loadContentCatalog();
+  const deck = catalog.decks.get('warden_chance');
+  assert.equal(deck?.name, 'Warden (Chance)');
+  assert.deepEqual([...deck!.cards].sort(), [
+    'bulwark', 'defend', 'gambit_guard', 'gambit_guard', 'reckless_blow', 'shield_the_fallen', 'shield_the_fallen', 'wild_swing', 'wild_swing'
+  ]);
+  assert.deepEqual([...catalog.classes.values()].filter(c => c.defaultDeck === 'warden_chance'), [], 'no class ships with it as its default deck');
+});
+
 test('shipped card data matches the TypeScript module', () => {
   const catalog = loadContentCatalog();
   assert.deepEqual(catalog.cards, tsCards);

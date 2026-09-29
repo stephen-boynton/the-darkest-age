@@ -130,6 +130,63 @@ test('editor-saved card and deck resolve through the validated catalog, a mode s
 	}
 });
 
+test('an editor-saved Roll card with a Lose HP backfire loads through validateContent and rolls once on the real rng', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'integration-roll-'));
+	try {
+		const cardsFile = join(dir, 'cards.json');
+		const decksFile = join(dir, 'decks.json');
+		writeFileSync(cardsFile, JSON.stringify(BASE_CARDS, null, '\t') + '\n');
+		writeFileSync(decksFile, '{}\n');
+
+		// A Reckless Blow shape: a Roll with a success branch and a Lose HP failure branch.
+		const gamble = {
+			id: 'gamble',
+			name: 'Gamble',
+			colour: 'red',
+			actionCost: 1,
+			synergyCost: 1,
+			action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 15 }], failure: [{ kind: 'loseHp', amount: 3 }] }],
+			art_family: 'Moon_Card',
+			art_tier: 7,
+		};
+		assert.equal(saveCanonicalCard(cardsFile, gamble, { mode: 'create' }).status, 'saved');
+		assert.equal(
+			saveCanonicalDeck(
+				decksFile,
+				{ id: 'hero_deck', name: 'Hero Deck', description: 'Attack and gamble.', cards: ['attack', 'gamble'] },
+				cardsFile,
+				{ mode: 'create' },
+			).status,
+			'saved',
+		);
+
+		const { cards } = loadCanonicalCards(cardsFile);
+		const decks = JSON.parse(readFileSync(decksFile, 'utf-8')) as RawContent['decks'];
+		const catalog = validateContent(modeContent(cards, decks));
+		assert.deepEqual(catalog.cards.find((c) => c.id === 'gamble')?.action, gamble.action, 'the Roll loads as it was saved');
+
+		const staged = structuredClone(createBattleSession('pve', 7, catalog).state);
+		staged.combatants[0]!.deck = [];
+		staged.combatants[0]!.hand = ['gamble'];
+		const { events } = resolve(staged, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, cardIndex(catalog.cards));
+
+		const played = events.findIndex((e) => e.type === 'CardPlayed' && e.cardId === 'gamble');
+		const rolled = events.findIndex((e) => e.type === 'DieRolled');
+		assert.ok(played >= 0 && rolled > played, 'CardPlayed comes before DieRolled');
+		const roll = events[rolled]!;
+		assert.ok(roll.type === 'DieRolled' && roll.combatantIndex === 0 && roll.cardId === 'gamble' && roll.sides === 6 && roll.hitsOn === 4);
+		assert.equal(roll.success, roll.value >= 4, 'the named outcome matches the face against the Hit number');
+
+		// Only the named branch's events follow the roll: the hit's damage to the target, or the backfire on the roller.
+		const branch = events.slice(rolled + 1).filter((e) => e.type === 'DamageDealt');
+		const hit = { type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 15, blocked: 0, cause: 'damage' };
+		const backfire = { type: 'DamageDealt', sourceIndex: 0, targetIndex: 0, amount: 3, blocked: 0, cause: 'hpLoss' };
+		assert.deepEqual(branch, [roll.success ? hit : backfire]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test('the client-facing art reference for an editor-saved card resolves to a real canonical art file', () => {
 	// The raw editor-saved entry is what the server would ship as card metadata.
 	const art = resolveCardArt({ art_family: 'Thunder_Card', art_tier: 3 });

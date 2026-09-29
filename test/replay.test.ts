@@ -15,7 +15,8 @@ const cards = new Map([
   card('venom', { action: [{ kind: 'poison', amount: 2, duration: 3 }] }),
   card('heavy', { actionCost: 2, action: [{ kind: 'damage', amount: 25 }] }),
   card('ember', { synergyCost: 1, synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
-  card('ward', { action: [{ kind: 'shieldTeam', amount: 4 }] })
+  card('ward', { action: [{ kind: 'shieldTeam', amount: 4 }] }),
+  card('coin', { actionCost: 0, action: [{ kind: 'roll', sides: 4, hitsOn: 3, success: [{ kind: 'damage', amount: 2 }], failure: [{ kind: 'loseHp', amount: 1 }] }] })
 ]);
 
 const duelSpecs: CombatantSpec[] = [
@@ -103,11 +104,13 @@ test('different seeds shuffle the decks differently while each seed replays iden
 
 // --- Replay coverage of the full feature surface ---
 
-test('replay coverage reaches deck reshuffle, effects, statuses, targeting, death, synergy expiry, and completion', () => {
-  // A slot pre-staged on turn 0 expires at the wrap to turn 2, so the driven game emits SynergyExpired.
+test('replay coverage reaches deck reshuffle, effects, statuses, targeting, death, synergy expiry, rolls, and completion', () => {
+  // A slot pre-staged on turn 0 expires at the wrap to turn 2, so the driven game emits SynergyExpired. A free
+  // coin-flip Chance card in each opening hand rolls once per seat: on this seed, one hit and one miss.
   const withStagedSlot = (): BattleState => {
     const s = initialBattle();
     s.synergySlots[0] = { cardId: 'ember', ownerIndex: 0, colour: 'red', stagedTurn: 0 };
+    for (const combatant of s.combatants) combatant.hand.unshift('coin');
     return s;
   };
   const intents = drive(new BattleSession(withStagedSlot(), cards));
@@ -124,6 +127,7 @@ test('replay coverage reaches deck reshuffle, effects, statuses, targeting, deat
   assert.ok(types.has('ActorDied'), 'death exercised');
   assert.ok(types.has('SynergyExpired'), 'synergy staging/expiry exercised');
   assert.ok(types.has('BattleEnded'), 'battle completion exercised');
+  assert.ok(events.some(e => e.type === 'DieRolled' && e.success) && events.some(e => e.type === 'DieRolled' && !e.success), 'a Roll hit and a Roll miss exercised');
   assert.ok(state.combatants[0]!.deck.length < 10 || state.combatants[0]!.discard.length > 0 || state.combatants[0]!.exhaust.length > 0, 'deck flow exercised');
 });
 test('an empty-deck reshuffle replays identically', () => {

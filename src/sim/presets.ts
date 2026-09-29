@@ -15,6 +15,11 @@ export const BALANCE_PRESETS: Readonly<Record<string, BalanceRequest>> = {
     matchups: underBothProfiles('pvp Warden mirror', [{ team: 0, classId: 'warden' }, { team: 1, classId: 'warden' }]),
     seeds: SEEDS, turnCap: TURN_CAP
   },
+  /** The starter Chance cards against the standard Warden: a clean A/B against the mirror, so the planner profile should sit near 50%. */
+  'chance-warden': {
+    matchups: underBothProfiles('Chance Warden vs Warden', [{ team: 0, classId: 'warden', deckId: 'warden_chance' }, { team: 1, classId: 'warden' }]),
+    seeds: SEEDS, turnCap: TURN_CAP
+  },
   'pve-warden-vs-queen': {
     matchups: underBothProfiles('pve Warden vs Spider Queen', [{ team: 0, classId: 'warden' }, { team: 1, classId: 'spider_queen' }]),
     seeds: SEEDS, turnCap: TURN_CAP

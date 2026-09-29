@@ -4,15 +4,18 @@ import { BALANCE_PRESETS, balanceSummaryMarkdown, runBalance, type BalanceReques
 import { runBalanceInWorkers } from '../src/cli/balance-runner.js';
 import { loadContentCatalog } from '../src/content/catalog.js';
 
-test('the three presets exist, each under both the rules and planner profiles', () => {
-  assert.deepEqual(Object.keys(BALANCE_PRESETS).sort(), ['coop-queen-and-spiders', 'pve-warden-vs-queen', 'pvp-warden-mirror']);
+test('the four presets exist, each under both the rules and planner profiles', () => {
+  assert.deepEqual(Object.keys(BALANCE_PRESETS).sort(), ['chance-warden', 'coop-queen-and-spiders', 'pve-warden-vs-queen', 'pvp-warden-mirror']);
   for (const [name, preset] of Object.entries(BALANCE_PRESETS)) {
     const profiles = preset.matchups.map(matchup => [...new Set(matchup.seats.map(seat => seat.aiProfile))]);
     assert.deepEqual(profiles, [['rules'], ['planner']], `${name} runs once per profile`);
-    assert.deepEqual(preset.matchups[0]!.seats.map(({ team, classId }) => ({ team, classId })), preset.matchups[1]!.seats.map(({ team, classId }) => ({ team, classId })));
+    assert.deepEqual(preset.matchups[0]!.seats.map(({ team, classId, deckId }) => ({ team, classId, deckId })), preset.matchups[1]!.seats.map(({ team, classId, deckId }) => ({ team, classId, deckId })));
   }
   const classes = (name: string) => BALANCE_PRESETS[name]!.matchups[0]!.seats.map(seat => `${seat.team}:${seat.classId}`);
   assert.deepEqual(classes('pvp-warden-mirror'), ['0:warden', '1:warden']);
+  // The Chance deck against the standard Warden, on the mirror's seeds and turn cap: a clean A/B against it.
+  assert.deepEqual(BALANCE_PRESETS['chance-warden']!.matchups[0]!.seats.map(seat => `${seat.team}:${seat.classId}:${seat.deckId ?? 'default'}`), ['0:warden:warden_chance', '1:warden:default']);
+  assert.deepEqual([BALANCE_PRESETS['chance-warden']!.seeds, BALANCE_PRESETS['chance-warden']!.turnCap], [BALANCE_PRESETS['pvp-warden-mirror']!.seeds, BALANCE_PRESETS['pvp-warden-mirror']!.turnCap]);
   assert.deepEqual(classes('pve-warden-vs-queen'), ['0:warden', '1:spider_queen']);
   assert.deepEqual(classes('coop-queen-and-spiders'), ['0:warden', '0:pyrotechnik', '1:spider_queen', '1:baby_spider', '1:baby_spider']);
 });
