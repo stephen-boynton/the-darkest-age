@@ -68,7 +68,7 @@ CardsDrawn.cardIds: string[] | null + count
 Allows redaction for other viewers
 Implementation rules:
 • resolve() deep-clones once at entry (structuredClone); executor, combo and condition helpers mutate that draft. No caller outside rules/ sees mutation.
-• RNG is seeded mulberry32 with Fisher-Yates shuffle. It is used for the initial deck shuffle and discard reshuffles only.
+• RNG is seeded mulberry32 with Fisher-Yates shuffle. It is used for the initial deck shuffle, discard reshuffles and Roll effects (one step per Roll, hit or miss).
 • Enemy targeting is livingEnemies(src); ally effects use livingAllies(src), which includes the source.
 • Turn number increments when activeIndex wraps to an index less than or equal to the previous one, so a dead combatant 0 does not stall the count.
 • Staging a synergy card while already holding a slot replaces it and emits SynergyExpired for the old slot.

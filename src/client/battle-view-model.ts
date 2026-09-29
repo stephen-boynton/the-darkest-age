@@ -14,7 +14,7 @@ import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Effect, RollEffect, Intent, RejectReason, StagingCondition, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { classImageUrl } from '../content/art.js';
-import { hitChance } from '../rules/roll.js';
+import { hitChance, rollOf } from '../rules/roll.js';
 import { classPlaceholder, energyNameOf, type CanonicalClass } from '../content/classes.js';
 
 type PlayCardIntent = Extract<Intent, { kind: 'PLAY_CARD' }>;
@@ -407,11 +407,6 @@ export function dieGlyph(sides: number): DieGlyph {
 function badgeOf(card: CardDefinition | null): DieBadge | null {
 	const roll = rollOf(card);
 	return roll ? dieBadge(roll) : null;
-}
-
-/** A card's action-list Roll, if it has one (at most one per card). */
-function rollOf(card: CardDefinition | null): RollEffect | undefined {
-	return card?.action?.find((effect): effect is RollEffect => effect.kind === 'roll');
 }
 
 /** Die faces `low` to `high` inclusive, as "4–6", or just "6" for one face. */

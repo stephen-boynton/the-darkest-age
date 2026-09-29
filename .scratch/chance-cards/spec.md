@@ -173,6 +173,7 @@ From [Starter Chance cards](issues/08-starter-chance-cards.md).
   - an all-or-nothing card aims for about 110% of baseline;
   - a backfire card aims for baseline plus its expected HP loss;
   - a Draw counts as roughly one card.
+  - **Superseded in the build (ticket 21).** Measured play showed the rule overrates what the dice cost: at the amounts below, the Chance deck won 86% against the standard Warden. Chance cards ship retuned to Wild Swing Deal 8, Reckless Blow Deal 13 / Lose 5 HP and Gambit Guard Block 2 (dice and Hit numbers unchanged), which lands 50.6% (47.5–53.7%). A hit that clears a Defend's block is worth more than its expected damage says, so price new Chance cards by Balance run against the 45–55% band, using this rule only as a starting point.
 
 | id | name | colour | cost | exhaust | action (in list order) | EV | art |
 |---|---|---|---|---|---|---|---|

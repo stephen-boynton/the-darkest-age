@@ -24,11 +24,6 @@ export function resolveForcedRoll(state: BattleState, intent: Intent | null, car
   return resolveStep(state, intent, cards, config, behaviours, outcome);
 }
 
-/** The card's Roll, when its action list holds one: a play of it in the action row is a chance play. */
-export function rollOf(card: CardDefinition): RollEffect | undefined {
-  return card.action?.find((effect): effect is RollEffect => effect.kind === 'roll');
-}
-
 function resolveStep(state: BattleState, intent: Intent | null, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig, behaviours: StatusBehaviours, forcedRoll: RollOutcome | undefined): { state: BattleState; events: BattleEvent[] } {
   const draft = clonePlain(state); const events: BattleEvent[] = [];
   if (draft.phase === 'BATTLE_OVER') return { state: draft, events };

@@ -4,6 +4,8 @@
  * can mirror the rules from this one place.
  */
 
+import type { CardDefinition, RollEffect } from './types.js';
+
 /** The die sizes a Roll may use, smallest first. */
 export const DIE_SIDES = [4, 6, 8, 10, 12, 20] as const;
 export type DieSides = typeof DIE_SIDES[number];
@@ -26,4 +28,9 @@ export function hitChance(sides: number, hitsOn: number): number {
 /** The face a random step in [0, 1) rolls on a die of `sides`: floor(value × sides) + 1. */
 export function rollFace(value: number, sides: number): number {
   return Math.floor(value * sides) + 1;
+}
+
+/** The card's Roll, when its action list holds one (at most one per card): a play of it in the action row is a chance play. */
+export function rollOf(card: CardDefinition | null | undefined): RollEffect | undefined {
+  return card?.action?.find((effect): effect is RollEffect => effect.kind === 'roll');
 }

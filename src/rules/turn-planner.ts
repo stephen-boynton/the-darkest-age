@@ -1,8 +1,8 @@
 import type { TurnPlanProfile } from './ai-profiles.js';
 import { beliefState } from './belief-state.js';
 import { compareScores, scoreEndOfTurn, type PlanScore } from './plan-scoring.js';
-import { resolve, resolveForcedRoll, rollOf } from './resolve.js';
-import { hitChance } from './roll.js';
+import { resolve, resolveForcedRoll } from './resolve.js';
+import { hitChance, rollOf } from './roll.js';
 import { defaultComboScope } from './types.js';
 import type { BattleState, CardDefinition, Intent, RollEffect, RulesConfig } from './types.js';
 import { computeValidActions } from './valid-actions.js';
@@ -122,8 +122,7 @@ function rollCost(roll: RollEffect | undefined): number {
 /** The Roll a play rolls: the played card's, when it is played from the action row. */
 function rollPlayed(state: BattleState, intent: Intent, cards: ReadonlyMap<string, CardDefinition>): RollEffect | undefined {
   if (intent.kind !== 'PLAY_CARD' || intent.row !== 'action') return undefined;
-  const card = cards.get(state.combatants[state.activeIndex]!.hand[intent.cardIndex]!);
-  return card && rollOf(card);
+  return rollOf(cards.get(state.combatants[state.activeIndex]!.hand[intent.cardIndex]!));
 }
 
 /** A position's value: the best of ending the turn there and each of its plays. Memoized on the shared node. */

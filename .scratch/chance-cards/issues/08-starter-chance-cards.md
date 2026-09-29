@@ -31,6 +31,8 @@ Three starter Chance cards. They ship in a new `warden_chance` deck measured by 
 - A backfire card aims for baseline plus its expected HP loss.
 - A Draw counts as roughly one card's worth.
 
+> **Superseded in the build ([ticket 21](21-starter-chance-cards-and-preset.md)).** The rule overrates what the dice cost: at the amounts in the table below, the Chance deck won 86% against the standard Warden under the planner. The cards ship retuned to Wild Swing Deal 8, Reckless Blow Deal 13 / Lose 5 HP and Gambit Guard Block 2 (dice and Hit numbers unchanged), at 50.6% (47.5–53.7%). A hit that clears a Defend's block is worth more than its expected damage. Price new Chance cards by Balance run against the 45–55% band, using this rule only as a starting point.
+
 | id | name | colour | cost | exhaust | action (in list order) | EV | art |
 |---|---|---|---|---|---|---|---|
 | `wild_swing` | Wild Swing | red | 1 | no | Roll d6, Hit number 3: Deal 10 (miss does nothing) | 6.67 dmg (111% of Attack) | Moon_Card 2 |
