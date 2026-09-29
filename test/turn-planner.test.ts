@@ -4,6 +4,10 @@ import { chooseEnemyIntent, nextRandom } from '../src/rules/index.js';
 import { BattleSession } from '../src/session/index.js';
 import { runBalance } from '../src/sim/index.js';
 import { fixtureCatalog } from './content-fixture.js';
+import type { TurnPlanProfile } from '../src/rules/ai-profiles.js';
+import { AI_PROFILES } from '../src/rules/ai-profiles.js';
+import { planTurn, searchTurn } from '../src/rules/turn-planner.js';
+import { referencePlanTurn } from './reference-turn-planner.js';
 import type { BattleState, CardDefinition, Combatant } from '../src/rules/types.js';
 
 // Scenario tests drive the policy seam only: they assert the intent chosen, never search internals or weights.
@@ -226,4 +230,137 @@ test("the planner doesn't end its turn with a positive-value affordable play unu
   const plays = intents.filter(intent => intent.kind === 'PLAY_CARD');
   assert.equal(plays.length, 2, `both energy spent before ending: ${JSON.stringify(intents)}`);
   assert.equal(intents.at(-1)!.kind, 'END_TURN');
+});
+
+// --- Rolls: expectimax over the two outcomes (ADR 0007) ---
+
+// These drive `searchTurn`, the planner's search seam, to read the expected score it backs up and how many
+// `resolve` calls it made. A profile with a few unit weights keeps the expected values hand-computable.
+
+const rollCards = new Map([
+  ...cards,
+  // d4, hits on 3+: an even chance.
+  card('gamble', { action: [{ kind: 'roll', sides: 4, hitsOn: 3, success: [{ kind: 'damage', amount: 12 }] }] }),
+  // d4, hits on 4+: one in four.
+  card('longshot', { action: [{ kind: 'roll', sides: 4, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }] }] }),
+  card('bash', { action: [{ kind: 'damage', amount: 11 }] })
+]);
+
+const NO_WEIGHTS = { enemyHpLost: 0, enemiesKilled: 0, ownHp: 0, alliesLost: 0, blockStanding: 0, statusValue: 0, stagedSynergy: 0, unspentEnergy: 0 };
+const unitProfile = (weights: Partial<typeof NO_WEIGHTS>, nodeBudget = 2000): TurnPlanProfile =>
+  ({ search: 'turnPlan', nodeBudget, weights: { ...NO_WEIGHTS, ...weights } });
+
+test('a Roll play is worth the chance-weighted mean of the best plan after each outcome', () => {
+  // Rolling first keeps the recourse: on a hit the attack kills (won); on a miss mending beats attacking.
+  // Hit: won, 18 enemy HP + 2 × 20 own HP = 58. Miss: not lost, 0 + 2 × 24 = 48. Mean: outcome 1.5, value 53.
+  // Attacking first can't adapt: its miss line is worth 6 + 40 = 46, so it is worth only 52.
+  const s = battle([hero('a', { hp: 18 }), planner({ hand: ['gamble', 'attack', 'mend'], energy: 2, hp: 20 })]);
+  const search = searchTurn(s, rollCards, {}, unitProfile({ enemyHpLost: 1, ownHp: 2 }));
+  assert.deepEqual(search.intent, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 });
+  assert.deepEqual(search.value, { outcome: 1.5, value: 53 });
+});
+
+test('without Rolls, decisions are identical to the planner before Rolls, across generated states and budgets', () => {
+  // Small budgets exercise the width cap and a budget spent mid-depth; 2000 is the shipped planner's.
+  for (let seed = 1; seed <= 600; seed++) {
+    const s = randomState(seed);
+    const config = { comboScope: seed % 2 ? 'team' as const : 'any' as const };
+    for (const nodeBudget of [2000, 60, 12, 3]) {
+      const profile = { ...AI_PROFILES.planner as TurnPlanProfile, nodeBudget };
+      assert.deepEqual(planTurn(s, cards, config, profile), referencePlanTurn(s, cards, config, profile), `seed ${seed}, budget ${nodeBudget}`);
+    }
+  }
+});
+
+test('without Rolls, whole planner battles on fixture content decide every intent as the planner before Rolls', () => {
+  let decisions = 0;
+  runBalance({
+    matchups: [
+      { name: 'duel', seats: [{ team: 0, classId: 'duelist', aiProfile: 'planner' }, { team: 1, classId: 'duelist', aiProfile: 'planner' }] },
+      { name: 'coop', seats: [{ team: 0, classId: 'skirmisher', aiProfile: 'planner' }, { team: 0, classId: 'skirmisher', aiProfile: 'planner' }, { team: 1, classId: 'wight', aiProfile: 'planner' }], comboScope: 'any' }
+    ],
+    seeds: { from: 0, count: 6 }, turnCap: 40
+  }, {
+    catalog: fixtureCatalog,
+    policy: (state, cardDefs, config) => {
+      const profile = AI_PROFILES.planner as TurnPlanProfile;
+      const intent = planTurn(state, cardDefs, config, profile);
+      assert.deepEqual(intent, referencePlanTurn(state, cardDefs, config, profile), `turn ${state.turnNumber}, seat ${state.activeIndex}`);
+      decisions++;
+      return intent;
+    }
+  });
+  assert.ok(decisions > 200, `${decisions} decisions compared`);
+});
+
+test('without Rolls, a position merged from a later plan still credits the plan that reached it first', () => {
+  // Free cards loop and cross depths: cycle reshuffles itself back into hand, so plans of different lengths
+  // reach the same position. The planner before Rolls credits each position to its first arrival; crediting
+  // every plan that reaches it would break the tie differently.
+  const loopCards = new Map([
+    ...cards,
+    card('cycle', { actionCost: 0, action: [{ kind: 'draw', amount: 1 }] }),
+    card('tap', { actionCost: 0, action: [{ kind: 'defend', amount: 0 }] })
+  ]);
+  const s = battle([hero('h', { hp: 19, deck: ['cycle', 'attack', 'cycle'] }), planner({ hand: ['cycle', 'tap', 'cycle', 'cycle', 'defend'], energy: 1 })]);
+  const profile = AI_PROFILES.planner as TurnPlanProfile;
+  assert.deepEqual(referencePlanTurn(s, loopCards, {}, profile), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' });
+  assert.deepEqual(planTurn(s, loopCards, {}, profile), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' });
+});
+
+test('the expectation of a plan score is strict: a chance to win beats any sure value, then expected value decides', () => {
+  // A one-in-four lethal shot (expected outcome 1.25) beats a sure 11 damage (outcome 1), whatever the value.
+  const s = battle([hero('a', { hp: 12 }), planner({ hand: ['longshot', 'bash'], energy: 1 })]);
+  const profile = unitProfile({ enemyHpLost: 10 });
+  const search = searchTurn(s, rollCards, {}, profile);
+  assert.deepEqual(search.intent, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 });
+  assert.deepEqual(search.value, { outcome: 1.25, value: 30 });
+  // With no kill on offer both outcomes are "not lost", so the expected value decides: 0.25 × 12 = 3 < 11.
+  const tough = battle([hero('a', { hp: 30 }), planner({ hand: ['longshot', 'bash'], energy: 1 })]);
+  assert.deepEqual(searchTurn(tough, rollCards, {}, unitProfile({ enemyHpLost: 1 })).intent, { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 0 });
+});
+
+test('a Roll costs 2 budget units, one per outcome, and is skipped whole when fewer than 2 remain', () => {
+  const lone = battle([hero('a'), planner({ hand: ['gamble'], energy: 1 })]);
+  const damage = unitProfile({ enemyHpLost: 1 }, 1);
+  assert.deepEqual(searchTurn(lone, rollCards, {}, damage), { intent: { kind: 'END_TURN' }, value: { outcome: 1, value: 0 }, resolves: 0 });
+  assert.deepEqual(searchTurn(lone, rollCards, {}, { ...damage, nodeBudget: 2 }),
+    { intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 }, value: { outcome: 1, value: 6 }, resolves: 2 });
+  // The attack takes 1 of 2 units; the Roll then can't have both outcomes, so neither is resolved.
+  const pair = battle([hero('a'), planner({ hand: ['attack', 'gamble'], energy: 1 })]);
+  assert.equal(searchTurn(pair, rollCards, {}, { ...damage, nodeBudget: 2 }).resolves, 1);
+  // Skipping a Roll leaves the last unit to the plays after it.
+  const rollFirst = battle([hero('a'), planner({ hand: ['gamble', 'attack'], energy: 1 })]);
+  assert.deepEqual(searchTurn(rollFirst, rollCards, {}, damage),
+    { intent: { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 0 }, value: { outcome: 1, value: 6 }, resolves: 1 });
+});
+
+test('the width cap counts a Roll as 2 when choosing which positions to expand', () => {
+  // Depth 1 spends 3 of 5 units (attack 1, gamble 2) and leaves: after attack (a Roll left, 6 dealt), after a
+  // hit (an attack left, 12 dealt) and after a miss (an attack left, 0 dealt). Their plays cost 2 + 1 + 1 = 4
+  // against 2 units left, so the cap keeps the hit (best), skips the attack line's Roll (it no longer fits)
+  // and keeps the miss. Both Roll outcomes then get their follow-up: gamble is worth ½·18 + ½·6 = 12, while
+  // the attack line, its Roll unexpanded, is worth only its 6.
+  const s = battle([hero('a'), planner({ hand: ['attack', 'gamble'], energy: 2 })]);
+  const search = searchTurn(s, rollCards, {}, unitProfile({ enemyHpLost: 1 }, 5));
+  assert.deepEqual(search, { intent: { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 0 }, value: { outcome: 1, value: 12 }, resolves: 5 });
+});
+
+test('positions are merged across Roll outcomes and other plans, and each merged position is expanded once', () => {
+  // Twin's branches are the same, so both outcomes reach one position; its attack is resolved once, not once
+  // per outcome. Attack-then-twin reaches that attack's position again, through a Roll outcome: merged too.
+  // Resolves: depth 1 twin 2 + attack 1; depth 2 attack 1 (from the one merged twin position) + twin 2.
+  const twinCards = new Map([...rollCards, card('twin', { action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'defend', amount: 5 }], failure: [{ kind: 'defend', amount: 5 }] }] })]);
+  const s = battle([hero('a'), planner({ hand: ['twin', 'attack'], energy: 2 })]);
+  assert.deepEqual(searchTurn(s, twinCards, {}, unitProfile({ enemyHpLost: 1 })),
+    { intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, value: { outcome: 1, value: 6 }, resolves: 6 });
+});
+
+test('with a Roll card in hand, the planner cannot see the roll coming: the real rngState never changes its choice', () => {
+  // Seeds 1 and 7 roll a hit and a miss on the real rng; the plan is the same for every seed.
+  const s = battle([hero('a', { hp: 12 }), planner({ hand: ['gamble', 'bash', 'defend'], energy: 2 })]);
+  const baseline = chooseEnemyIntent(s, rollCards);
+  for (let seed = 1; seed <= 40; seed++) {
+    assert.deepEqual(chooseEnemyIntent({ ...structuredClone(s), rngState: seed }, rollCards), baseline, `seed ${seed}`);
+  }
 });

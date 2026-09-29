@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBattleFromSpecs } from '../src/rules/index.js';
-import type { BattleState, CardDefinition, CombatantSpec } from '../src/rules/types.js';
+import { createBattleFromSpecs, resolve } from '../src/rules/index.js';
+import type { BattleEvent, BattleState, CardDefinition, CombatantSpec } from '../src/rules/types.js';
 import { BattleSession, replay, type RecordedIntent, type ReplayResult } from '../src/session/index.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
@@ -235,4 +235,45 @@ test('pvp with both seats AI on different profiles replays byte-identically from
   assert.equal(JSON.stringify(first.state), JSON.stringify(session.state));
   assert.equal(JSON.stringify(first.events), JSON.stringify(live.events));
   assertReplayEqual(first, replay(initial, cards, []));
+});
+
+// --- Replay with Chance cards in a planner seat's hand ---
+
+/** Fixture Chance cards: a backfiring gamble and an all-or-nothing one. */
+const chanceCards = new Map([
+  ...cards,
+  card('reckless', { action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], failure: [{ kind: 'loseHp', amount: 3 }] }] }),
+  card('wild', { action: [{ kind: 'roll', sides: 4, hitsOn: 3, success: [{ kind: 'damage', amount: 10 }] }] })
+]);
+const chanceDecks = new Map([...decks, ['chance', { cards: ['reckless', 'wild', 'attack', 'defend', 'reckless', 'wild', 'venom', 'attack', 'reckless', 'wild'] }]]);
+
+test('a battle where a planner-profile AI seat holds Chance cards replays byte-identically, its planning never moving the real rngState', () => {
+  const specs = aiSpecs({ controller: 'human' }, { controller: 'ai', aiProfile: 'planner' }).map(spec => spec.id === 'south' ? { ...spec, deck: 'chance' } : spec);
+  const initial = createBattleFromSpecs(specs, 42, chanceDecks);
+  // Every intent the rules resolve, the AI's included, so the battle can be re-run by the rules alone.
+  const resolved: RecordedIntent[] = [];
+  const session = new BattleSession(initial, chanceCards, {}, {
+    resolve: (state, intent, cardDefs, config) => {
+      if (intent) resolved.push({ combatantIndex: state.activeIndex, intent: structuredClone(intent) });
+      return resolve(state, intent, cardDefs, config);
+    }
+  });
+  const live = driveWithAi(session);
+  const rolls = (live.events as BattleEvent[]).filter(event => event.type === 'DieRolled' && event.combatantIndex === 1);
+  assert.ok(rolls.some(event => event.type === 'DieRolled' && event.success) && rolls.some(event => event.type === 'DieRolled' && !event.success),
+    'the planner seat rolled both a hit and a miss');
+
+  const first = replay(initial, chanceCards, session.intentLog);
+  assert.equal(JSON.stringify(first.state), JSON.stringify(session.state));
+  assert.equal(JSON.stringify(first.events), JSON.stringify(live.events));
+  assertReplayEqual(first, replay(initial, chanceCards, session.intentLog));
+
+  // The same intents played by the rules alone, with no planner consulted, give the same battle: the planner's
+  // forced outcomes never touched the real rngState or anything else in the live state.
+  const unplanned = structuredClone(initial);
+  unplanned.combatants[1]!.controller = 'human';
+  const rulesOnly = replay(unplanned, chanceCards, resolved);
+  rulesOnly.state.combatants[1]!.controller = 'ai';
+  assert.equal(JSON.stringify(rulesOnly.state), JSON.stringify(session.state));
+  assert.equal(JSON.stringify(rulesOnly.events), JSON.stringify(live.events));
 });
