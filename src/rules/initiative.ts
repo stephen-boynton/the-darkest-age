@@ -2,13 +2,16 @@ import { nextRandom } from './rng.js';
 import { rollFace } from './roll.js';
 import type { BattleState, InitiativeEntry } from './types.js';
 
+/** The initiative die when `RulesConfig.initiativeDie` is absent. */
+export const DEFAULT_INITIATIVE_DIE = 20;
+
 /**
- * Rolls a round's initiative from the battle rng: each living combatant, in index order, rolls a d20 and adds its
+ * Rolls a round's initiative from the battle rng: each living combatant, in index order, rolls a d20 (or `die`) and adds its
  * bonus. The order runs highest total first, then highest bonus. Only a group still tied on both then draws a
  * tiebreak from the rng, one draw per member in index order, groups taken highest first; the highest draw goes
  * first. Pure: the input is never mutated, and the advanced rng comes back beside the order.
  */
-export function rollInitiative(state: BattleState): { entries: InitiativeEntry[]; rngState: number } {
+export function rollInitiative(state: BattleState, die: number = DEFAULT_INITIATIVE_DIE): { entries: InitiativeEntry[]; rngState: number } {
   let rngState = state.rngState;
   const draw = (): number => {
     const random = nextRandom(rngState);
@@ -18,7 +21,7 @@ export function rollInitiative(state: BattleState): { entries: InitiativeEntry[]
   const rolled: InitiativeEntry[] = [];
   state.combatants.forEach((combatant, combatantIndex) => {
     if (!combatant.alive) return;
-    const roll = rollFace(draw(), 20);
+    const roll = rollFace(draw(), die);
     rolled.push({ combatantIndex, roll, bonus: combatant.initiativeBonus, total: roll + combatant.initiativeBonus });
   });
   // Array sort is stable, so each tied group keeps index order for its draws.
@@ -40,8 +43,8 @@ export function rollInitiative(state: BattleState): { entries: InitiativeEntry[]
 }
 
 /** Rolls a new round's initiative onto a working state: stores the order, advances the rng, and returns the order. */
-export function applyInitiative(state: BattleState): InitiativeEntry[] {
-  const { entries, rngState } = rollInitiative(state);
+export function applyInitiative(state: BattleState, die: number = DEFAULT_INITIATIVE_DIE): InitiativeEntry[] {
+  const { entries, rngState } = rollInitiative(state, die);
   state.initiative = entries;
   state.rngState = rngState;
   return entries;

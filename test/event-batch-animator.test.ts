@@ -289,3 +289,19 @@ test('reset drops the queue and any animating batch, returning to idle with unlo
   assert.equal(clock.pending(), 0);
   assert.equal(animator.currentEvent(), null);
 });
+
+test('battleEventMs holds a die longer, and an AI seat\'s turn start for its think time on top', () => {
+  const pacing = { eventMs: 700, dieRolledMs: 1100, aiThinkMs: 1500 };
+  const isAi = (index: number): boolean => index === 1;
+  assert.equal(battleEventMs({ type: 'CardPlayed' }, pacing, isAi), 700);
+  assert.equal(battleEventMs({ type: 'DieRolled' }, pacing, isAi), 1100);
+  assert.equal(battleEventMs({ type: 'TurnStarted', activeIndex: 0 }, pacing, isAi), 700, 'a human seat gets no think pause');
+  assert.equal(battleEventMs({ type: 'TurnStarted', activeIndex: 1 }, pacing, isAi), 2200, 'an AI seat holds eventMs + aiThinkMs');
+  assert.equal(battleEventMs(undefined, pacing, isAi), 700);
+});
+
+test('battleEventMs defaults to 600 ms, 900 ms for a die, and no think pause', () => {
+  assert.equal(battleEventMs({ type: 'CardPlayed' }), 600);
+  assert.equal(battleEventMs({ type: 'DieRolled' }), 900);
+  assert.equal(battleEventMs({ type: 'TurnStarted', activeIndex: 1 }), 600);
+});

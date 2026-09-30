@@ -9,6 +9,7 @@
  */
 import { WebSocketServer } from 'ws';
 import { loadContentCatalog } from '../content/catalog.js';
+import { settings } from '../content/data/settings.js';
 import { RoomRuntime } from './room-runtime.js';
 import { productionDeps, startDevServer, type WsConnection } from './bootstrap.js';
 
@@ -22,6 +23,7 @@ startDevServer(
     createRuntime: () =>
       new RoomRuntime({
         catalog: loadContentCatalog(),
+        settings,
         // Safe structured ownership signals (ticket 04): outcome metadata
         // only, printed as one-line JSON — never credentials or secrets.
         onSignal: signal => console.log(`[ownership] ${JSON.stringify(signal)}`)

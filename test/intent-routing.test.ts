@@ -8,6 +8,7 @@ import { BattleSession } from '../src/session/battle-session.js';
 import type { BattleState, CardDefinition, Mode } from '../src/rules/types.js';
 import type { ServerMsg } from '../src/net/protocol.js';
 import { combatantOrder, pinSeatOrder } from './initiative-fixture.js';
+import { DEFAULT_SETTINGS } from '../src/content/settings.js';
 
 const catalog = fixtureCatalog;
 
@@ -53,7 +54,7 @@ class FakeSocket implements RoomSocket {
   }
 }
 
-function runtimeWith(clock: FakeClock, sessionFor?: RoomRuntimeOptions['sessionFor']) {
+function runtimeWith(clock: FakeClock, sessionFor?: RoomRuntimeOptions['sessionFor'], settings?: RoomRuntimeOptions['settings']) {
   let counter = 0;
   return new RoomRuntime({
     catalog,
@@ -61,7 +62,8 @@ function runtimeWith(clock: FakeClock, sessionFor?: RoomRuntimeOptions['sessionF
     seed: () => 4242,
     token: () => `token-${++counter}-0000000000000000`,
     roomId: () => `room-${++counter}`,
-    ...(sessionFor ? { sessionFor } : {})
+    ...(sessionFor ? { sessionFor } : {}),
+    ...(settings ? { settings } : {})
   });
 }
 
@@ -456,4 +458,19 @@ test('the real pve catalog accepts an end-turn intent through the same routing p
   const update = lastUpdate(a);
   assert.equal(update.ackSeq, 1);
   assert.equal((update.view as { turnNumber: number }).turnNumber, 2);
+});
+
+test('the turn length comes from settings: the timer reports it and ends the turn when it runs out', () => {
+  const clock = new FakeClock();
+  const runtime = runtimeWith(clock, () => sessionWithHands([['attack'], ['defend']], [['ember'], ['ember']]), { ...DEFAULT_SETTINGS, turnMs: 20_000 });
+  const a = new FakeSocket();
+  const b = new FakeSocket();
+  join(runtime, a, 'short-turns', 'pvp');
+  join(runtime, b, 'short-turns', 'pvp');
+  assert.equal(lastUpdate(a).turnMsRemaining, 20_000, 'a fresh turn reports the configured length');
+
+  clock.advance(19_999);
+  assert.equal(lastUpdate(b).view && (lastUpdate(b).view as { activeIndex: number }).activeIndex, 0, 'still seat 0 a moment before the timer');
+  clock.advance(1);
+  assert.equal((lastUpdate(b).view as { activeIndex: number }).activeIndex, 1, 'the configured timer passes the turn');
 });

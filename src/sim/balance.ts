@@ -152,6 +152,8 @@ export interface BalanceOptions {
   catalog: BalanceCatalog;
   /** Test-only policy override; balance runs always play `chooseEnemyIntent`. */
   policy?: BalancePolicy;
+  /** Rules every matchup plays under (initiative die, AI profiles); a matchup's own `comboScope` overrides its base. The CLI passes the game's settings. */
+  rules?: RulesConfig;
 }
 
 /**
@@ -163,7 +165,7 @@ export function runBalance(request: BalanceRequest, options: BalanceOptions): Ba
   const policy = options.policy ?? chooseEnemyIntent;
   const matchups = request.matchups.map(matchup => {
     const totals = emptyTotals(matchup);
-    const config: RulesConfig = matchup.comboScope === undefined ? {} : { comboScope: matchup.comboScope };
+    const config: RulesConfig = matchup.comboScope === undefined ? { ...options.rules } : { ...options.rules, comboScope: matchup.comboScope };
     for (let seed = request.seeds.from; seed < request.seeds.from + request.seeds.count; seed++) {
       for (const swapped of [false, true]) {
         const specs = matchupSpecs(matchup, swapped, options.catalog);
@@ -246,7 +248,7 @@ const MAX_INTENTS_PER_TURN = 500;
  * in one call, so the run steps through intents itself, checking the cap between them.
  */
 function playBattle(specs: readonly CombatantSpec[], seed: number, catalog: BalanceCatalog, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig, turnCap: number, policy: BalancePolicy): BattleOutcome {
-  const initial = createBattleFromSpecs(specs, seed, catalog.decks);
+  const initial = createBattleFromSpecs(specs, seed, catalog.decks, config);
   const session = new BattleSession(initial, cards, config);
   const events: BattleEvent[] = [...session.openingEvents];
   let turn = '', intentsThisTurn = 0;

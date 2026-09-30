@@ -31,7 +31,7 @@ function resolveStep(state: BattleState, intent: Intent | null, cards: ReadonlyM
   if (checkBattleCompletion(draft, events)) return { state: draft, events };
   const comboScope = defaultComboScope(config);
 
-  if (intent === null) return { state: advanceAutomatic(draft, events, cards, comboScope, behaviours), events };
+  if (intent === null) return { state: advanceAutomatic(draft, events, cards, comboScope, behaviours, config.initiativeDie), events };
 
   if (intent.kind === 'END_TURN') {
     if (draft.phase === 'MAIN') draft.phase = 'TURN_END';
@@ -216,11 +216,11 @@ function expireSynergySlots(state: BattleState, cards: ReadonlyMap<string, CardD
 }
 
 /** Advances one automatic phase transition: TURN_START -> MAIN, or TURN_END -> next combatant's TURN_START. */
-function advanceAutomatic(draft: BattleState, events: BattleEvent[], cards: ReadonlyMap<string, CardDefinition>, comboScope: ComboScope, behaviours: StatusBehaviours): BattleState {
+function advanceAutomatic(draft: BattleState, events: BattleEvent[], cards: ReadonlyMap<string, CardDefinition>, comboScope: ComboScope, behaviours: StatusBehaviours, initiativeDie?: number): BattleState {
   if (draft.phase === 'TURN_START') {
     draft.phase = 'MAIN';
   } else if (draft.phase === 'TURN_END') {
-    changeTurn({ state: draft, events, cards, comboScope, behaviours });
+    changeTurn({ state: draft, events, cards, comboScope, behaviours, initiativeDie });
   }
   return draft;
 }
@@ -232,6 +232,8 @@ interface TurnChange {
   cards: ReadonlyMap<string, CardDefinition>;
   comboScope: ComboScope;
   behaviours: StatusBehaviours;
+  /** Sides of the initiative die rolled when a round wraps; absent: the default. */
+  initiativeDie?: number | undefined;
 }
 /** A turn-lifecycle step acting on one combatant: the outgoing one in turn end, the incoming one in turn start. */
 type CombatantStep = (turn: TurnChange, combatant: Combatant) => void;
@@ -287,7 +289,7 @@ function changeTurn(turn: TurnChange): void {
   if (checkBattleCompletion(state, events)) return;
   if (next === undefined) {
     // Rolled after the boundary, so a combatant its fallbacks killed is not rolled.
-    events.push({ type: 'InitiativeRolled', turnNumber: state.turnNumber, order: clonePlain(applyInitiative(state)) });
+    events.push({ type: 'InitiativeRolled', turnNumber: state.turnNumber, order: clonePlain(applyInitiative(state, turn.initiativeDie)) });
   }
   state.activeIndex = next ?? state.initiative[0]!.combatantIndex;
 

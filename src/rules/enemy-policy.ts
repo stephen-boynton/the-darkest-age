@@ -10,7 +10,7 @@ import type { BattleState, CardDefinition, Intent, RulesConfig } from './types.j
  * way the active combatant's AI profile says. Deterministic: same seed and state produce the same intent.
  */
 export function chooseEnemyIntent(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}): Intent {
-  const profile = aiProfileOf(state.combatants[state.activeIndex]!);
+  const profile = aiProfileOf(state.combatants[state.activeIndex]!, config.aiProfiles);
   switch (profile.search) {
     case 'passOrder': return passOrderIntent(state, cards, config);
     case 'turnPlan': return planTurn(state, cards, config, profile);

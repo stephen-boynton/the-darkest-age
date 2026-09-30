@@ -7,7 +7,8 @@ import { BattleSession, redactEventsForViewer } from '../session/battle-session.
 import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions.js';
 import type { PlayerSession, OwnershipSignal, SeatReleaseReason } from './player-sessions.js';
 import type { BattleCatalog } from '../session/index.js';
-import type { BattleEvent, CardDefinition, CombatantSpec, Intent, Mode } from '../rules/types.js';
+import { DEFAULT_SETTINGS, rulesConfigFor, type Settings } from '../content/settings.js';
+import type { BattleEvent, CardDefinition, CombatantSpec, Intent, Mode, RulesConfig } from '../rules/types.js';
 
 /** Socket-like surface the room runtime needs; the ws adapter maps onto this. */
 export interface RoomSocket {
@@ -26,6 +27,8 @@ export interface RoomRuntimeOptions {
   /** Content catalog: mode seats, classes, decks, card definitions, and the added-enemy class. */
   catalog: BattleCatalog & { addedEnemyClass: string; addedEnemyAiProfile?: string };
   clock?: Clock;
+  /** Player-experience settings: the turn length and the rules config (initiative die, AI profiles). Defaults when unset. */
+  settings?: Settings;
   /** Server-generated battle seed; injectable for deterministic tests. */
   seed?: () => number;
   /** Opaque playerId and credential generator; injectable for deterministic tests. */
@@ -48,7 +51,6 @@ const REPLACEMENT_CLOSE_CODE = 4000;
 /** Socket close code when the owning session expired or was terminated. */
 const SESSION_ENDED_CLOSE_CODE = 4001;
 const MAX_INBOUND_BYTES = 4096;
-const TURN_MS = 60 * 1000;
 /** Shown for an occupant whose session carried no display name. */
 const FALLBACK_DISPLAY_NAME = 'Player';
 /** The battle stage draws at most four enemy panels, so the enemy team stops there. */
@@ -126,14 +128,19 @@ export class RoomRuntime {
   private readonly sessions: PlayerSessionRegistry;
   private readonly onSignal: (signal: OwnershipSignal) => void;
   private readonly cards: ReadonlyMap<string, CardDefinition>;
+  private readonly turnMs: number;
+  private readonly rulesConfig: RulesConfig;
 
   constructor(options: RoomRuntimeOptions) {
     this.catalog = options.catalog;
+    const settings = options.settings ?? DEFAULT_SETTINGS;
+    this.turnMs = settings.turnMs;
+    this.rulesConfig = rulesConfigFor(settings);
     this.clock = options.clock ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), now: () => performance.now() };
     this.seed = options.seed ?? (() => randomInt(0, 2 ** 31));
     const token = options.token ?? (() => randomUUID());
     this.newRoomId = options.roomId ?? (() => randomUUID().replaceAll('-', ''));
-    this.sessionFor = options.sessionFor ?? ((specs, seedValue, cat) => createBattleSessionFromSpecs(specs, seedValue, cat, this.cards));
+    this.sessionFor = options.sessionFor ?? ((specs, seedValue, cat) => createBattleSessionFromSpecs(specs, seedValue, cat, this.cards, this.rulesConfig));
     this.onSignal = options.onSignal ?? (() => undefined);
     this.sessions = options.sessions ?? new PlayerSessionRegistry({
       clock: this.clock,
@@ -710,8 +717,8 @@ export class RoomRuntime {
     const key = `${room.battles}:${state.turnNumber}:${state.activeIndex}`;
     if (room.timerKey === key) return;
     room.timerKey = key;
-    room.turnDeadline = this.clock.now() + TURN_MS;
-    this.clock.setTimeout(() => this.onTurnTimer(room, key), TURN_MS);
+    room.turnDeadline = this.clock.now() + this.turnMs;
+    this.clock.setTimeout(() => this.onTurnTimer(room, key), this.turnMs);
   }
 
   /** Timer expiry: submit END_TURN for the active seat through the same mutation path. */

@@ -1,0 +1,20 @@
+{
+	"turnMs": 60000,
+	"eventMs": 600,
+	"dieRolledMs": 900,
+	"aiThinkMs": 0,
+	"initiativeDie": 20,
+	"planner": {
+		"nodeBudget": 2000,
+		"weights": {
+			"enemyHpLost": 1,
+			"enemiesKilled": 10,
+			"ownHp": 1,
+			"alliesLost": 25,
+			"blockStanding": 0.8,
+			"statusValue": 0.6,
+			"stagedSynergy": 0.5,
+			"unspentEnergy": 0.3
+		}
+	}
+}

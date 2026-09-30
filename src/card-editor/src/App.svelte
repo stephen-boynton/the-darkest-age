@@ -16,12 +16,22 @@
 	import ClassPreview from './lib/components/ClassPreview.svelte';
 	import CardForm from './lib/components/CardForm.svelte';
 	import CardPreview from './lib/components/CardPreview.svelte';
+	import SettingsForm from './lib/components/SettingsForm.svelte';
+	import { DEFAULT_SETTINGS, type Settings } from '../../content/settings';
+	import { draftToSettings, settingsToDraft, validateSettingsDraft, type SettingsDraft } from './lib/settings-draft';
 
 	let cardFile = $state<{ cards: CanonicalCard[]; hash: string }>({ cards: [], hash: '' });
 	// Canonical deck catalog: { deckId: { name, description, cards } } plus the file content hash.
 	let decks = $state<{ decks: Record<string, CanonicalDeckEntry>; hash: string }>({ decks: {}, hash: '' });
 	// Canonical class catalog: { classId: { name, description, classType, … } } plus the file content hash.
 	let classes = $state<{ classes: Record<string, CanonicalClassEntry>; hash: string }>({ classes: {}, hash: '' });
+	// Canonical settings: the player-experience tunables plus the file content hash.
+	let settingsFile = $state<{ settings: Settings; hash: string }>({ settings: DEFAULT_SETTINGS, hash: '' });
+	let settingsActive = $state(false);
+	let settingsDraft = $state<SettingsDraft>(settingsToDraft(DEFAULT_SETTINGS));
+	let settingsStatus = $state('');
+	const settingsErrors = $derived(validateSettingsDraft(settingsDraft));
+	const settingsDirty = $derived(JSON.stringify(settingsDraft) !== JSON.stringify(settingsToDraft(settingsFile.settings)));
 	let families: ArtTuple[] = $state([]);
 	let portraits: string[] = $state([]);
 
@@ -79,18 +89,62 @@
 	});
 
 	async function reload() {
-		const [cardsRes, decksRes, classesRes, artRes, portraitsRes] = await Promise.all([
+		const [cardsRes, decksRes, classesRes, artRes, portraitsRes, settingsRes] = await Promise.all([
 			fetch('/api/cards'),
 			fetch('/api/decks'),
 			fetch('/api/classes'),
 			fetch('/api/art-families'),
 			fetch('/api/portraits'),
+			fetch('/api/settings'),
 		]);
 		if (cardsRes.ok) cardFile = await cardsRes.json();
 		if (decksRes.ok) decks = await decksRes.json();
 		if (classesRes.ok) classes = await classesRes.json();
 		if (artRes.ok) families = await artRes.json();
 		if (portraitsRes.ok) portraits = await portraitsRes.json();
+		if (settingsRes.ok) {
+			settingsFile = await settingsRes.json();
+			// Never overwrite what the user is typing; an untouched draft follows the file.
+			if (!settingsDirty) settingsDraft = settingsToDraft(settingsFile.settings);
+		}
+	}
+
+	function openSettings() {
+		cardSession.active = false; deckSession.active = false; classSession.active = false;
+		settingsDraft = settingsToDraft(settingsFile.settings);
+		settingsStatus = '';
+		settingsActive = true;
+	}
+
+	function closeSettings() {
+		if (settingsDirty && !confirm('Discard unsaved settings changes?')) return;
+		settingsActive = false;
+	}
+
+	async function saveSettingsDoc(): Promise<boolean> {
+		settingsStatus = '';
+		if (settingsErrors.length > 0) {
+			settingsStatus = 'Fix validation errors before saving.';
+			return false;
+		}
+		const res = await fetch('/api/save-settings', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ settings: draftToSettings(settingsDraft), _hash: settingsFile.hash }),
+		});
+		const body = await res.json();
+		if (body.status === 'conflict') {
+			if (!confirm('settings.json was modified externally. Overwrite anyway?')) return false;
+			settingsFile.hash = body.actualHash;
+			return saveSettingsDoc();
+		}
+		if (!res.ok || body.status !== 'saved') {
+			settingsStatus = `Save failed: ${body.error ?? res.statusText}`;
+			return false;
+		}
+		settingsFile = { settings: JSON.parse(JSON.stringify(draftToSettings(settingsDraft))), hash: body.hash };
+		settingsStatus = 'Saved settings.json. Restart the game server and reload the client to apply.';
+		return true;
 	}
 
 	function discard() {
@@ -157,7 +211,8 @@
 	function onKeyDown(event: KeyboardEvent) {
 		if ((event.metaKey || event.ctrlKey) && event.key === 's') {
 			event.preventDefault();
-			if (classSession.active) void saveClassDoc();
+			if (settingsActive) void saveSettingsDoc();
+			else if (classSession.active) void saveClassDoc();
 			else if (deckSession.active) void saveDeckDoc();
 			else if (cardSession.active) void save();
 		}
@@ -265,23 +320,40 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKeyDown} onbeforeunload={(e) => { if (cardSession.dirty || deckSession.dirty || classSession.dirty) e.preventDefault(); }} />
+<svelte:window onkeydown={onKeyDown} onbeforeunload={(e) => { if (cardSession.dirty || deckSession.dirty || classSession.dirty || settingsDirty) e.preventDefault(); }} />
 
 <main class="mx-auto max-w-7xl p-6">
 	<header class="mb-6 flex items-center justify-between">
 		<h1 class="text-2xl font-bold">Card Editor</h1>
-		{#if listStatus && !cardSession.active && !deckSession.active && !classSession.active}<p class="text-sm text-amber-400" data-testid="list-status">{listStatus}</p>{/if}
+		{#if listStatus && !cardSession.active && !deckSession.active && !classSession.active && !settingsActive}<p class="text-sm text-amber-400" data-testid="list-status">{listStatus}</p>{/if}
 		<div class="flex items-center gap-2">
-			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="deck-builder-nav" onclick={() => { cardSession.active = false; classSession.active = false; deckSession.active = true; }}>
+			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="settings-nav" onclick={openSettings}>
+				Settings
+			</button>
+			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="deck-builder-nav" onclick={() => { settingsActive = false; cardSession.active = false; classSession.active = false; deckSession.active = true; }}>
 				Deck Builder
 			</button>
-			<button class="rounded bg-indigo-600 px-4 py-2 text-sm font-semibold hover:bg-indigo-500" onclick={() => cardSession.create()}>
+			<button class="rounded bg-indigo-600 px-4 py-2 text-sm font-semibold hover:bg-indigo-500" onclick={() => { settingsActive = false; cardSession.create(); }}>
 				+ New Card
 			</button>
 		</div>
 	</header>
 
-	{#if !cardSession.active && !deckSession.active && !classSession.active}
+	{#if settingsActive}
+		<section class="mb-4 flex items-center gap-3">
+			<button class="text-sm text-gray-400 underline" onclick={closeSettings}>← Back to list</button>
+			<h2 class="text-lg font-semibold">
+				Settings
+				{#if settingsDirty}<span class="ml-2 inline-block h-2 w-2 rounded-full bg-amber-400" title="Unsaved changes"></span>{/if}
+			</h2>
+			<button class="ml-auto rounded bg-green-600 px-4 py-1.5 text-sm font-semibold hover:bg-green-500 disabled:opacity-40" data-testid="save-settings" disabled={settingsErrors.length > 0} onclick={() => void saveSettingsDoc()}>Save Settings</button>
+		</section>
+		<p class="mb-3 text-sm text-gray-500">Saved to settings.json. The game server and client read it at startup, so restart the server and reload the client after saving.</p>
+		{#if settingsStatus}<p class="mb-3 text-sm {settingsStatus.startsWith('Saved') ? 'text-green-400' : 'text-amber-400'}" data-testid="settings-status">{settingsStatus}</p>{/if}
+		<div class="max-w-3xl">
+			<SettingsForm bind:draft={settingsDraft} errors={settingsErrors} />
+		</div>
+	{:else if !cardSession.active && !deckSession.active && !classSession.active}
 		<section class="mb-8">
 			<h2 class="mb-3 text-lg font-semibold">Cards ({cardFile.cards.length})</h2>
 			<div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">

@@ -13,6 +13,7 @@ import { ConnectionClient, deriveServerUrl, type ConnectionEvent } from './conne
 import type { ClientSocket } from './socket-channel.js';
 import { healthUrlFor, probeGameHealth } from './connection-diagnostics.js';
 import { battleEventMs, EventBatchAnimator } from './event-batch-animator.js';
+import { settings } from '../content/data/settings.js';
 import { createBattleScreen } from './battle-screen.js';
 import { createKonvaBattleStage } from './battle-stage.js';
 import { initialLobbyFlow, lobbyFlow, projectLobbyView, TOAST_MS, type EndBannerView, type LobbyFlowEvent, type LobbyFlowState } from './lobby-flow.js';
@@ -54,7 +55,7 @@ const screen = createBattleScreen({
 
 // Event-batch animator: authoritative updates containing events play their
 // events in order, each held for its own time (`battleEventMs`: a roll holds
-// longer than the rest); the view commits only after the final event
+// longer than the rest, and an AI seat's turn start holds for its think time; all from settings.json); the view commits only after the final event
 // finishes, and input stays locked while a batch animates. Empty updates
 // (e.g. resume snapshots) commit immediately with no fake animation. Each
 // event's feedback tweens (battle-stage.ts) finish inside its hold.
@@ -75,7 +76,8 @@ window.setInterval(() => {
 
 const animator = new EventBatchAnimator({
   clock: { schedule: (fn, delayMs) => window.setTimeout(fn, delayMs), cancel: id => window.clearTimeout(id) },
-  eventMs: battleEventMs,
+  // The latest view's controllers: an AI seat's turn start holds `aiThinkMs` longer. Controllers never change mid-battle.
+  eventMs: event => battleEventMs(event, settings, index => latest?.view.combatants[index]?.controller === 'ai'),
   onEventPlayed: played => screen.showEvent(played),
   onCommit: commit => {
     if (latest && commit.view === latest.view && flow.room) {

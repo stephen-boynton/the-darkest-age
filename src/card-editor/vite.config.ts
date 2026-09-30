@@ -33,6 +33,11 @@ import {
   saveCanonicalClass,
 } from './src/lib/canonical-class-store.ts'
 
+import {
+  loadCanonicalSettings,
+  saveCanonicalSettings,
+} from './src/lib/canonical-settings-store.ts'
+
 // Resolve paths relative to the repo root (two levels up from src/card-editor/)
 // Canonical layout (ADR 0001): cards live in src/content/data/cards.json and
 // art in src/art/. data/ and art/base_cards/cut are legacy aliases only.
@@ -40,6 +45,7 @@ const REPO_ROOT = join(process.cwd(), '../..')
 const CARDS_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'cards.json')
 const DECKS_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'decks.json')
 const CLASSES_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'classes.json')
+const SETTINGS_FILE = join(REPO_ROOT, 'src', 'content', 'data', 'settings.json')
 const ART_DIR = join(REPO_ROOT, 'src', 'art')
 
 function emitJSON(res: ServerResponse, status: number, data: unknown) {
@@ -162,6 +168,18 @@ const APIMiddleware = (): Plugin => ({
       }, await readBody(req))
     })
 
+    // POST /api/save-settings — validate and write the canonical
+    // src/content/data/settings.json with the game's own settings rules.
+    // Body: { settings, _hash? }. The server and client read the file at
+    // startup, so a saved change takes effect on their next restart.
+    server.middlewares.use('/api/save-settings', async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
+      if (req.method !== 'POST') return next()
+      await handleSave(res, (raw: unknown) => {
+        const { settings, _hash } = (raw ?? {}) as { settings?: unknown; _hash?: unknown }
+        return saveCanonicalSettings(SETTINGS_FILE, settings, { expectedHash: extractExpectedHash({ _hash }) })
+      }, await readBody(req))
+    })
+
     // POST /api/delete-card — remove a card entry from the canonical cards.json
     server.middlewares.use('/api/delete-card', async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
       if (req.method !== 'POST') return next()
@@ -237,6 +255,16 @@ const APIMiddleware = (): Plugin => ({
       if (req.method !== 'GET') return next()
       try {
         emitJSON(res, 200, loadCanonicalClasses(CLASSES_FILE))
+      } catch (e) {
+        emitJSON(res, 500, { status: 'error', error: (e as Error).message })
+      }
+    })
+
+    // GET /api/settings — the canonical settings file (settings + content hash)
+    server.middlewares.use('/api/settings', (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
+      if (req.method !== 'GET') return next()
+      try {
+        emitJSON(res, 200, loadCanonicalSettings(SETTINGS_FILE))
       } catch (e) {
         emitJSON(res, 500, { status: 'error', error: (e as Error).message })
       }

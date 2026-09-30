@@ -36,14 +36,17 @@ export interface TurnPlanProfile {
   weights: ScoringWeights;
 }
 
+/** The `planner` profile's built-in node budget and weights: the defaults a settings file overrides. */
+export const DEFAULT_PLANNER_PROFILE: TurnPlanProfile = {
+  search: 'turnPlan',
+  nodeBudget: 2000,
+  weights: { enemyHpLost: 1, enemiesKilled: 10, ownHp: 1, alliesLost: 25, blockStanding: 0.8, statusValue: 0.6, stagedSynergy: 0.5, unspentEnergy: 0.3 }
+};
+
 /** The closed table of AI profiles, keyed by the id a combatant carries in `aiProfile`. */
 export const AI_PROFILES: Readonly<Record<AiProfileId, AiProfile>> = {
   rules: { search: 'passOrder' },
-  planner: {
-    search: 'turnPlan',
-    nodeBudget: 2000,
-    weights: { enemyHpLost: 1, enemiesKilled: 10, ownHp: 1, alliesLost: 25, blockStanding: 0.8, statusValue: 0.6, stagedSynergy: 0.5, unspentEnergy: 0.3 }
-  }
+  planner: DEFAULT_PLANNER_PROFILE
 };
 
 /** The profile a combatant without an `aiProfile` plays. */
@@ -54,9 +57,12 @@ export function isAiProfileId(id: string): id is AiProfileId {
   return Object.hasOwn(AI_PROFILES, id);
 }
 
-/** The profile a combatant plays: its own `aiProfile`, else the default. Throws on an unknown id. */
-export function aiProfileOf(combatant: Pick<Combatant, 'aiProfile'>): AiProfile {
+/**
+ * The profile a combatant plays: its own `aiProfile`, else the default. `overrides` (`RulesConfig.aiProfiles`) take
+ * precedence over the built-in table. Throws on an unknown id.
+ */
+export function aiProfileOf(combatant: Pick<Combatant, 'aiProfile'>, overrides?: Readonly<Partial<Record<AiProfileId, AiProfile>>>): AiProfile {
   const id = combatant.aiProfile ?? DEFAULT_AI_PROFILE;
   if (!isAiProfileId(id)) throw new Error(`unknown AI profile: ${id}`);
-  return AI_PROFILES[id];
+  return overrides?.[id] ?? AI_PROFILES[id];
 }

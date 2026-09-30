@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
+import { DEFAULT_SETTINGS } from '../../content/settings';
 
 vi.mock('./lib/art', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./lib/art')>()),
@@ -31,6 +32,8 @@ beforeEach(() => {
 		fetchCalls.push({ url, init });
 		if (init?.method === 'POST' && String(url).includes('delete-card')) return respond(200, { status: 'deleted', hash: 'def456' });
 		if (init?.method === 'POST' && String(url).includes('delete-deck')) return respond(200, { status: 'deleted', hash: 'deck456' });
+		if (init?.method === 'POST' && String(url).includes('save-settings')) return respond(200, { status: 'saved', id: 'settings', hash: 'settings456' });
+		if (String(url).includes('/api/settings')) return respond(200, { settings: DEFAULT_SETTINGS, hash: 'settingshash' });
 		if (String(url).includes('/api/decks')) return respond(200, { decks: { starter: { name: 'Starter', description: 'Holy.', cards: ['holy_wrath'] } }, hash: 'deckhash' });
 		if (init?.method === 'POST' && String(url).includes('save-class')) return respond(200, { status: 'saved', id: 'x', hash: 'class456' });
 		if (init?.method === 'POST' && String(url).includes('delete-class')) return respond(400, { status: 'error', error: 'Class "warden" is used by mode pve (seat player); change src/content/modes.ts first' });
@@ -184,5 +187,47 @@ describe('class and deck delete guards (Classes ticket 19)', () => {
 		await fireEvent.click(await screen.findByTestId('delete-class-warden'));
 		expect(confirm).toHaveBeenCalledWith("Delete class 'warden'? This removes it from classes.json and cannot be undone.");
 		expect((await screen.findByTestId('list-status')).textContent).toBe('Delete failed: Class "warden" is used by mode pve (seat player); change src/content/modes.ts first');
+	});
+});
+
+describe('settings page', () => {
+	it('opens from the header, edits a value, and saves it through /api/save-settings with the file hash', async () => {
+		render(App);
+		await screen.findByTestId('edit-class-warden');
+		// The settings response is the last of the initial loads; let it land so its hash is the one sent.
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		await fireEvent.click(await screen.findByTestId('settings-nav'));
+		const turn = screen.getByLabelText('Turn length') as HTMLInputElement;
+		expect(turn.value).toBe('60000');
+		expect(screen.queryByTestId('reset-turnMs')).toBeNull();
+
+		await fireEvent.input(turn, { target: { value: '30000' } });
+		expect(screen.getByTestId('reset-turnMs').textContent).toContain('reset to 60000');
+		await fireEvent.input(screen.getByLabelText('AI think pause'), { target: { value: '1500' } });
+		await fireEvent.click(screen.getByTestId('save-settings'));
+
+		await waitFor(() => expect(fetchCalls.some((c) => String(c.url).includes('save-settings'))).toBe(true));
+		const body = JSON.parse(String(fetchCalls.find((c) => String(c.url).includes('save-settings'))!.init!.body));
+		expect(body._hash).toBe('settingshash');
+		expect(body.settings).toEqual({ ...DEFAULT_SETTINGS, turnMs: 30000, aiThinkMs: 1500 });
+		expect((await screen.findByTestId('settings-status')).textContent).toContain('Saved settings.json');
+	});
+
+	it('an out-of-range value shows its range, disables Save, and sends nothing', async () => {
+		render(App);
+		await fireEvent.click(await screen.findByTestId('settings-nav'));
+		await fireEvent.input(screen.getByLabelText('Event hold'), { target: { value: '100' } });
+		expect(document.querySelector('[data-error-field="eventMs"]')?.textContent).toBe('An integer from 500 to 5000');
+		expect((screen.getByTestId('save-settings') as HTMLButtonElement).disabled).toBe(true);
+		await fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+		expect(fetchCalls.some((c) => String(c.url).includes('save-settings'))).toBe(false);
+	});
+
+	it('reset restores a single field to its default', async () => {
+		render(App);
+		await fireEvent.click(await screen.findByTestId('settings-nav'));
+		await fireEvent.input(screen.getByLabelText('ownHp'), { target: { value: '9' } });
+		await fireEvent.click(screen.getByTestId('reset-weight-ownHp'));
+		expect((screen.getByLabelText('ownHp') as HTMLInputElement).value).toBe('1');
 	});
 });

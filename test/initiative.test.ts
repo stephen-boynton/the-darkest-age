@@ -256,3 +256,26 @@ test("the belief state's seed includes this round's initiative", () => {
   const reordered = { ...s, initiative: [{ ...s.initiative[0]!, roll: 3, total: 3 }, s.initiative[1]!] };
   assert.notEqual(beliefState(s).rngState, beliefState(reordered).rngState);
 });
+
+test('the initiative die is configurable: a d6 rolls faces 1 to 6, and the wrap re-roll and round 1 honour RulesConfig', () => {
+  const s = state([combatant('a', 0), combatant('b', 1), combatant('c', 0)], { rngState: 99 });
+  for (let seed = 0; seed < 50; seed++) {
+    for (const entry of rollInitiative({ ...s, rngState: seed }, 6).entries) assert.ok(entry.roll >= 1 && entry.roll <= 6, `d6 face ${entry.roll}`);
+  }
+  assert.deepEqual(rollInitiative(s).entries, rollInitiative(s, 20).entries, 'the default die is 20');
+
+  const specs: CombatantSpec[] = [
+    { id: 'a', name: 'a', team: 0, controller: 'human', classId: 'test', maxHp: 20, energy: 3, handDraw: 4, initiativeBonus: 0, deck: 'd' },
+    { id: 'b', name: 'b', team: 1, controller: 'human', classId: 'test', maxHp: 20, energy: 3, handDraw: 4, initiativeBonus: 0, deck: 'd' }
+  ];
+  const decks = new Map([['d', { cards: ['attack', 'attack', 'attack', 'attack', 'attack'] }]]);
+  for (let seed = 0; seed < 30; seed++) {
+    const battle = createBattleFromSpecs(specs, seed, decks, { initiativeDie: 4 });
+    for (const entry of battle.initiative) assert.ok(entry.roll >= 1 && entry.roll <= 4, `round 1 d4 face ${entry.roll}`);
+    let result = resolve(battle, { kind: 'END_TURN' }, cards, { initiativeDie: 4 });
+    result = resolve(result.state, null, cards, { initiativeDie: 4 });
+    result = resolve(result.state, { kind: 'END_TURN' }, cards, { initiativeDie: 4 });
+    while (result.state.phase === 'TURN_END' || result.state.phase === 'TURN_START') result = resolve(result.state, null, cards, { initiativeDie: 4 });
+    for (const entry of result.state.initiative) assert.ok(entry.roll >= 1 && entry.roll <= 4, `wrap d4 face ${entry.roll}`);
+  }
+});

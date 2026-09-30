@@ -2,7 +2,7 @@ import { isAiProfileId } from './ai-profiles.js';
 import { applyInitiative } from './initiative.js';
 import { shuffle } from './rng.js';
 import { drawCards } from './resolve.js';
-import type { BattleState, Combatant, CombatantSpec } from './types.js';
+import type { BattleState, Combatant, CombatantSpec, RulesConfig } from './types.js';
 
 /** Only a deck's cards matter to Rules; content carries the player-facing metadata. */
 export type BattleDecks = ReadonlyMap<string, { readonly cards: readonly string[] }>;
@@ -12,7 +12,7 @@ export type BattleDecks = ReadonlyMap<string, { readonly cards: readonly string[
  * Decks shuffle in specification order, chaining the battle rng, then round 1's initiative is rolled from it and its
  * winner opens. Rules never sees modes: turning a mode into specs is the session's job (`createBattleSession`).
  */
-export function createBattleFromSpecs(specs: readonly CombatantSpec[], seed: number, decks: BattleDecks): BattleState {
+export function createBattleFromSpecs(specs: readonly CombatantSpec[], seed: number, decks: BattleDecks, config: RulesConfig = {}): BattleState {
   if (specs.length === 0) throw new Error('A battle needs at least one combatant');
   let rngState = seed >>> 0;
   const combatants: Combatant[] = specs.map(spec => {
@@ -33,7 +33,7 @@ export function createBattleFromSpecs(specs: readonly CombatantSpec[], seed: num
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState,
     combatants, synergySlots: combatants.map(() => null), winnerTeam: null, initiative: []
   };
-  state.activeIndex = applyInitiative(state)[0]!.combatantIndex;
+  state.activeIndex = applyInitiative(state, config.initiativeDie)[0]!.combatantIndex;
   // There is no separate opening hand: round 1's initiative winner opens in MAIN, so it is dealt its turn-1
   // draw now, and everyone else draws on their own first turn. Neither the roll nor the draw is surfaced as an
   // event here: createBattleFromSpecs returns only a BattleState, and BattleSession.openingEvents

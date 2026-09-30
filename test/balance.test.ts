@@ -314,3 +314,15 @@ test('the summary gains a Rolls table after the card table only when the matchup
   ), summary);
   assert.doesNotMatch(balanceSummaryMarkdown(runBalance(duel({ from: 0, count: 2 }), { catalog: fixtureCatalog })), /Rolls|Die/);
 });
+
+test('a run plays under the rules it is given: the initiative die reaches the policy and the opening roll', () => {
+  const seen = new Set<number | undefined>();
+  const request = duel({ from: 0, count: 3 });
+  const report = runBalance(request, { catalog: fixtureCatalog, rules: { initiativeDie: 4 }, policy: (_state, _cards, config) => { seen.add(config.initiativeDie); return { kind: 'END_TURN' }; } });
+  assert.deepEqual([...seen], [4]);
+  assert.ok(report.matchups[0]!.games > 0);
+  // Round 1's first mover comes from a d4 under this config, so it differs from a d20 run for at least one seed.
+  const d4 = runBalance(request, { catalog: fixtureCatalog, rules: { initiativeDie: 4 } });
+  const d20 = runBalance(request, { catalog: fixtureCatalog });
+  assert.notDeepEqual(d4.matchups[0]!.totals, d20.matchups[0]!.totals);
+});

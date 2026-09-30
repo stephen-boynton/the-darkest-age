@@ -61,10 +61,26 @@ export const EVENT_MS = 600;
 /** A roll holds longer, so the die reads before its branch effects play. */
 export const DIE_ROLLED_MS = 900;
 
-/** The battle client's per-event hold (`eventMs`): `DIE_ROLLED_MS` for a `DieRolled`, `EVENT_MS` for any other event. */
-export function battleEventMs(event: unknown): number {
-  const type = event && typeof event === 'object' ? (event as { type?: unknown }).type : undefined;
-  return type === 'DieRolled' ? DIE_ROLLED_MS : EVENT_MS;
+/** How long the battle client holds events, in milliseconds; `aiThinkMs` is extra time at the start of an AI seat's turn. */
+export interface EventPacing {
+  readonly eventMs: number;
+  readonly dieRolledMs: number;
+  readonly aiThinkMs: number;
+}
+
+/** The pacing without a settings file: `EVENT_MS`, `DIE_ROLLED_MS` and no think pause. */
+export const DEFAULT_PACING: EventPacing = { eventMs: EVENT_MS, dieRolledMs: DIE_ROLLED_MS, aiThinkMs: 0 };
+
+/**
+ * The battle client's per-event hold (`eventMs`): `dieRolledMs` for a `DieRolled`, `eventMs` for any other event,
+ * plus `aiThinkMs` on a `TurnStarted` of an AI seat, so the player sees whose turn it is before the AI's first
+ * play. `isAiSeat` says whether a combatant index is an AI's.
+ */
+export function battleEventMs(event: unknown, pacing: EventPacing = DEFAULT_PACING, isAiSeat: (combatantIndex: number) => boolean = () => false): number {
+  const shape = event && typeof event === 'object' ? (event as { type?: unknown; activeIndex?: unknown }) : {};
+  if (shape.type === 'DieRolled') return pacing.dieRolledMs;
+  if (shape.type === 'TurnStarted' && typeof shape.activeIndex === 'number' && isAiSeat(shape.activeIndex)) return pacing.eventMs + pacing.aiThinkMs;
+  return pacing.eventMs;
 }
 
 interface QueuedBatch {

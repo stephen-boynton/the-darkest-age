@@ -67,7 +67,7 @@ export interface BattleCatalog {
  * Each seat plays its mode-spec class; `deckIds` holds one chosen deck id per
  * combatant index, and the class's default deck applies when omitted.
  */
-export function createBattleSession(mode: Mode, seed: number, catalog: BattleCatalog, cards?: ReadonlyMap<string, CardDefinition>, deckIds?: readonly string[]): BattleSession {
+export function createBattleSession(mode: Mode, seed: number, catalog: BattleCatalog, cards?: ReadonlyMap<string, CardDefinition>, deckIds?: readonly string[], config: RulesConfig = {}): BattleSession {
   const seats = catalog.modeSpecs[mode];
   if (!seats || seats.length === 0) throw new Error(`Unknown mode: ${mode}`);
   const specs = seats.map((seat, index) => {
@@ -75,16 +75,16 @@ export function createBattleSession(mode: Mode, seed: number, catalog: BattleCat
     if (!klass) throw new Error(`Mode ${mode} combatant ${seat.id} references unknown class: ${seat.classId}`);
     return combatantSpecFor(seat, seat.classId, klass, deckIds?.[index]);
   });
-  return createBattleSessionFromSpecs(specs, seed, catalog, cards);
+  return createBattleSessionFromSpecs(specs, seed, catalog, cards, config);
 }
 
 /**
  * Session construction from a room's own combatant specs (each carrying its
  * chosen deck), for rooms whose seats differ from the mode spec.
  */
-export function createBattleSessionFromSpecs(specs: readonly CombatantSpec[], seed: number, catalog: Pick<BattleCatalog, 'decks' | 'cards'>, cards?: ReadonlyMap<string, CardDefinition>): BattleSession {
+export function createBattleSessionFromSpecs(specs: readonly CombatantSpec[], seed: number, catalog: Pick<BattleCatalog, 'decks' | 'cards'>, cards?: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}): BattleSession {
   const cardMap = cards ?? new Map(catalog.cards.map(card => [card.id, card]));
-  return new BattleSession(createBattleFromSpecs(specs, seed, catalog.decks), cardMap);
+  return new BattleSession(createBattleFromSpecs(specs, seed, catalog.decks, config), cardMap, config);
 }
 
 /** Pure session seam: owns validation, intent history, and rules advancement. */

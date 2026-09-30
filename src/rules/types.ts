@@ -1,3 +1,4 @@
+import type { AiProfile } from './ai-profiles.js';
 import type { DieSides } from './roll.js';
 
 export type Mode = 'pve' | 'coop' | 'pvp';
@@ -96,8 +97,16 @@ export interface BattleState {
 export type Intent = { kind: 'PLAY_CARD'; cardIndex: number; row: CardRow; targetIndex?: number } | { kind: 'END_TURN' };
 export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target' | 'condition_unmet' | 'combo_blocked';
 
-/** Rules configuration; absent fields fall back to their defaults (comboScope: 'team'). */
-export interface RulesConfig { comboScope?: ComboScope }
+/**
+ * Rules configuration; absent fields fall back to their defaults (comboScope: 'team', initiativeDie: 20, the built-in
+ * AI profiles). `aiProfiles` overrides entries of `AI_PROFILES` by id.
+ */
+export interface RulesConfig {
+  comboScope?: ComboScope;
+  /** Sides of the die each combatant rolls for initiative. */
+  initiativeDie?: number;
+  aiProfiles?: Readonly<Partial<Record<AiProfileId, AiProfile>>>;
+}
 /** Resolves a config's comboScope to its default ('team'). */
 export function defaultComboScope(config: RulesConfig | undefined): ComboScope {
   return config?.comboScope ?? 'team';
