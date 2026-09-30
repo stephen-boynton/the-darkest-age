@@ -3,7 +3,7 @@ import { createBattleFromSpecs } from '../rules/battle.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
 import { defaultComboScope } from '../rules/types.js';
 import { computeValidActions } from '../rules/valid-actions.js';
-import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, Intent, Mode, Phase, RejectReason, RulesConfig, SynergySlot, ValidAction } from '../rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, InitiativeEntry, Intent, Mode, Phase, RejectReason, RulesConfig, SynergySlot, ValidAction } from '../rules/types.js';
 import type { RecordedIntent } from './replay.js';
 import { combatantSpecFor, type CanonicalClass } from '../content/classes.js';
 import type { ModeSeat } from '../content/modes.js';
@@ -25,6 +25,8 @@ export interface OwnCombatantView extends PublicCombatantView { hand: string[] }
 export interface BattleView {
   phase: Phase; turnNumber: number; activeIndex: number; winnerTeam: number | null;
   synergySlots: Array<SynergySlot | null>;
+  /** This round's initiative order, highest first. Public: identical for every viewer. */
+  initiative: InitiativeEntry[];
   combatants: Array<OwnCombatantView | PublicCombatantView>;
 }
 
@@ -96,7 +98,10 @@ export class BattleSession {
   constructor(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}, options: SessionOptions = {}) {
     this.stateValue = structuredClone(initial); this.cards = cards; this.config = config;
     if (options.resolve) this.resolveOverride = options.resolve;
-    this.openingEvents = [{ type: 'TurnStarted', turnNumber: initial.turnNumber, activeIndex: initial.activeIndex }];
+    this.openingEvents = [
+      { type: 'InitiativeRolled', turnNumber: initial.turnNumber, order: structuredClone(initial.initiative) },
+      { type: 'TurnStarted', turnNumber: initial.turnNumber, activeIndex: initial.activeIndex }
+    ];
     if (this.stateValue.phase === 'TURN_START') this.autoAdvance([]);
   }
   get state(): BattleState { return structuredClone(this.stateValue); }
@@ -159,6 +164,7 @@ export class BattleSession {
       activeIndex: state.activeIndex,
       winnerTeam: state.winnerTeam,
       synergySlots: structuredClone(state.synergySlots),
+      initiative: structuredClone(state.initiative),
       combatants: state.combatants.map((combatant, index): OwnCombatantView | PublicCombatantView => {
         const own = index === viewerIndex;
         const base: PublicCombatantView = {

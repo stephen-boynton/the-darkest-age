@@ -17,7 +17,7 @@ export interface ReplayResult {
  * The deterministic AI is re-driven at the same points it played in the
  * original session, so replaying the same initial state and log produces
  * byte-identical state and event sequences. The events include the session's
- * opening TurnStarted event. Throws if any recorded intent is rejected, since
+ * opening InitiativeRolled and TurnStarted events. Throws if any recorded intent is rejected, since
  * a replayable log is accepted-only.
  */
 export function replay(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>, intents: readonly RecordedIntent[]): ReplayResult {

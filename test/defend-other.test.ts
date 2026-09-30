@@ -6,6 +6,7 @@ import { BattleSession } from '../src/session/battle-session.js';
 import { createContentCatalog } from '../src/content/catalog.js';
 import { fixtureContent } from './content-fixture.js';
 import type { BattleState, CardDefinition, Combatant } from '../src/rules/types.js';
+import { withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
   id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
@@ -17,11 +18,11 @@ const cards = new Map([
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
-  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
+  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
   block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 
-const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => ({
+const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
   phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
   synergySlots: combatants.map(() => null), combatants, ...overrides
 });

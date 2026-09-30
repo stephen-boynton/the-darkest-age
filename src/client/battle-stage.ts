@@ -13,9 +13,9 @@
 import Konva from 'konva';
 import type { CardRow } from '../rules/types.js';
 import { NO_HAND_INPUT, type AimLine, type BattleStage, type ChromeState, type EndBanner, type HandBlock, type HandInput } from './battle-screen.js';
-import { isDragEligible, type CenterPlaySlot, type DieBadge, type DieGlyph, type ResultDie, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type SynergySlotState, type TurnState } from './battle-view-model.js';
+import { isDragEligible, type CenterPlaySlot, type DieBadge, type DieGlyph, type ResultDie, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type SynergySlotState, type TurnOrderEntry, type TurnState, type TurnTracker } from './battle-view-model.js';
 import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
-import { centerPlaySlotRect, CHROME, END_BANNER, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, type Rect } from './stage-layout.js';
+import { centerPlaySlotRect, CHROME, END_BANNER, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, TRACKER, type Rect } from './stage-layout.js';
 
 const FONT = 'sans-serif';
 const TEXT = '#eee';
@@ -72,6 +72,19 @@ const PIP = { y: 99, radius: 8, spacing: 22, gap: 12, fill: '#2980b9', stroke: '
 const MEDALLION = { x: -8, y: REGIONS.header.y + REGIONS.header.height - REGIONS.enemyRow.y, size: 60, stroke: '#111' };
 /** Where the title block starts, clear of the medallion. */
 const TITLE_X = 62;
+/**
+ * The turn tracker column: a caption over up to `rows` rows, each a class
+ * medallion with the initiative total beside it. Done rows dim, dead rows grey
+ * out under a strike, and the active row's medallion wears a gold ring.
+ */
+const TURN_TRACKER = {
+	captionHeight: 20, rows: 8, medallion: 34, ringGap: 3,
+	doneOpacity: 0.45, deadOpacity: 0.35, deadVeil: 'rgba(40, 40, 48, 0.7)', strike: '#888',
+	activeFill: 'rgba(216, 178, 74, 0.14)'
+};
+const TRACKER_ROW_HEIGHT = (TRACKER.height - TURN_TRACKER.captionHeight) / TURN_TRACKER.rows;
+/** The gap between the tracker column and the hover tooltip beside it. */
+const TRACKER_TOOLTIP_GAP = 6;
 /** How far the card being played rises out of the hand. */
 const SELECTED_LIFT = 14;
 const HAND_ROW_WIDTH = HAND_CARD_WIDTH - 12;
@@ -94,7 +107,8 @@ const EVENT_LOG_VISIBLE_LINES = Math.floor(CHROME.eventLog.height / (EVENT_LOG_F
 export function createKonvaBattleStage(container: HTMLDivElement, win: Window): BattleStage {
 	const stage = new Konva.Stage({ container, width: win.innerWidth, height: win.innerHeight });
 
-	// Bottom to top: backdrop (with the header), the five regions, the chrome
+	// Bottom to top: backdrop (with the header), the five regions, the turn
+	// tracker (its tooltip overhangs the regions to its right), the chrome
 	// (leave, end turn, event log, notice), the aim line and the hand card
 	// being dragged, then the end banner over everything.
 	const backdrop = new Konva.Layer({ listening: false });
@@ -102,11 +116,12 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	const centerPlay = new Konva.Layer({ listening: false });
 	const synergyStrip = new Konva.Layer({ listening: false });
 	const ownCluster = new Konva.Layer();
+	const tracker = new Konva.Layer();
 	const hand = new Konva.Layer();
 	const chrome = new Konva.Layer();
 	const dragLayer = new Konva.Layer();
 	const bannerLayer = new Konva.Layer({ visible: false });
-	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, hand, chrome, dragLayer, bannerLayer);
+	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, tracker, hand, chrome, dragLayer, bannerLayer);
 	// Added first, so a card lifted onto the drag layer draws over it.
 	const aimArrow = new Konva.Arrow({ ...AIM_LINE, points: [], visible: false, listening: false });
 	dragLayer.add(aimArrow);
@@ -177,6 +192,40 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 
 	function renderTurn(turn: TurnState): void {
 		header.text(turn.headerText);
+	}
+
+	/**
+	 * Redraws the tracker column: the caption, then one row per entry in order,
+	 * each showing its roll in a tooltip beside the column while hovered.
+	 */
+	function renderTurnTracker(next: TurnTracker): void {
+		tracker.destroyChildren();
+		if (next.entries.length === 0) {
+			tracker.batchDraw();
+			return;
+		}
+		tracker.add(new Konva.Text({
+			x: TRACKER.x, y: TRACKER.y, width: TRACKER.width, height: TURN_TRACKER.captionHeight, text: next.caption,
+			fontFamily: FONT, fontSize: 13, fontStyle: 'bold', fill: GOLD, align: 'center', verticalAlign: 'middle', wrap: 'none', listening: false
+		}));
+		const tooltip = trackerTooltipNode();
+		next.entries.slice(0, TURN_TRACKER.rows).forEach((entry, position) => {
+			const row = trackerRowNode(entry, TRACKER.y + TURN_TRACKER.captionHeight + position * TRACKER_ROW_HEIGHT, medallions);
+			row.on('mouseenter', () => {
+				tooltip.getText().text(entry.tooltip);
+				tooltip.position({ x: TRACKER.x + TRACKER.width + TRACKER_TOOLTIP_GAP, y: row.y() + TRACKER_ROW_HEIGHT / 2 });
+				tooltip.visible(true);
+				tracker.batchDraw();
+			});
+			row.on('mouseleave', () => {
+				tooltip.visible(false);
+				tracker.batchDraw();
+			});
+			tracker.add(row);
+		});
+		// Added last, so it draws over the rows below the hovered one.
+		tracker.add(tooltip);
+		tracker.batchDraw();
 	}
 
 	function renderPanels(panels: readonly CombatantPanel[]): void {
@@ -427,7 +476,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	// Nothing hovers once the pointer leaves or a finger lifts.
 	stage.on('mouseleave touchend', () => pointerTargetHandler(null));
 
-	return { renderTurn, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn, renderAimLine, onPointerTarget, renderEndBanner, onLeave, onReturnToLobby };
+	return { renderTurn, renderTurnTracker, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn, renderAimLine, onPointerTarget, renderEndBanner, onLeave, onReturnToLobby };
 }
 
 /** A stage-space point, in logical pixels. */
@@ -571,8 +620,11 @@ function barNode(group: Konva.Group, barWidth: number, colour: string, fromWidth
 	return { fill, width };
 }
 
-/** Builds a panel's class medallion at a position and diameter. */
-type MedallionNodes = (panel: CombatantPanel, x: number, y: number, size: number) => Konva.Group;
+/** What a class medallion draws from: a combatant panel, or a turn tracker row. */
+type Medallion = Pick<CombatantPanel, 'smallImageUrl' | 'placeholder'>;
+
+/** Builds a class medallion at a position and diameter. */
+type MedallionNodes = (medallion: Medallion, x: number, y: number, size: number) => Konva.Group;
 
 /**
  * Class medallions: a round small image, or the class placeholder (a tinted
@@ -597,16 +649,16 @@ function createMedallionNodes(): MedallionNodes {
 		return pending;
 	}
 
-	return (panel, x, y, size) => {
+	return (medallion, x, y, size) => {
 		const radius = size / 2;
 		const group = new Konva.Group({ x, y, listening: false });
 		group.add(
-			new Konva.Circle({ x: radius, y: radius, radius, fill: panel.placeholder.tint, stroke: MEDALLION.stroke, strokeWidth: 2 }),
-			new Konva.Text({ width: size, height: size, text: panel.placeholder.initials, fontFamily: FONT, fontSize: size * 0.36, fontStyle: 'bold', fill: 'rgba(255, 255, 255, 0.75)', align: 'center', verticalAlign: 'middle' })
+			new Konva.Circle({ x: radius, y: radius, radius, fill: medallion.placeholder.tint, stroke: MEDALLION.stroke, strokeWidth: 2 }),
+			new Konva.Text({ width: size, height: size, text: medallion.placeholder.initials, fontFamily: FONT, fontSize: size * 0.36, fontStyle: 'bold', fill: 'rgba(255, 255, 255, 0.75)', align: 'center', verticalAlign: 'middle' })
 		);
-		if (panel.smallImageUrl === null) return group;
-		void load(panel.smallImageUrl).then(image => {
-			// The panel may have been redrawn (and this node destroyed) meanwhile.
+		if (medallion.smallImageUrl === null) return group;
+		void load(medallion.smallImageUrl).then(image => {
+			// The panel or tracker may have been redrawn (and this node destroyed) meanwhile.
 			const layer = group.getLayer();
 			if (!image || !layer) return;
 			const clipped = new Konva.Group({ clipFunc: context => { context.arc(radius, radius, radius, 0, Math.PI * 2, false); } });
@@ -617,6 +669,53 @@ function createMedallionNodes(): MedallionNodes {
 		});
 		return group;
 	};
+}
+
+/**
+ * One turn tracker row: the class medallion with the initiative total beside
+ * it. Active wears a gold ring on a faint gold row; done dims; dead greys the
+ * medallion under a veil and strikes the row through.
+ */
+function trackerRowNode(entry: TurnOrderEntry, y: number, medallions: MedallionNodes): Konva.Group {
+	const { medallion: size, ringGap } = TURN_TRACKER;
+	const height = TRACKER_ROW_HEIGHT;
+	const group = new Konva.Group({
+		x: TRACKER.x, y, width: TRACKER.width, height,
+		opacity: entry.state === 'done' ? TURN_TRACKER.doneOpacity : entry.state === 'dead' ? TURN_TRACKER.deadOpacity : 1
+	});
+	const medallionX = 6;
+	const medallionY = (height - size) / 2;
+	const radius = size / 2;
+	group.add(
+		// The row's hit area, so the tooltip shows over the whole row.
+		new Konva.Rect({ width: TRACKER.width, height, cornerRadius: 6, fill: entry.state === 'active' ? TURN_TRACKER.activeFill : 'rgba(0, 0, 0, 0)' }),
+		medallions(entry, medallionX, medallionY, size),
+		new Konva.Text({
+			x: medallionX + size + 4, y: 0, width: TRACKER.width - medallionX - size - 8, height, text: `${entry.total}`,
+			fontFamily: FONT, fontSize: 18, fontStyle: 'bold', fill: entry.state === 'dead' ? MUTED : entry.state === 'active' ? GOLD : TEXT,
+			align: 'center', verticalAlign: 'middle', wrap: 'none', listening: false
+		})
+	);
+	if (entry.state === 'active') {
+		group.add(new Konva.Circle({ x: medallionX + radius, y: medallionY + radius, radius: radius + ringGap, stroke: GOLD, strokeWidth: 3, listening: false }));
+	}
+	if (entry.state === 'dead') {
+		group.add(
+			new Konva.Circle({ x: medallionX + radius, y: medallionY + radius, radius, fill: TURN_TRACKER.deadVeil, listening: false }),
+			new Konva.Line({ points: [2, height / 2, TRACKER.width - 2, height / 2], stroke: TURN_TRACKER.strike, strokeWidth: 2, listening: false })
+		);
+	}
+	return group;
+}
+
+/** The tracker's hover tooltip, hidden until a row is hovered: its pointer rests on the row's right edge. */
+function trackerTooltipNode(): Konva.Label {
+	const label = new Konva.Label({ visible: false, listening: false });
+	label.add(
+		new Konva.Tag({ fill: PANEL_FILL, stroke: GOLD, strokeWidth: 1, cornerRadius: 4, pointerDirection: 'left', pointerWidth: 10, pointerHeight: 6 }),
+		new Konva.Text({ text: '', padding: 7, fontFamily: FONT, fontSize: 13, fill: TEXT, wrap: 'none' })
+	);
+	return label;
 }
 
 /**

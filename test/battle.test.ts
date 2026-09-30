@@ -4,6 +4,7 @@ import { fixtureCatalog } from './content-fixture.js';
 import { shuffle } from '../src/rules/rng.js';
 import { createBattleSession, replay } from '../src/session/index.js';
 import { createBattleFromSpecs } from '../src/rules/battle.js';
+import { rollInitiative } from '../src/rules/initiative.js';
 import type { BattleState, CombatantSpec, Mode } from '../src/rules/types.js';
 
 const catalog = fixtureCatalog;
@@ -36,11 +37,12 @@ test('pvp constructs two human combatants on opposing teams', () => {
   assert.deepEqual(battle.combatants[0]!.deck.length + battle.combatants[0]!.hand.length, catalog.decks.get('shared_skirmish')!.cards.length);
 });
 
-test('initial state starts at MAIN, combatant 0, turn 1, with full energy', () => {
+test("initial state starts at MAIN, turn 1, with round 1's initiative winner active and full energy", () => {
   for (const mode of ['pve', 'coop', 'pvp'] as Mode[]) {
     const battle = battleFor(mode, 5);
     assert.equal(battle.phase, 'MAIN');
-    assert.equal(battle.activeIndex, 0);
+    assert.deepEqual(battle.initiative.map(entry => entry.combatantIndex).sort(), battle.combatants.map((_, index) => index));
+    assert.equal(battle.activeIndex, battle.initiative[0]!.combatantIndex);
     assert.equal(battle.turnNumber, 1);
     assert.equal(battle.winnerTeam, null);
     assert.ok(battle.combatants.every(c => c.alive && c.block === 0 && c.discard.length === 0 && c.exhaust.length === 0));
@@ -48,25 +50,26 @@ test('initial state starts at MAIN, combatant 0, turn 1, with full energy', () =
   }
 });
 
-test('only combatant 0 is dealt at creation, its hand draw from its own shuffled deck; everyone else starts empty', () => {
+test('only the initiative winner is dealt at creation, its hand draw from its own shuffled deck; everyone else starts empty', () => {
   for (const mode of ['pve', 'coop', 'pvp'] as Mode[]) {
     const battle = battleFor(mode, 5);
     for (const [index, combatant] of battle.combatants.entries()) {
       const fullDeck = catalog.decks.get(catalog.classes.get(combatant.classId)!.defaultDeck)!.cards;
-      assert.equal(combatant.hand.length, index === 0 ? combatant.handDraw : 0, `${mode}/${combatant.id} opening hand`);
+      assert.equal(combatant.hand.length, index === battle.activeIndex ? combatant.handDraw : 0, `${mode}/${combatant.id} opening hand`);
       assert.equal(combatant.hand.length + combatant.deck.length, fullDeck.length, `${mode}/${combatant.id} hand+deck should still total the full deck`);
       for (const cardId of combatant.hand) assert.ok(fullDeck.includes(cardId), `${mode}/${combatant.id} hand card ${cardId} should come from their own deck`);
     }
   }
 });
 
-test('the opening draw uses combatant 0\'s own hand draw', () => {
-  const specs = [
-    { id: 'a', name: 'A', team: 0, controller: 'human' as const, classId: 'x', maxHp: 10, energy: 3, handDraw: 2, deck: 'player_starter' },
-    { id: 'b', name: 'B', team: 1, controller: 'ai' as const, classId: 'y', maxHp: 10, energy: 3, handDraw: 5, deck: 'enemy_starter' }
+test("the opening draw uses the initiative winner's own hand draw", () => {
+  // Each side's bonus outweighs any d20, so a opens in the first battle and b in the second.
+  const specs = (bonuses: [number, number]): CombatantSpec[] => [
+    { id: 'a', name: 'A', team: 0, controller: 'human', classId: 'x', maxHp: 10, energy: 3, handDraw: 2, initiativeBonus: bonuses[0], deck: 'player_starter' },
+    { id: 'b', name: 'B', team: 1, controller: 'ai', classId: 'y', maxHp: 10, energy: 3, handDraw: 5, initiativeBonus: bonuses[1], deck: 'enemy_starter' }
   ];
-  const battle = createBattleFromSpecs(specs, 9, catalog.decks);
-  assert.deepEqual(battle.combatants.map(c => c.hand.length), [2, 0]);
+  assert.deepEqual(createBattleFromSpecs(specs([20, 0]), 9, catalog.decks).combatants.map(c => c.hand.length), [2, 0]);
+  assert.deepEqual(createBattleFromSpecs(specs([0, 20]), 9, catalog.decks).combatants.map(c => c.hand.length), [0, 5]);
 });
 
 test('decks are shuffled with the seeded battle rng in specification order', () => {
@@ -79,12 +82,17 @@ test('decks are shuffled with the seeded battle rng in specification order', () 
     return result.items;
   });
   const battle = battleFor('pve', 123);
-  // Combatant 0's turn-1 draw comes off the top (the end) of its shuffled deck, so its remaining deck is
+  // Round 1's initiative is rolled from the rng the shuffles leave behind.
+  const rolled = rollInitiative({ ...battle, rngState: state });
+  assert.deepEqual(battle.initiative, rolled.entries);
+  assert.equal(battle.rngState, rolled.rngState);
+  // The winner's turn-1 draw comes off the top (the end) of its shuffled deck, so its remaining deck is
   // the shuffled order with the drawn cards popped off, and its hand is those popped cards in draw order.
-  const drawn = battle.combatants[0]!.hand.length;
-  assert.deepEqual(battle.combatants[0]!.hand, expectedDecks[0]!.slice(-drawn).reverse());
-  assert.deepEqual(battle.combatants.map(c => c.deck), [expectedDecks[0]!.slice(0, -drawn), expectedDecks[1]]);
-  assert.equal(battle.rngState, state);
+  const opener = battle.activeIndex;
+  const drawn = battle.combatants[opener]!.hand.length;
+  assert.ok(drawn > 0);
+  assert.deepEqual(battle.combatants[opener]!.hand, expectedDecks[opener]!.slice(-drawn).reverse());
+  assert.deepEqual(battle.combatants.map(c => c.deck), expectedDecks.map((deck, index) => index === opener ? deck.slice(0, -drawn) : deck));
 });
 
 test('the same mode and seed produce byte-identical initial states and identical rng state', () => {
@@ -142,8 +150,8 @@ test('each combatant carries its class id and hand draw, and the class id reache
 // --- AI profile ---
 
 const profileSpecs = (aiProfile?: string): CombatantSpec[] => [
-  { id: 'p', name: 'P', team: 0, controller: 'human', classId: 'starter', maxHp: 40, energy: 3, handDraw: 4, deck: 'player_starter' },
-  { id: 'e', name: 'E', team: 1, controller: 'ai', classId: 'brute', maxHp: 40, energy: 3, handDraw: 4, deck: 'enemy_starter', ...(aiProfile === undefined ? {} : { aiProfile }) }
+  { id: 'p', name: 'P', team: 0, controller: 'human', classId: 'starter', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 0, deck: 'player_starter' },
+  { id: 'e', name: 'E', team: 1, controller: 'ai', classId: 'brute', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 0, deck: 'enemy_starter', ...(aiProfile === undefined ? {} : { aiProfile }) }
 ];
 
 test("battle creation copies each combatant's AI profile into the battle state", () => {

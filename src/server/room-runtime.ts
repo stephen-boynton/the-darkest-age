@@ -430,11 +430,17 @@ export class RoomRuntime {
     room.battles += 1;
     this.onSignal({ event: 'battle_started', outcome: 'ok', roomId: room.id });
     this.sendRoomState(room);
-    for (const [index, seat] of room.seats.entries()) {
-      if (seat.socket) this.send(seat.socket, this.buildUpdate(room, index, room.session.openingEvents, null));
-    }
+    // An AI seat that wins round-1 initiative opens: its turns resolve before anyone's first update, as after an intent.
+    const opening = [...room.session.openingEvents, ...room.session.playAiTurn().events];
+    // Arm before sending so turnMsRemaining reflects the fresh deadline.
     this.armTurnTimer(room);
-    this.broadcastRoomList();
+    for (const [index, seat] of room.seats.entries()) {
+      if (seat.socket) this.send(seat.socket, this.buildUpdate(room, index, opening, null));
+    }
+    // The AI turns that open the battle can decide it before any human acts.
+    const winnerTeam = room.session.state.winnerTeam;
+    if (winnerTeam !== null) this.endBattle(room, { kind: 'won', winnerTeam });
+    else this.broadcastRoomList();
   }
 
   /** Only `leave` may take a player out of a battle: switching rooms is refused. */

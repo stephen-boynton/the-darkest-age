@@ -62,6 +62,14 @@ export const CHROME = {
 	notice: { x: 0, y: REGIONS.centerPlay.y + (REGIONS.centerPlay.height - 36) / 2, width: LOGICAL_WIDTH, height: 36 }
 } as const satisfies Record<string, Rect>;
 
+/**
+ * The turn tracker's column down the left edge, in space no region uses: from
+ * just under the header to just above the synergy strip, and left of both the
+ * widest enemy row (4 panels, from x 164) and the widest center play row
+ * (8 slots, from x 116). It holds a caption and up to 8 rows.
+ */
+export const TRACKER = { x: 16, y: REGIONS.enemyRow.y + 8, width: 84, height: REGIONS.synergyStrip.y - 8 - (REGIONS.enemyRow.y + 8) } as const satisfies Rect;
+
 /** The end banner's panel, centered over the board, and its Return to lobby button. */
 export const END_BANNER = {
 	panel: { x: (LOGICAL_WIDTH - 760) / 2, y: (LOGICAL_HEIGHT - 240) / 2, width: 760, height: 240 },

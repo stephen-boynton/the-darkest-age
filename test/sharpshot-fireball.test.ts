@@ -3,11 +3,12 @@ import { test } from 'node:test';
 import { fixtureCatalog } from './content-fixture.js';
 import { resolve } from '../src/rules/index.js';
 import type { BattleState, CardDefinition, Combatant } from '../src/rules/types.js';
+import { combatantOrder } from './initiative-fixture.js';
 
 const cards: ReadonlyMap<string, CardDefinition> = new Map(fixtureCatalog.cards.map(c => [c.id, c]));
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
-  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 40, maxHp: 40, energy: 3, maxEnergy: 3,
+  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 40, maxHp: 40, energy: 3, maxEnergy: 3,
   block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 
@@ -22,7 +23,8 @@ test('Sharpshot paired with Fireball damages every living enemy with both combo 
       combatant('imp', 1),
       combatant('ghost', 1, { alive: false, hp: 0 })
     ],
-    synergySlots: [{ cardId: 'sharpshot', ownerIndex: 0, colour: 'red', stagedTurn: 1, targetIndex: 2 }, null, null, null, null]
+    synergySlots: [{ cardId: 'sharpshot', ownerIndex: 0, colour: 'red', stagedTurn: 1, targetIndex: 2 }, null, null, null, null],
+    initiative: combatantOrder(0, 1, 2, 3)
   };
   const result = resolve(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 3 }, cards);
   assert.deepEqual(result.events, [

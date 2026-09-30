@@ -45,7 +45,7 @@ R -->|update msg| A[Client animator]
 A --> CV[Canvas]
 The client never calls resolve(). It imports Rules only for types and Content for card rendering. BattleController from the reference is replaced by Room (server) plus the client animator, with the WebSocket in place of EventBus.
 Rules layer port and extensions
-The reference types, phases, effects, conditions, combo system and enemy policy port one-to-one, with camelCase field names. Nine extensions are required for more than two combatants and for networking.
+The reference types, phases, effects, conditions, combo system and enemy policy port one-to-one, with camelCase field names. Ten extensions are required for more than two combatants, for networking and for initiative.
 Extension
 Reason
 Combatant.team: number
@@ -66,16 +66,19 @@ BlockGained.targetId
 SHIELD_TEAM grants block to every living ally, including the source
 CardsDrawn.cardIds: string[] | null + count
 Allows redaction for other viewers
+BattleState.initiative: InitiativeEntry[] + CombatantSpec.initiativeBonus
+Turn order is re-rolled each round by initiative instead of following seat order (ADR 0008)
 Implementation rules:
 • resolve() deep-clones once at entry (structuredClone); executor, combo and condition helpers mutate that draft. No caller outside rules/ sees mutation.
-• RNG is seeded mulberry32 with Fisher-Yates shuffle. It is used for the initial deck shuffle, discard reshuffles and Roll effects (one step per Roll, hit or miss).
+• RNG is seeded mulberry32 with Fisher-Yates shuffle. It is used for the initial deck shuffle, discard reshuffles, Roll effects (one step per Roll, hit or miss) and initiative (one d20 per living combatant each round, plus tiebreak draws for tied groups only).
 • Enemy targeting is livingEnemies(src); ally effects use livingAllies(src), which includes the source.
-• Turn number increments when activeIndex wraps to an index less than or equal to the previous one, so a dead combatant 0 does not stall the count.
+• Turn order is initiative, re-rolled every round (rollInitiative in src/rules/initiative.ts, ADR 0008). Each living combatant, in index order, rolls d20 + its initiativeBonus; they act in descending total, ties going to the higher bonus and then to a deterministic RNG tiebreak. The order is stored in BattleState.initiative as { combatantIndex, roll, bonus, total } entries, highest first. A public InitiativeRolled { turnNumber, order } event precedes the round's first TurnStarted.
+• turnNumber counts rounds. The next actor is the next entry after the active combatant whose combatant is still alive; a combatant killed mid-round loses its remaining turn. When no entry is left the round wraps: turnNumber increments, expiringBlock is marked, slot expiry and fallbacks run, then the completion check, and only then the new roll, so combatants killed at the boundary are not rolled. The first entry then becomes active. A combatant can act last in one round and first in the next (a double turn).
 • Staging a synergy card while already holding a slot replaces it and emits SynergyExpired for the old slot.
 • CardPlayed is emitted for synergy plays too, with row: 'synergy' and destination: 'exhaust'.
 • getValidActions lives in Rules so EnemyPolicy and BattleSession share it.
 Game modes
-Three modes are defined as static CombatantSpec[] tables; turn order is array order. HP and energy values are placeholders for balancing.
+Three modes are defined as static CombatantSpec[] tables; turn order is decided by initiative each round, not by array order. HP and energy values are placeholders for balancing.
 Mode
 Combatants (index: id, team, controller, deck)
 HP
@@ -100,8 +103,8 @@ BattleSession is the sole caller of resolve(). It is pure: no sockets, no timers
 Construction:
 
 1. Build combatants from specs; shuffle each deck with the seeded RNG, in spec order.
-2. Start at TURN_START, activeIndex 0, turnNumber 1.
-3. Run advance(); store the result as openingEvents.
+2. Roll round-1 initiative. Start at TURN_START, turnNumber 1, with activeIndex set to the initiative winner, which gets the opening draw.
+3. Run advance(); store the result as openingEvents, beginning with [InitiativeRolled, TurnStarted].
    Validation order (first failure wins; state untouched; one IntentRejected returned):
    Reason
    Condition
@@ -215,7 +218,7 @@ Rooms and seats:
 • A won battle returns the room to its lobby right after the final update: seats and decks kept, every ready cleared, lastResult won. Any human seat release in battle abandons it (lastResult abandoned). A room closes as soon as its last owned seat is released.
 • The battle seed is drawn from crypto.randomInt at start. Seed and intentLog are retained for replay.
 Turn timer:
-• 60 seconds per human turn. The timer is keyed on turnNumber:activeIndex, so playing cards does not reset it.
+• 60 seconds per human turn. The timer is keyed on turnNumber:activeIndex, so playing cards does not reset it, and a double turn across a round wrap still re-arms it because turnNumber differs.
 • On expiry the server submits END_TURN for the active seat and broadcasts the result.
 • AI turns have no timer; they resolve synchronously inside submitIntent.
 Client
@@ -224,7 +227,7 @@ The client opens on a DOM lobby: a display-name chip (entered once, remembered i
 Multiplayer endpoint (LAN playtest): the WebSocket URL is derived from the served page origin by default — hostname, port, and `ws`/`wss` scheme match the page protocol — so a second device on the LAN can open the host's advertised URL directly. For split client/server development, an explicit override is available as a query parameter: `?server=ws://<server-host>:8787`. The override must point at the server's advertised WebSocket endpoint (`resolveEndpointConfig`, see the `TDA_WS_URL` contract in `src/server/endpoint-config.ts`); no source edit is ever required. The derived default assumes same-origin serving (the client served by the server process it connects to); split client/server development (e.g. the Vite dev server on a different port) uses the `?server=` override. The current server accepts the WebSocket handshake on any path, so the derivation is path-agnostic. The one connection client uses this derivation (`deriveServerUrl` in `src/client/connection-client.ts`).
 Layout, top to bottom:
 
-1. Turn header: turn number, active combatant, seconds remaining.
+1. Turn header: "Round N — X's turn" and seconds remaining. A turn tracker column on the stage's left edge lists this round's initiative order as class medallions with totals, highest first: the active combatant ringed in gold, finished ones dimmed, dead ones greyed and struck, and each roll readable on hover ("Warden — d20 13 + 4 = 17"). Each InitiativeRolled adds a log line.
 2. Enemy team panels: name, HP bar, block, energy, status chips (type, magnitude, duration), deck and discard counts.
 3. Synergy strip: every staged slot with owner, card and colour, and expiresOnTurn.
 4. Ally team panels, same format; the viewer's own panel is outlined.
@@ -245,6 +248,7 @@ Layout, top to bottom:
     Same seed plus same human intent log must produce byte-identical BattleState and event log. Rules and Session tests run headless under node:test via tsx, with no socket.
     Required tests:
     [ ] Replay: two sessions, same seed and intents, deep-equal final state and events.
+    [ ] Initiative: same seed gives the same order every round; ties go to the higher bonus, then the RNG tiebreak; the dead are never rolled; InitiativeRolled precedes the round's first TurnStarted.
     [ ] Poison magnitude 3, duration 2: tick count and total damage match the reference's stated behaviour.
     [ ] Block absorbs before health: 6 damage into 5 block yields amount 1, blocked 5.
     [ ] Strength and frail modify attack and defend; results floor at 0.

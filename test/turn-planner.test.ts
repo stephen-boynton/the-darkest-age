@@ -9,6 +9,7 @@ import { AI_PROFILES } from '../src/rules/ai-profiles.js';
 import { planTurn, searchTurn } from '../src/rules/turn-planner.js';
 import { referencePlanTurn } from './reference-turn-planner.js';
 import type { BattleState, CardDefinition, Combatant } from '../src/rules/types.js';
+import { withSeatOrder } from './initiative-fixture.js';
 
 // Scenario tests drive the policy seam only: they assert the intent chosen, never search internals or weights.
 
@@ -30,14 +31,14 @@ const cards = new Map([
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
-  id, name: id, team, controller: 'ai', classId: 'test', handDraw: 4, alive: true, hp: 30, maxHp: 30, energy: 3, maxEnergy: 3,
+  id, name: id, team, controller: 'ai', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 30, maxHp: 30, energy: 3, maxEnergy: 3,
   block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 const planner = (overrides: Partial<Combatant> = {}) => combatant('ai', 1, { aiProfile: 'planner', ...overrides });
 const hero = (id: string, overrides: Partial<Combatant> = {}) => combatant(id, 0, { controller: 'human', ...overrides });
 
 /** The planner is always the last combatant and active. */
-const battle = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => ({
+const battle = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
   phase: 'MAIN', turnNumber: 1, activeIndex: combatants.length - 1, rngState: 7, winnerTeam: null,
   synergySlots: combatants.map(() => null), combatants, ...overrides
 });

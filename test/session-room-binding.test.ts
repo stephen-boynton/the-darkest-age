@@ -49,15 +49,17 @@ test('resume during a battle re-seats the socket with the room snapshot and a no
 });
 
 test('resume on a new socket while the old one is open replaces it with close code 4000', () => {
-  const { runtime, host } = pvpBattle();
+  const { runtime, host, guest } = pvpBattle();
+  // The player whose seat won round-1 initiative resumes, so its END_TURN is in turn.
+  const opener = (host.socket.last('update').view as { activeIndex: number }).activeIndex === host.socket.room.you ? host : guest;
   const second = new FakeSocket();
-  runtime.handleMessage(second, { t: 'session_resume', credential: host.credential });
-  assert.equal(host.socket.closeCode, 4000);
+  runtime.handleMessage(second, { t: 'session_resume', credential: opener.credential });
+  assert.equal(opener.socket.closeCode, 4000);
   runtime.handleMessage(second, { t: 'intent', seq: 1, intent: { kind: 'END_TURN' } });
   assert.equal(second.last('update').ackSeq, 1);
   // The replaced socket no longer plays the seat.
-  runtime.handleMessage(host.socket, { t: 'intent', seq: 2, intent: { kind: 'END_TURN' } });
-  assert.equal(host.socket.last('error').message, 'you are not seated in a room');
+  runtime.handleMessage(opener.socket, { t: 'intent', seq: 2, intent: { kind: 'END_TURN' } });
+  assert.equal(opener.socket.last('error').message, 'you are not seated in a room');
 });
 
 test('a disconnected player whose grace window runs out loses the seat', () => {

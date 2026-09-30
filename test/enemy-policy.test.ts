@@ -4,6 +4,7 @@ import { chooseEnemyIntent } from '../src/rules/index.js';
 import { BattleSession, createBattleSession, replay } from '../src/session/index.js';
 import { fixtureCatalog } from './content-fixture.js';
 import type { BattleEvent, BattleState, CardDefinition, Combatant, RulesConfig} from '../src/rules/types.js';
+import { withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
   id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
@@ -21,11 +22,11 @@ const cards = new Map([
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
-  id, name: id, team, controller: 'ai', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
+  id, name: id, team, controller: 'ai', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
   block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 
-const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => ({
+const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
   phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
   synergySlots: combatants.map(() => null), combatants, ...overrides
 });
@@ -161,6 +162,6 @@ test('replay re-drives the deterministic AI: empty human log still reproduces th
   assert.equal(result.state.phase, 'MAIN');
   assert.equal(result.state.activeIndex, 0);
   assert.deepEqual(result.events, [...replay(s, cards, session.intentLog).events]);
-  // The replayed events contain the same CardPlayed/ComboFired/DamageDealt activity as the live turn.
-  assert.deepEqual(result.events.filter(e => e.type !== 'TurnStarted').map(e => e.type), live.events.filter(e => e.type !== 'TurnStarted').map(e => e.type));
+  // The replayed events are the session's opening events followed by exactly the live AI turn's events.
+  assert.deepEqual(result.events, [...session.openingEvents, ...live.events]);
 });

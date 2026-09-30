@@ -53,7 +53,7 @@ export interface CanonicalClass {
   readonly energyName?: string;
   /** Cards drawn at the start of each of the combatant's own turns. */
   readonly handDraw: number;
-  /** Stored only: nothing consumes it until turn order does. */
+  /** Added to the combatant's d20 when initiative is rolled each round. */
   readonly initiativeBonus: number;
   readonly defaultDeck: string;
   readonly smallImage?: string;
@@ -122,12 +122,12 @@ export interface CombatantSeat { id: string; name: string; team: number; control
 /**
  * Flattens a seat, the class it plays as, and its chosen deck (the class's
  * default deck unless overridden) into the flat spec rules consume, copying
- * the seat's AI profile through. The initiative bonus stays in class content.
+ * the seat's AI profile through. Stats, the initiative bonus included, arrive flat, so rules never read the class.
  */
 export function combatantSpecFor(seat: CombatantSeat, classId: string, klass: CanonicalClass, deckId: string = klass.defaultDeck): CombatantSpec {
   return {
     id: seat.id, name: seat.name, team: seat.team, controller: seat.controller,
     classId, ...(seat.aiProfile === undefined ? {} : { aiProfile: seat.aiProfile }),
-    maxHp: klass.maxHp, energy: klass.energy, handDraw: klass.handDraw, deck: deckId
+    maxHp: klass.maxHp, energy: klass.energy, handDraw: klass.handDraw, initiativeBonus: klass.initiativeBonus, deck: deckId
   };
 }

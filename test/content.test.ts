@@ -534,14 +534,14 @@ test('a mode seat or the added-enemy default naming an unknown class fails, with
   assert.throws(() => validateContent(added), /added enemy .*unknown class: wight/i);
 });
 
-test('a seat, its class and a deck flatten into the combatant spec rules consume, without the initiative bonus', () => {
+test('a seat, its class and a deck flatten into the combatant spec rules consume, the initiative bonus included', () => {
   const content = validContent();
   heroOf(content).initiativeBonus = 5;
   const catalog = validateContent(content);
   const seat = catalog.modeSpecs.pve[0]!;
   const hero = catalog.classes.get('hero')!;
   assert.deepEqual(combatantSpecFor(seat, 'hero', hero), {
-    id: 'player', name: 'Player', team: 0, controller: 'human', classId: 'hero', maxHp: 40, energy: 3, handDraw: 4, deck: 'starter'
+    id: 'player', name: 'Player', team: 0, controller: 'human', classId: 'hero', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 5, deck: 'starter'
   });
   assert.equal(combatantSpecFor(seat, 'hero', hero, 'other_deck').deck, 'other_deck', 'a chosen deck overrides the default');
 });
@@ -569,8 +569,8 @@ test('a mode seat or the added-enemy default naming an unknown AI profile fails'
 
 test('rules structures carry the multi-combatant contract', () => {
   const state: BattleState = {
-    phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: [null, null],
-    combatants: [{ id: 'a', name: 'A', team: 0, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0 }]
+    phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: [null, null], initiative: [{ combatantIndex: 0, roll: 12, bonus: 1, total: 13 }],
+    combatants: [{ id: 'a', name: 'A', team: 0, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0 }]
   };
   assert.equal(typeof state.rngState, 'number');
   assert.equal(state.winnerTeam, null);
@@ -579,6 +579,7 @@ test('rules structures carry the multi-combatant contract', () => {
   // Exhaustiveness: every BattleEvent variant must be handled by this switch (no default clause).
   const describeEvent = (event: BattleEvent): string => {
     switch (event.type) {
+      case 'InitiativeRolled': return `round ${event.turnNumber}: ${event.order.map(entry => entry.total).join(', ')}`;
       case 'TurnStarted': return `turn ${event.turnNumber}`;
       case 'CardPlayed': return event.cardId;
       case 'DamageDealt': return `damage ${event.amount}`;

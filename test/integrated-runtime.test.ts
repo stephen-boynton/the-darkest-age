@@ -483,8 +483,10 @@ test('deterministic replay: byte-identical state and events through the Session-
     const clock = new FakeClock();
     const { runtime } = makeRuntime(clock, seed);
     const { socket } = soloBattle(runtime);
+    // The opening update carries any AI turns played before the human's first (the AI may win round-1 initiative).
+    const opening = socket.updates().at(-1)!.events as BattleEvent[];
     const driven = driveToCompletion(runtime, socket, 0);
-    return { events: driven.eventStream, finalView: driven.finalUpdate.view, log: driven.log };
+    return { events: [opening, ...driven.eventStream], finalView: driven.finalUpdate.view, log: driven.log };
   };
 
   const first = runRoom();
@@ -500,7 +502,7 @@ test('deterministic replay: byte-identical state and events through the Session-
   // The same log replayed through the Session seam must reproduce the room's
   // stream (as the seat observes it) and state byte for byte.
   const session = makeInjectedSession('pve', seed);
-  const sessionEvents: BattleEvent[] = [];
+  const sessionEvents: BattleEvent[] = [...session.openingEvents];
   for (const { intent } of first.log) {
     sessionEvents.push(...session.playAiTurn().events);
     const result = session.submitIntent(0, intent);
@@ -521,11 +523,10 @@ test('deterministic replay: byte-identical state and events through the Session-
   // And the recorded-log replay entry point agrees with the live session.
   const initial = createBattleFromSpecs(flatSpecs('pve'), seed, decks);
   for (const combatant of initial.combatants) combatant.hand = ['attack', 'fire_strike', 'focus', 'defend'];
-  // replay() prefixes its own copy of the opening events; the room stream
-  // starts at the first accepted intent, so skip the replay opening event.
+  // replay() prefixes its own copy of the opening events, as the room stream now does.
   const replayed = replay(initial, cards, first.log);
   assert.equal(
-    JSON.stringify(redactEventsForViewer(replayed.events.slice(1), 0)), JSON.stringify(roomStream),
+    JSON.stringify(redactEventsForViewer(replayed.events, 0)), JSON.stringify(roomStream),
     'replay() reproduces the room event stream byte for byte'
   );
   assert.equal(JSON.stringify(replayed.state), JSON.stringify(session.state), 'replay() state is byte-identical to the live session state');

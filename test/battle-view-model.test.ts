@@ -4,7 +4,7 @@
 // never the battle screen — so this coverage survives any rendering change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, describeEffectLines, describeEffects, dieBadge, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type LastPlayedCards, type LastRolls, type VisualEffectRequest } from '../src/client/battle-view-model.js';
+import { applyPlayedEventToPanels, applyPlayedEventToTurnOrder, chooseTarget, computeBattleViewModel, computeTurnOrder, computeTurnTracker, describeInitiativeRoll, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, describeEffectLines, describeEffects, dieBadge, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type LastPlayedCards, type LastRolls, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView } from '../src/session/battle-session.js';
 import type { CardDefinition, ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -18,20 +18,133 @@ test('turn state carries turn number, active combatant name, and remaining turn 
 	assert.equal(turn.turnNumber, 2);
 	assert.equal(turn.activeName, 'Hero');
 	assert.equal(turn.secondsRemaining, 45);
-	assert.equal(turn.headerText, 'Turn 2 — Hero\'s turn (45s left)');
+	assert.equal(turn.headerText, 'Round 2 — Hero\'s turn (45s left)');
 });
 
 test('turn state rounds remaining time up and omits it when unknown', () => {
 	assert.equal(computeTurnState(makeView(0), 0, 44_001).secondsRemaining, 45);
 	const untimed = computeTurnState(makeView(0), 0, null);
 	assert.equal(untimed.secondsRemaining, null);
-	assert.equal(untimed.headerText, 'Turn 2 — Hero\'s turn');
+	assert.equal(untimed.headerText, 'Round 2 — Hero\'s turn');
 });
 
 test('turn state names an unknown active combatant when the active index is out of range', () => {
 	const turn = computeTurnState(makeView(0, { activeIndex: 5 }), 0, null);
 	assert.equal(turn.activeName, 'unknown');
-	assert.equal(turn.headerText, 'Turn 2 — unknown\'s turn');
+	assert.equal(turn.headerText, 'Round 2 — unknown\'s turn');
+});
+
+// --- turn tracker ---
+
+/**
+ * A four-way coop round: Pyre 19, Warden 13 + 4 = 17, Spider Queen 14 − 2 = 12,
+ * Wight 5 — in that order, which is not seat order.
+ */
+function roundView(activeIndex: number, overrides: Partial<BattleView> = {}): BattleView {
+	return makeView(0, {
+		activeIndex,
+		turnNumber: 3,
+		initiative: [
+			{ combatantIndex: 1, roll: 19, bonus: 0, total: 19 },
+			{ combatantIndex: 0, roll: 13, bonus: 4, total: 17 },
+			{ combatantIndex: 3, roll: 14, bonus: -2, total: 12 },
+			{ combatantIndex: 2, roll: 5, bonus: 0, total: 5 }
+		],
+		combatants: [
+			combatant({ id: 'warden', name: 'Warden', team: 0, classId: 'skirmisher' }),
+			combatant({ id: 'pyre', name: 'Pyre', team: 0, classId: 'skirmisher' }),
+			combatant({ id: 'wight', name: 'Wight', team: 1, controller: 'ai', classId: 'wight' }),
+			combatant({ id: 'spider', name: 'Spider Queen', team: 1, controller: 'ai', classId: 'brute' })
+		],
+		...overrides
+	});
+}
+
+const statesOf = (view: BattleView) => computeTurnOrder(view, classes).map(entry => [entry.name, entry.state]);
+
+test('the turn order runs in initiative order, not seat order, with each entry\'s roll, bonus and total', () => {
+	const order = computeTurnOrder(roundView(1), classes);
+	assert.deepEqual(order.map(({ combatantIndex, name, classId, roll, bonus, total }) => ({ combatantIndex, name, classId, roll, bonus, total })), [
+		{ combatantIndex: 1, name: 'Pyre', classId: 'skirmisher', roll: 19, bonus: 0, total: 19 },
+		{ combatantIndex: 0, name: 'Warden', classId: 'skirmisher', roll: 13, bonus: 4, total: 17 },
+		{ combatantIndex: 3, name: 'Spider Queen', classId: 'brute', roll: 14, bonus: -2, total: 12 },
+		{ combatantIndex: 2, name: 'Wight', classId: 'wight', roll: 5, bonus: 0, total: 5 }
+	]);
+});
+
+test('the turn order marks the first actor active and everyone after it upcoming', () => {
+	assert.deepEqual(statesOf(roundView(1)), [['Pyre', 'active'], ['Warden', 'upcoming'], ['Spider Queen', 'upcoming'], ['Wight', 'upcoming']]);
+});
+
+test('the turn order marks those who already acted this round done', () => {
+	assert.deepEqual(statesOf(roundView(0)), [['Pyre', 'done'], ['Warden', 'active'], ['Spider Queen', 'upcoming'], ['Wight', 'upcoming']]);
+	assert.deepEqual(statesOf(roundView(2)), [['Pyre', 'done'], ['Warden', 'done'], ['Spider Queen', 'done'], ['Wight', 'active']]);
+});
+
+test('a combatant killed mid-round shows dead wherever it sits in the order', () => {
+	const killed = (view: BattleView, index: number): BattleView => ({
+		...view, combatants: view.combatants.map((c, i) => i === index ? { ...c, alive: false, hp: 0 } : c)
+	});
+	// Killed before its turn: it loses that turn.
+	assert.deepEqual(statesOf(killed(roundView(0), 3)), [['Pyre', 'done'], ['Warden', 'active'], ['Spider Queen', 'dead'], ['Wight', 'upcoming']]);
+	// Killed after it acted.
+	assert.deepEqual(statesOf(killed(roundView(2), 1)), [['Pyre', 'dead'], ['Warden', 'done'], ['Spider Queen', 'done'], ['Wight', 'active']]);
+});
+
+test('before the round\'s first turn starts, every living entry is upcoming', () => {
+	assert.deepEqual(statesOf(roundView(-1)), [['Pyre', 'upcoming'], ['Warden', 'upcoming'], ['Spider Queen', 'upcoming'], ['Wight', 'upcoming']]);
+});
+
+test('each turn order entry carries its class medallion and a roll tooltip', () => {
+	const [pyre, , spider] = computeTurnOrder(roundView(1), classes);
+	assert.equal(pyre!.smallImageUrl, null);
+	assert.deepEqual(pyre!.placeholder, classPlaceholder({ id: 'skirmisher', name: 'Skirmisher' }));
+	assert.equal(pyre!.tooltip, 'Pyre — d20 19 + 0 = 19');
+	assert.equal(spider!.tooltip, 'Spider Queen — d20 14 − 2 = 12');
+});
+
+test('an initiative roll reads as name, d20 face, signed bonus and total', () => {
+	assert.equal(describeInitiativeRoll('Warden', { roll: 13, bonus: 4, total: 17 }), 'Warden — d20 13 + 4 = 17');
+	assert.equal(describeInitiativeRoll('Spider Queen', { roll: 14, bonus: -2, total: 12 }), 'Spider Queen — d20 14 − 2 = 12');
+	assert.equal(describeInitiativeRoll('Wight', { roll: 5, bonus: 0, total: 5 }), 'Wight — d20 5 + 0 = 5');
+});
+
+test('the turn tracker is captioned with the round', () => {
+	const tracker = computeTurnTracker(roundView(1), classes);
+	assert.equal(tracker.caption, 'Round 3');
+	assert.deepEqual(tracker.entries, computeTurnOrder(roundView(1), classes));
+	assert.equal(computeBattleViewModel({
+		view: roundView(1), turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, lastRolls: NO_LAST_ROLLS,
+		cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION
+	}).turnTracker.caption, 'Round 3');
+});
+
+test('a played initiative roll replaces the order and round, with nobody active until the round\'s first turn starts', () => {
+	const rolled = applyPlayedEventToTurnOrder(roundView(2), { event: {
+		type: 'InitiativeRolled', turnNumber: 4,
+		order: [{ combatantIndex: 2, roll: 20, bonus: 0, total: 20 }, { combatantIndex: 0, roll: 3, bonus: 4, total: 7 }]
+	}, index: 0, batchIndex: 5 });
+	assert.equal(computeTurnTracker(rolled, classes).caption, 'Round 4');
+	assert.deepEqual(statesOf(rolled), [['Wight', 'upcoming'], ['Warden', 'upcoming']]);
+	const started = applyPlayedEventToTurnOrder(rolled, { event: { type: 'TurnStarted', turnNumber: 4, activeIndex: 2 }, index: 1, batchIndex: 5 });
+	assert.deepEqual(statesOf(started), [['Wight', 'active'], ['Warden', 'upcoming']]);
+});
+
+test('a played death greys its tracker entry at once; other events leave the turn order as is', () => {
+	const view = roundView(0);
+	const died = applyPlayedEventToTurnOrder(view, { event: { type: 'ActorDied', combatantIndex: 3 }, index: 0, batchIndex: 5 });
+	assert.deepEqual(statesOf(died)[2], ['Spider Queen', 'dead']);
+	assert.equal(applyPlayedEventToTurnOrder(view, { event: { type: 'DamageDealt', targetIndex: 3, amount: 2 }, index: 0, batchIndex: 5 }), view);
+	assert.equal(applyPlayedEventToTurnOrder(view, { event: 'opaque', index: 0, batchIndex: 5 }), view);
+});
+
+test('a played initiative roll logs the round and each total, in order', () => {
+	assert.deepEqual(computeVisualEffects({ event: {
+		type: 'InitiativeRolled', turnNumber: 2,
+		order: [{ combatantIndex: 0, roll: 13, bonus: 4, total: 17 }, { combatantIndex: 3, roll: 14, bonus: -2, total: 12 }, { combatantIndex: 2, roll: 5, bonus: 0, total: 5 }]
+	}, index: 0, batchIndex: 4 }, [], ['Warden', 'Pyre', 'Wight', 'Spider Queen']), [
+		{ kind: 'log', text: '#4.0 Round 2 — Warden 17, Spider Queen 12, Wight 5' }
+	]);
 });
 
 // --- combatant panels ---

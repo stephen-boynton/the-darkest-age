@@ -9,6 +9,7 @@ import type { OwnershipSignal } from '../src/server/player-sessions.js';
 import type { RoomListEntry, RoomStateMsg, ServerMsg } from '../src/net/protocol.js';
 import type { BattleState, CardDefinition, Mode } from '../src/rules/types.js';
 import { BattleSession } from '../src/session/battle-session.js';
+import { combatantOrder } from './initiative-fixture.js';
 
 export const catalog = fixtureCatalog;
 
@@ -123,13 +124,28 @@ export function lastError(socket: FakeSocket): string {
 export function oneHitFromVictory(): BattleSession {
   const attack = { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] } as CardDefinition;
   const combatant = (i: number, hp: number): BattleState['combatants'][number] => ({
-    id: `c${i}`, name: `C${i}`, team: i, controller: 'human', classId: 'test', handDraw: 4, alive: true,
+    id: `c${i}`, name: `C${i}`, team: i, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true,
     hp, maxHp: 40, energy: 3, maxEnergy: 3, block: 0,
     deck: ['attack'], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0
   });
   const state: BattleState = {
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
-    synergySlots: [null, null], combatants: [combatant(0, 40), combatant(1, 3)]
+    synergySlots: [null, null], combatants: [combatant(0, 40), combatant(1, 3)], initiative: combatantOrder(0, 1)
+  };
+  return new BattleSession(state, new Map([['attack', attack]]));
+}
+
+/** A pve battle the AI opens: it holds the initiative and one attack, and the human is one hit from defeat. */
+export function aiOpensForTheWin(): BattleSession {
+  const attack = { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] } as CardDefinition;
+  const combatant = (i: number, hp: number, controller: 'human' | 'ai'): BattleState['combatants'][number] => ({
+    id: `c${i}`, name: `C${i}`, team: i, controller, classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true,
+    hp, maxHp: 40, energy: 3, maxEnergy: 3, block: 0,
+    deck: ['attack'], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0
+  });
+  const state: BattleState = {
+    phase: 'MAIN', turnNumber: 1, activeIndex: 1, rngState: 7, winnerTeam: null,
+    synergySlots: [null, null], combatants: [combatant(0, 3, 'human'), combatant(1, 40, 'ai')], initiative: combatantOrder(1, 0)
   };
   return new BattleSession(state, new Map([['attack', attack]]));
 }

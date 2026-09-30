@@ -10,7 +10,10 @@ const TURN_CAP = 60;
 
 /** Shipped balance requests, by name: what `npm run balance <preset>` runs, and what the smoke test reuses. */
 export const BALANCE_PRESETS: Readonly<Record<string, BalanceRequest>> = {
-  /** Calibration: a mirror should sit near 50%, apart from first-mover advantage. */
+  /**
+   * Calibration: a mirror should sit near 50%. Equal bonuses make round-1 initiative a coin flip, so each team
+   * moves first in about half the games; first-mover advantage shows in the first-mover win rate, not the team split.
+   */
   'pvp-warden-mirror': {
     matchups: underBothProfiles('pvp Warden mirror', [{ team: 0, classId: 'warden' }, { team: 1, classId: 'warden' }]),
     seeds: SEEDS, turnCap: TURN_CAP

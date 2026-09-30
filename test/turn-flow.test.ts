@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { STATUS_BEHAVIOURS, resolve, type StatusBehaviours } from '../src/rules/index.js';
 import { die } from '../src/rules/defeat.js';
 import type { BattleEvent, BattleState, CardDefinition } from '../src/rules/types.js';
+import { pinSeatOrder, withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
   id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
@@ -18,11 +19,11 @@ const cards = new Map([
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<BattleState['combatants'][number]> = {}): BattleState['combatants'][number] => ({
-  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
+  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
   block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 
-const state = (overrides: Partial<BattleState> = {}): BattleState => ({
+const state = (overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
   phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, synergySlots: [null, null],
   combatants: [combatant('a', 0), combatant('b', 1)], ...overrides
 });
@@ -59,8 +60,8 @@ test('a null intent from the new TURN_START reaches MAIN', () => {
   assert.deepEqual(eventsOf(main), []);
 });
 
-test('ending a turn skips dead combatants and increments the turn when wrapping', () => {
-  const s = state({ turnNumber: 4, activeIndex: 2, combatants: [combatant('a', 0), combatant('b', 1, { alive: false }), combatant('c', 1, { energy: 1 })] });
+test('ending the last turn in seat-pinned order skips dead combatants and increments the turn when wrapping', () => {
+  const s = pinSeatOrder(state({ turnNumber: 4, activeIndex: 2, combatants: [combatant('a', 0), combatant('b', 1, { alive: false }), combatant('c', 1, { energy: 1 })] }));
   s.synergySlots = [null, null, null];
   const advanced = resolve(resolve(s, { kind: 'END_TURN' }, cards).state, null, cards);
   assert.equal(advanced.state.activeIndex, 0);
@@ -304,10 +305,10 @@ test('block an ally gives before their turn survives their turn start and absorb
 });
 
 test("block gained in a round clears at each owner's turn start in the following round", () => {
-  let s = state({
+  let s = pinSeatOrder(state({
     activeIndex: 2, synergySlots: [null, null, null],
     combatants: [combatant('a', 0, { block: 3 }), combatant('b', 0, { block: 5 }), combatant('c', 1, { block: 7 })]
-  });
+  }));
   s = endAndAdvance(s).state;
   assert.equal(s.turnNumber, 2);
   assert.deepEqual(s.combatants.map(c => c.block), [0, 5, 7]);
@@ -318,10 +319,10 @@ test("block gained in a round clears at each owner's turn start in the following
 });
 
 test("at an owner's turn start only last round's block clears; block an ally gave this round stays", () => {
-  let s = state({
+  let s = pinSeatOrder(state({
     activeIndex: 2, synergySlots: [null, null, null],
     combatants: [combatant('a', 0, { hand: ['guard'] }), combatant('b', 0, { block: 3 }), combatant('c', 1)]
-  });
+  }));
   s = endAndAdvance(s).state;
   s = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, cards).state;
   assert.equal(s.combatants[1]!.block, 8);
@@ -332,10 +333,10 @@ test("at an owner's turn start only last round's block clears; block an ally gav
 
 test("damage spends last round's block before this round's", () => {
   // Turn order a, c, b: b holds 3 block from last round, a guards b for 5, then c hits b for 6.
-  let s = state({
+  let s = pinSeatOrder(state({
     activeIndex: 2, synergySlots: [null, null, null],
     combatants: [combatant('a', 0, { hand: ['guard'] }), combatant('c', 1, { hand: ['attack'] }), combatant('b', 0, { block: 3 })]
-  });
+  }));
   s = endAndAdvance(s).state;
   s = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }, cards).state;
   s = endAndAdvance(s).state;
@@ -354,11 +355,11 @@ test('block does not reset at a turn change within the round', () => {
 });
 
 test('block from a fallback fired at the round boundary survives the reset', () => {
-  const s = state({
+  const s = pinSeatOrder(state({
     turnNumber: 2, activeIndex: 1,
     synergySlots: [{ cardId: 'brace', ownerIndex: 0, colour: 'red', stagedTurn: 1 }, null],
     combatants: [combatant('a', 0, { block: 2 }), combatant('b', 1)]
-  });
+  }));
   const next = endAndAdvance(s).state;
   assert.equal(next.turnNumber, 3);
   assert.deepEqual(next.synergySlots, [null, null]);

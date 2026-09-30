@@ -7,6 +7,7 @@ import { fixtureCatalog } from './content-fixture.js';
 import { BattleSession } from '../src/session/battle-session.js';
 import type { BattleState, CardDefinition, Mode } from '../src/rules/types.js';
 import type { ServerMsg } from '../src/net/protocol.js';
+import { combatantOrder, pinSeatOrder } from './initiative-fixture.js';
 
 const catalog = fixtureCatalog;
 
@@ -114,14 +115,15 @@ function sessionWithHands(hands: string[][], decks: string[][] = [], activeIndex
     cardDef('scout', { action: [{ kind: 'draw', amount: 2 }] })
   ];
   const combatant = (i: number, team: number): BattleState['combatants'][number] => ({
-    id: `c${i}`, name: `C${i}`, team, controller: 'human', classId: 'test', handDraw: 4, alive: true,
+    id: `c${i}`, name: `C${i}`, team, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true,
     hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0,
     deck: decks[i] ?? ['ember'], hand: hands[i] ?? [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0
   });
-  const state: BattleState = {
+  // Seat order every round, so the tests can script whose turn it is.
+  const state = pinSeatOrder({
     phase: 'MAIN', turnNumber: 1, activeIndex, rngState: 7, winnerTeam: null,
     synergySlots: [null, null], combatants: [combatant(0, 0), combatant(1, 1)]
-  };
+  });
   return new BattleSession(state, new Map(cards.map(c => [c.id, c])));
 }
 
@@ -374,6 +376,43 @@ test('the timer is keyed to the turn number and active seat: the next turn gets 
 
   clock.advance(1000);
   assert.equal((lastUpdate(a).view as { turnNumber: number }).turnNumber, 3, 'second turn expired on its own schedule');
+});
+
+test('a double turn re-arms the timer: the same seat acting last in one round and first in the next gets a fresh 60 seconds', () => {
+  // Round 1 runs seat 0 then seat 1; seat 1's +100 bonus wins every re-roll, so it opens round 2 as well.
+  const combatant = (i: number, initiativeBonus: number): BattleState['combatants'][number] => ({
+    id: `c${i}`, name: `C${i}`, team: i, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus, alive: true,
+    hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0,
+    deck: ['ember'], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0
+  });
+  const state: BattleState = {
+    phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
+    synergySlots: [null, null], combatants: [combatant(0, 0), combatant(1, 100)], initiative: combatantOrder(0, 1)
+  };
+  const clock = new FakeClock();
+  const runtime = runtimeWith(clock, () => new BattleSession(structuredClone(state), new Map()));
+  const a = new FakeSocket();
+  const b = new FakeSocket();
+  join(runtime, a, 'double-turn-room', 'pvp');
+  join(runtime, b, 'double-turn-room', 'pvp');
+  const turnOf = (socket: FakeSocket) => lastUpdate(socket).view as { turnNumber: number; activeIndex: number };
+
+  intent(runtime, a, 1, { kind: 'END_TURN' });
+  assert.deepEqual([turnOf(b).turnNumber, turnOf(b).activeIndex], [1, 1], 'seat 1 acts last in round 1');
+  clock.advance(30000);
+  intent(runtime, b, 1, { kind: 'END_TURN' });
+  const doubleTurn = lastUpdate(b);
+  assert.deepEqual([turnOf(b).turnNumber, turnOf(b).activeIndex], [2, 1], 'seat 1 acts first in round 2');
+  assert.equal(doubleTurn.turnMsRemaining, 60000, 'the double turn starts a fresh timer');
+
+  const updates = b.of('update').length;
+  // Seat 1's round-1 timer comes due here; its key names round 1, so it ends nothing.
+  clock.advance(30000);
+  assert.equal(b.of('update').length, updates, 'the round-1 timer does not end the round-2 turn');
+  clock.advance(29999);
+  assert.equal(b.of('update').length, updates);
+  clock.advance(1);
+  assert.deepEqual([turnOf(b).turnNumber, turnOf(b).activeIndex], [2, 0], 'the round-2 turn expired on its own schedule');
 });
 
 test('a reconnecting seat snapshots the state after a timer expiry it missed', () => {

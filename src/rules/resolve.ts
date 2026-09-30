@@ -1,5 +1,6 @@
 import { clonePlain } from './clone.js';
 import { battleDecided, checkBattleCompletion, die } from './defeat.js';
+import { applyInitiative } from './initiative.js';
 import { nextRandom, shuffle } from './rng.js';
 import { rollFace } from './roll.js';
 import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, runStatusHooks, type StatusBehaviours } from './statuses.js';
@@ -265,15 +266,17 @@ const AFTER_PHASES: readonly TurnStep[] = [
   ({ state, events }) => { checkBattleCompletion(state, events); }
 ];
 
-/** Passes the turn from the active combatant to the next living one, running the lifecycle phases in order. */
+/**
+ * Passes the turn from the active combatant to the next living one in this round's initiative order, running the
+ * lifecycle phases in order. Past the end of the order the round wraps and initiative is rolled afresh.
+ */
 function changeTurn(turn: TurnChange): void {
   const { state, events } = turn;
   const outgoing = state.combatants[state.activeIndex]!;
   for (const step of TURN_END) step(turn, outgoing);
 
-  const previous = state.activeIndex;
-  state.activeIndex = nextLivingIndex(state);
-  if (state.activeIndex <= previous) {
+  const next = nextInOrder(state);
+  if (next === undefined) {
     state.turnNumber++;
     // All block held now was gained last round, so it expires at each owner's next turn start. Marked before
     // the boundary so block from a fallback fired there counts as this round's.
@@ -282,6 +285,11 @@ function changeTurn(turn: TurnChange): void {
   for (const step of TURN_BOUNDARY) step(turn);
   // A fallback fired at the boundary can decide the battle before the next turn starts.
   if (checkBattleCompletion(state, events)) return;
+  if (next === undefined) {
+    // Rolled after the boundary, so a combatant its fallbacks killed is not rolled.
+    events.push({ type: 'InitiativeRolled', turnNumber: state.turnNumber, order: clonePlain(applyInitiative(state)) });
+  }
+  state.activeIndex = next ?? state.initiative[0]!.combatantIndex;
 
   state.phase = 'TURN_START';
   events.push({ type: 'TurnStarted', turnNumber: state.turnNumber, activeIndex: state.activeIndex });
@@ -292,16 +300,17 @@ function changeTurn(turn: TurnChange): void {
   }
 
   for (const step of AFTER_PHASES) step(turn);
-  // A combatant who died at their own turn start has no turn: it passes straight on to the next living one.
+  // A combatant who died at their own turn start has no turn: it passes straight on to the next living entry.
   if (!incoming.alive && state.winnerTeam === null) state.phase = 'TURN_END';
 }
 
-function nextLivingIndex(state: BattleState): number {
-  for (let offset = 1; offset <= state.combatants.length; offset++) {
-    const index = (state.activeIndex + offset) % state.combatants.length;
-    if (state.combatants[index]!.alive) return index;
-  }
-  return state.activeIndex;
+/**
+ * The next combatant in this round's order after the active one that is still alive, or undefined once the order
+ * is spent. A combatant appears once per round, so its own entry marks where the round has reached.
+ */
+function nextInOrder(state: BattleState): number | undefined {
+  const position = state.initiative.findIndex(entry => entry.combatantIndex === state.activeIndex);
+  return state.initiative.slice(position + 1).find(entry => state.combatants[entry.combatantIndex]!.alive)?.combatantIndex;
 }
 
 /** Living combatants hostile to `actor`, in array order. */

@@ -4,6 +4,7 @@ import { createBattleSession } from '../src/session/index.js';
 import { resolve } from '../src/rules/resolve.js';
 import type { BattleEvent, BattleState, CardDefinition, Intent } from '../src/rules/types.js';
 import { fixtureCatalog } from './content-fixture.js';
+import { pinSeatOrder } from './initiative-fixture.js';
 
 const catalog = fixtureCatalog;
 const cards = new Map<string, CardDefinition>(catalog.cards.map(c => [c.id, c]));
@@ -51,7 +52,8 @@ const SEED = 7;
 
 /** Runs the seeded coop demonstration; returns the final state and the full event log. */
 function runCoopBattle(): { state: BattleState; events: BattleEvent[] } {
-  const initial = createBattleSession('coop', SEED, catalog).state;
+  // The scenario scripts each seat's turn, so it pins turn order to seat order (warden, pyre, wight) every round.
+  const initial = { ...pinSeatOrder(createBattleSession('coop', SEED, catalog).state), activeIndex: 0 };
   // Seeded scenario adjustments: pyre starts wounded so the Mend combo heal is observable, and each
   // ally is dealt the cards they need from their own shuffled deck. Wight keeps its shipped deck.
   initial.combatants[1]!.hp = 30;

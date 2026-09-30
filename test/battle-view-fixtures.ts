@@ -22,6 +22,10 @@ export function makeView(seat: number, overrides: Partial<BattleView> = {}): Bat
 	return {
 		phase: 'MAIN', turnNumber: 2, activeIndex: seat, winnerTeam: null,
 		synergySlots: [null, null],
+		initiative: [
+			{ combatantIndex: 0, roll: 12, bonus: 0, total: 12 },
+			{ combatantIndex: 1, roll: 7, bonus: 0, total: 7 }
+		],
 		combatants: [
 			combatant({ id: 'hero', name: 'Hero', team: 0, controller: 'human' }),
 			combatant({ id: 'goblin', name: 'Goblin', team: 1, controller: 'ai' })

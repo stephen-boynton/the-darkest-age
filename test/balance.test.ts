@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { balanceSummaryMarkdown, mergeBalanceReports, runBalance, wilsonInterval, type BalanceRequest } from '../src/sim/index.js';
+import { balanceSummaryMarkdown, matchupSpecs, mergeBalanceReports, runBalance, wilsonInterval, type BalanceRequest } from '../src/sim/index.js';
+import { createBattleFromSpecs } from '../src/rules/battle.js';
 import { createContentCatalog, loadContentCatalog } from '../src/content/catalog.js';
 import { fixtureCatalog, fixtureContent } from './content-fixture.js';
 
@@ -24,15 +25,39 @@ test('a run over N seeds equals the merge of runs over two disjoint halves', () 
   assert.deepEqual(merged, whole);
 });
 
-test('each seed plays twice with the seats swapped, so each team moves first in half the games', () => {
-  const report = runBalance(duel({ from: 0, count: 5 }), { catalog: fixtureCatalog });
+test('each seed plays twice with the seats swapped; the first mover is the team that won round 1\'s initiative', () => {
+  const request = duel({ from: 0, count: 5 });
+  const report = runBalance(request, { catalog: fixtureCatalog });
   const matchup = report.matchups[0]!;
   assert.equal(matchup.games, 10);
-  assert.deepEqual(matchup.movedFirst, { 0: 5, 1: 5 });
+  // Re-derive each game's opener from its initial state: the round-1 winner, whichever seat it sits in.
+  const expected: Record<number, number> = { 0: 0, 1: 0 };
+  for (let seed = 0; seed < 5; seed++) {
+    for (const swapped of [false, true]) {
+      const initial = createBattleFromSpecs(matchupSpecs(request.matchups[0]!, swapped, fixtureCatalog), seed, fixtureCatalog.decks);
+      expected[initial.combatants[initial.activeIndex]!.team]!++;
+    }
+  }
+  assert.deepEqual(matchup.movedFirst, expected);
   const decided = matchup.teamWins[0]! + matchup.teamWins[1]! + matchup.draws.wipe + matchup.draws.turnCap;
   assert.equal(decided, 10, 'every game is a win or a draw');
   assert.ok(matchup.firstMoverWinRate === null || (matchup.firstMoverWinRate >= 0 && matchup.firstMoverWinRate <= 1));
   assert.ok(matchup.rounds.mean >= 1);
+});
+
+test('a team whose initiative bonus beats any d20 moves first in every game, seat swap or not', () => {
+  const quick = createContentCatalog({
+    ...fixtureContent,
+    classes: { ...fixtureContent.classes, quick_duelist: { ...fixtureContent.classes!.duelist!, name: 'Quick duelist', initiativeBonus: 40 } }
+  });
+  const request: BalanceRequest = {
+    matchups: [{ name: 'quick vs duelist', seats: [{ team: 0, classId: 'duelist', aiProfile: 'rules' }, { team: 1, classId: 'quick_duelist', aiProfile: 'rules' }] }],
+    seeds: { from: 0, count: 5 }, turnCap: 40
+  };
+  const matchup = runBalance(request, { catalog: quick }).matchups[0]!;
+  assert.equal(matchup.games, 10);
+  assert.deepEqual(matchup.movedFirst, { 0: 0, 1: 10 });
+  assert.equal(matchup.totals.firstMoverWins, matchup.teamWins[1]);
 });
 
 test('a Warden mirror under the rules profile lands within a loose band', () => {

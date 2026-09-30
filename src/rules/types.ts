@@ -69,6 +69,8 @@ export interface Combatant {
   expiringBlock: number;
   /** Cards drawn at the start of each of this combatant's own turns. */
   handDraw: number;
+  /** Added to this combatant's d20 when initiative is rolled each round (initiative.ts). */
+  initiativeBonus: number;
   deck: string[]; hand: string[]; discard: string[]; exhaust: string[];
   statuses: Record<string, Status>;
   /** Whether the combatant applied a defend effect during their current own turn (shieldTeam and defendOther do not count). */
@@ -83,9 +85,13 @@ export interface SynergySlot {
   /** The living enemy, or living ally other than the owner, targeted when staging; absent when none was named. */
   targetIndex?: number;
 }
+/** One combatant's initiative roll for the round: the d20 face, its bonus, and their sum. */
+export interface InitiativeEntry { combatantIndex: number; roll: number; bonus: number; total: number }
 export interface BattleState {
   phase: Phase; turnNumber: number; activeIndex: number; rngState: number;
   combatants: Combatant[]; synergySlots: Array<SynergySlot | null>; winnerTeam: number | null;
+  /** This round's turn order, highest first: every combatant alive when the round's initiative was rolled. */
+  initiative: InitiativeEntry[];
 }
 export type Intent = { kind: 'PLAY_CARD'; cardIndex: number; row: CardRow; targetIndex?: number } | { kind: 'END_TURN' };
 export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target' | 'condition_unmet' | 'combo_blocked';
@@ -101,6 +107,8 @@ export interface ValidAction { cardIndex: number; availableRows: CardRow[]; unav
 export type DamageCause = 'damage' | 'poison' | 'hpLoss';
 
 export type BattleEvent =
+  /** A round's turn order, rolled before its first TurnStarted. Public: every roll is. */
+  | { type: 'InitiativeRolled'; turnNumber: number; order: InitiativeEntry[] }
   | { type: 'TurnStarted'; turnNumber: number; activeIndex: number }
   | { type: 'CardPlayed'; combatantIndex: number; cardId: string; row: CardRow; destination: 'discard' | 'exhaust' }
   /** Why the HP went: `damage` from a card (through block), `poison` from a tick, `hpLoss` self-inflicted by a card. */
@@ -119,7 +127,7 @@ export type BattleEvent =
   | { type: 'BattleEnded'; /** The sole surviving team, or -1 when all teams were eliminated simultaneously. */ winnerTeam: number };
 
 /** A combatant flattened from its seat, class, and chosen deck: everything rules need to build it. */
-export interface CombatantSpec { id: string; name: string; team: number; controller: Controller; classId: string; aiProfile?: string; maxHp: number; energy: number; handDraw: number; deck: string; }
+export interface CombatantSpec { id: string; name: string; team: number; controller: Controller; classId: string; aiProfile?: string; maxHp: number; energy: number; handDraw: number; initiativeBonus: number; deck: string; }
 
 /** The named AI profiles: a closed set, defined as data in ai-profiles.ts. */
 export type AiProfileId = 'rules' | 'planner';

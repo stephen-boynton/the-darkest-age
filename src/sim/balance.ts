@@ -11,7 +11,10 @@ import type { ContentCatalog } from '../content/catalog.js';
 /** One seat of a matchup: every seat in a balance run is AI-controlled. */
 export interface BalanceSeat { team: number; classId: string; deckId?: string; aiProfile: string }
 export interface BalanceMatchup { name: string; seats: BalanceSeat[]; comboScope?: ComboScope }
-/** What a balance run plays: each matchup over each seed in the range, twice (the second time with the teams' seats swapped). */
+/**
+ * What a balance run plays: each matchup over each seed in the range, twice (the second time with the teams' seats
+ * swapped). Initiative decides who acts first; the swap varies the seat-order tiebreaks and RNG draws.
+ */
 export interface BalanceRequest {
   matchups: BalanceMatchup[];
   seeds: { from: number; count: number };
@@ -29,7 +32,7 @@ export interface MatchupTotals {
   teamWins: Record<number, number>;
   wipeDraws: number;
   turnCapDraws: number;
-  /** Games in which each team acted first. */
+  /** Games in which each team acted first: the team of the round-1 initiative winner. */
   movedFirst: Record<number, number>;
   firstMoverWins: number;
   roundsSum: number;
@@ -164,7 +167,7 @@ export function runBalance(request: BalanceRequest, options: BalanceOptions): Ba
     for (let seed = request.seeds.from; seed < request.seeds.from + request.seeds.count; seed++) {
       for (const swapped of [false, true]) {
         const specs = matchupSpecs(matchup, swapped, options.catalog);
-        addOutcome(totals, specs, playBattle(specs, seed, options.catalog, cards, config, request.turnCap, policy), cards);
+        addOutcome(totals, playBattle(specs, seed, options.catalog, cards, config, request.turnCap, policy), cards);
       }
     }
     return deriveMatchup(matchup.name, defaultComboScope(config), sortTree(totals));
@@ -206,14 +209,15 @@ export function wilsonInterval(successes: number, trials: number): [number, numb
 }
 
 /**
- * The combatant specs a balance battle is built from, seats in turn order: the matchup's order, or with the teams'
- * seats swapped so the other team acts first. The battle itself is `createBattleFromSpecs(specs, seed, decks)`.
+ * The combatant specs a balance battle is built from, in seat order: the matchup's order, or with the teams' seats
+ * swapped. Initiative, not seat order, decides who acts; the swap changes which seat rolls first from the RNG. The
+ * battle itself is `createBattleFromSpecs(specs, seed, decks)`.
  */
 export function matchupSpecs(matchup: BalanceMatchup, swapped: boolean, catalog: BalanceCatalog): CombatantSpec[] {
   return (swapped ? swapTeams(matchup.seats) : matchup.seats).map((seat, index) => specFor(seat, index, catalog));
 }
 
-/** The same seats with the teams' order reversed, so the other team acts first; each team keeps its seats' order. */
+/** The same seats with the teams' order reversed; each team keeps its seats' order. */
 function swapTeams(seats: readonly BalanceSeat[]): BalanceSeat[] {
   const teams = [...new Set(seats.map(seat => seat.team))].reverse();
   return teams.flatMap(team => seats.filter(seat => seat.team === team));
@@ -269,11 +273,12 @@ function emptyTotals(matchup: BalanceMatchup): MatchupTotals {
   };
 }
 
-function addOutcome(totals: MatchupTotals, specs: readonly CombatantSpec[], outcome: BattleOutcome, cards: ReadonlyMap<string, CardDefinition>): void {
+function addOutcome(totals: MatchupTotals, outcome: BattleOutcome, cards: ReadonlyMap<string, CardDefinition>): void {
   if (outcome.kind === 'rejected') { totals.rejections++; return; }
   if (outcome.kind === 'stalled') { totals.stalls++; return; }
   foldMetrics(totals, outcome, outcome.kind === 'ended' ? outcome.winnerTeam : null, cards);
-  const firstMover = specs[0]!.team;
+  // The round-1 initiative winner's team: the seat order no longer decides who acts first.
+  const firstMover = outcome.initial.combatants[outcome.initial.activeIndex]!.team;
   totals.games++;
   totals.movedFirst[firstMover]!++;
   totals.roundsSum += outcome.rounds;

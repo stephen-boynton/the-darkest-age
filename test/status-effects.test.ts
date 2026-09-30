@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { resolve } from '../src/rules/index.js';
 import { STATUS_BEHAVIOURS, type StatusBehaviours } from '../src/rules/index.js';
 import type { BattleEvent, BattleState, CardDefinition, Combatant } from '../src/rules/types.js';
+import { pinSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
   id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
@@ -20,11 +21,11 @@ const cards = new Map([
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
-  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 9, maxEnergy: 9,
+  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 20, maxHp: 20, energy: 9, maxEnergy: 9,
   block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 
-const state = (overrides: Partial<BattleState> = {}): BattleState => ({
+const state = (overrides: Partial<BattleState> = {}): BattleState => pinSeatOrder({
   phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, synergySlots: [null, null],
   combatants: [combatant('a', 0, { hand: ['attack'] }), combatant('b', 1, { hand: ['defend'] })], ...overrides
 });
@@ -163,7 +164,7 @@ test('block gained on your turn absorbs the enemy turn, then clears at your own 
   assert.equal(s.combatants[0]!.block, 4, 'the unspent block is still held going into the owner turn start');
   const ownTurn = resolve(s, null, cards);
   assert.equal(ownTurn.state.combatants[0]!.block, 0, 'block clears at its owner turn start');
-  assert.deepEqual(ownTurn.events.map(e => e.type), ['HandDiscarded', 'TurnStarted', 'CardsDrawn'], 'the reset emits no event');
+  assert.deepEqual(ownTurn.events.map(e => e.type), ['HandDiscarded', 'InitiativeRolled', 'TurnStarted', 'CardsDrawn'], 'the reset emits no event');
 });
 
 // --- Strength and frail ---

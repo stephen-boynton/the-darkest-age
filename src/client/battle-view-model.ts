@@ -11,7 +11,7 @@
  * (`computeVisualEffects`) that the renderer plays back.
  */
 import type { BattleView } from '../session/battle-session.js';
-import type { CardDefinition, CardRow, Effect, RollEffect, Intent, RejectReason, StagingCondition, ValidAction } from '../rules/types.js';
+import type { CardDefinition, CardRow, Effect, InitiativeEntry, RollEffect, Intent, RejectReason, StagingCondition, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { classImageUrl } from '../content/art.js';
 import { hitChance, rollOf } from '../rules/roll.js';
@@ -27,11 +27,40 @@ export interface TurnState {
 	isOwnTurn: boolean;
 	/** Remaining turn time rounded up to whole seconds; null when untimed. */
 	secondsRemaining: number | null;
-	/** The turn header line exactly as the screen shows it. */
+	/** The turn header line exactly as the screen shows it: "Round N — X's turn". */
 	headerText: string;
 	/** This seat's MAIN-phase turn of a battle that is not over. */
 	canEndTurn: boolean;
 }
+
+/**
+ * Where one turn order entry stands this round: `done` acted already, `active`
+ * is acting, `upcoming` is still to act, and `dead` died (anywhere in the order,
+ * losing any turn it had left).
+ */
+export type TurnOrderState = 'done' | 'active' | 'upcoming' | 'dead';
+
+/** One row of the turn tracker: a combatant's initiative this round and where it stands. */
+export interface TurnOrderEntry extends InitiativeEntry {
+	name: string;
+	classId: string;
+	state: TurnOrderState;
+	/** The class's small image, or null when none is served, as on the combatant panels. */
+	smallImageUrl: string | null;
+	/** What the medallion shows when there is no image, or it fails to load. */
+	placeholder: { initials: string; tint: string };
+	/** The hover text: `describeInitiativeRoll`. */
+	tooltip: string;
+}
+
+/** The turn tracker column: a "Round N" caption over this round's turn order. */
+export interface TurnTracker {
+	caption: string;
+	entries: TurnOrderEntry[];
+}
+
+/** What the turn tracker reads from a view. */
+export type TurnOrderView = Pick<BattleView, 'turnNumber' | 'activeIndex' | 'initiative' | 'combatants'>;
 
 /**
  * Where a combatant's panel sits: the enemy row across the top, or the
@@ -228,6 +257,8 @@ export interface BattleViewModel {
 	panels: CombatantPanel[];
 	/** One entry per `BattleView.synergySlots` slot, in order. */
 	synergySlots: SynergySlotState[];
+	/** This round's turn order, highest initiative first. */
+	turnTracker: TurnTracker;
 	lastPlayedCards: LastPlayedCards;
 	/** One center play slot per combatant index, in seat order. */
 	centerPlay: CenterPlaySlot[];
@@ -241,6 +272,7 @@ export function computeBattleViewModel(input: BattleViewModelInput): BattleViewM
 		turn: computeTurnState(input.view, input.seat, input.turnMsRemaining),
 		panels: computeCombatantPanels(input.view, input.seat, input.classes),
 		synergySlots: computeSynergySlots(input.view, input.cards),
+		turnTracker: computeTurnTracker(input.view, input.classes),
 		lastPlayedCards: input.lastPlayedCards,
 		centerPlay: computeCenterPlaySlots(input.view, input.lastPlayedCards, input.cards, input.lastRolls),
 		hand: computeHandCards({ view: input.view, seat: input.seat, validActions: input.validActions, cards: input.cards, interaction: input.handInteraction })
@@ -256,10 +288,71 @@ export function computeTurnState(view: BattleView, seat: number, turnMsRemaining
 		activeName,
 		isOwnTurn,
 		secondsRemaining,
-		headerText: `Turn ${view.turnNumber} — ${activeName}'s turn`
+		headerText: `Round ${view.turnNumber} — ${activeName}'s turn`
 			+ (secondsRemaining !== null ? ` (${secondsRemaining}s left)` : ''),
 		canEndTurn: isOwnTurn && view.phase === 'MAIN' && view.winnerTeam === null
 	};
+}
+
+/** The turn tracker: this round's turn order under a "Round N" caption. */
+export function computeTurnTracker(view: TurnOrderView, classes: ReadonlyMap<string, CanonicalClass>): TurnTracker {
+	return { caption: `Round ${view.turnNumber}`, entries: computeTurnOrder(view, classes) };
+}
+
+/**
+ * This round's turn order, one entry per `initiative` entry in initiative
+ * order. The living before the active entry are done and those after it
+ * upcoming; the dead are dead wherever they sit. With no active entry in the
+ * order (a round rolled whose first turn has not started) every living entry
+ * is upcoming. Pure, like the rest of the view-model: a reconnecting client's
+ * fresh view shows the current round as is.
+ */
+export function computeTurnOrder(view: TurnOrderView, classes: ReadonlyMap<string, CanonicalClass>): TurnOrderEntry[] {
+	const activePosition = view.initiative.findIndex(entry => entry.combatantIndex === view.activeIndex);
+	return view.initiative.map((entry, position): TurnOrderEntry => {
+		const combatant = view.combatants[entry.combatantIndex];
+		const name = combatant?.name ?? `Combatant ${entry.combatantIndex}`;
+		const classId = combatant?.classId ?? '';
+		const klass = classes.get(classId);
+		const state: TurnOrderState = !combatant?.alive ? 'dead'
+			: position === activePosition ? 'active'
+				: activePosition >= 0 && position < activePosition ? 'done' : 'upcoming';
+		return {
+			combatantIndex: entry.combatantIndex, roll: entry.roll, bonus: entry.bonus, total: entry.total,
+			name, classId, state,
+			smallImageUrl: classImageUrl(klass?.smallImage),
+			placeholder: classPlaceholder({ id: classId, name: klass?.name ?? classId }),
+			tooltip: describeInitiativeRoll(name, entry)
+		};
+	});
+}
+
+/** One initiative roll as the tracker's tooltip reads it: "Warden — d20 13 + 4 = 17", a negative bonus as "− 2". */
+export function describeInitiativeRoll(name: string, entry: Pick<InitiativeEntry, 'roll' | 'bonus' | 'total'>): string {
+	return `${name} — d20 ${entry.roll} ${entry.bonus < 0 ? '−' : '+'} ${Math.abs(entry.bonus)} = ${entry.total}`;
+}
+
+/**
+ * Folds one played event into the turn tracker's view, so the tracker follows
+ * a batch as it plays rather than waiting for the commit: `InitiativeRolled`
+ * replaces the order and round with nobody active yet, `TurnStarted` marks its
+ * actor active, and `ActorDied` marks its combatant dead. Any other event
+ * returns `view` as is.
+ */
+export function applyPlayedEventToTurnOrder<V extends TurnOrderView>(view: V, played: PlayedEvent): V {
+	const event = played.event as { type?: unknown; turnNumber?: unknown; activeIndex?: unknown; combatantIndex?: unknown; order?: unknown } | null;
+	if (!event || typeof event !== 'object') return view;
+	if (event.type === 'InitiativeRolled' && typeof event.turnNumber === 'number' && Array.isArray(event.order)) {
+		return { ...view, turnNumber: event.turnNumber, activeIndex: -1, initiative: event.order as InitiativeEntry[] };
+	}
+	if (event.type === 'TurnStarted' && typeof event.turnNumber === 'number' && typeof event.activeIndex === 'number') {
+		return { ...view, turnNumber: event.turnNumber, activeIndex: event.activeIndex };
+	}
+	if (event.type === 'ActorDied' && typeof event.combatantIndex === 'number') {
+		const { combatantIndex } = event;
+		return { ...view, combatants: view.combatants.map((combatant, index) => index === combatantIndex ? { ...combatant, alive: false } : combatant) };
+	}
+	return view;
 }
 
 /**
@@ -692,12 +785,16 @@ export function computeVisualEffects(played: PlayedEvent, panels: readonly Comba
 
 /** One log line for a played event; `names` are the combatant names by seat index. */
 function describeEvent(event: unknown, names: readonly string[]): string {
-	const e = event as { type?: string; amount?: number; cardIds?: unknown; cause?: unknown; targetIndex?: unknown; combatantIndex?: unknown } | null;
+	const e = event as { type?: string; amount?: number; cardIds?: unknown; cause?: unknown; targetIndex?: unknown; combatantIndex?: unknown; turnNumber?: unknown; order?: unknown } | null;
 	if (!e || typeof e !== 'object') return String(event);
 	const nameOf = (index: number): string => names[index] ?? `Combatant ${index}`;
 	if (e.type === 'HandDiscarded' && Array.isArray(e.cardIds)) return `HandDiscarded (${e.cardIds.length})`;
 	if (e.type === 'DamageDealt' && e.cause === 'hpLoss' && typeof e.targetIndex === 'number' && typeof e.amount === 'number') {
 		return `${nameOf(e.targetIndex)} loses ${e.amount} HP`;
+	}
+	if (e.type === 'InitiativeRolled' && typeof e.turnNumber === 'number' && Array.isArray(e.order)) {
+		const order = e.order as InitiativeEntry[];
+		return `Round ${e.turnNumber} — ${order.map(entry => `${nameOf(entry.combatantIndex)} ${entry.total}`).join(', ')}`;
 	}
 	if (e.type === 'DieRolled' && typeof e.combatantIndex === 'number') {
 		const roll = e as unknown as DieRoll;

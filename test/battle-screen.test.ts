@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBattleScreen, type AimLine, type BattleScreen, type BattleStage, type ChromeState, type EndBanner, type HandBlock, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
-import type { CenterPlaySlot, CombatantPanel, DropTarget, FloatEffect, HandCardState, SynergySlotState, TurnState } from '../src/client/battle-view-model.js';
+import type { CenterPlaySlot, CombatantPanel, DropTarget, FloatEffect, HandCardState, SynergySlotState, TurnState, TurnTracker } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
 import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
@@ -26,6 +26,7 @@ import { cards, catalog, classes, combatant, makeView, ownHand, viewWithHand } f
  */
 interface FakeStage extends BattleStage {
 	turn: TurnState | null;
+	tracker: TurnTracker | null;
 	panels: readonly CombatantPanel[];
 	floats: FloatEffect[];
 	synergySlots: readonly SynergySlotState[];
@@ -61,6 +62,7 @@ function fakeStage(): FakeStage {
 	let returnToLobby = () => {};
 	const stage: FakeStage = {
 		turn: null,
+		tracker: null,
 		panels: [],
 		floats: [],
 		synergySlots: [],
@@ -73,6 +75,7 @@ function fakeStage(): FakeStage {
 		aimLine: null,
 		banner: null,
 		renderTurn: turn => { stage.turn = turn; },
+		renderTurnTracker: tracker => { stage.tracker = tracker; },
 		// Rendering panels redraws them from scratch, dropping any floats.
 		renderPanels: panels => { stage.panels = panels; stage.floats = []; },
 		showFloat: float => { stage.floats.push(float); },
@@ -129,14 +132,14 @@ function makeScreen(view: BattleView, validActions: ValidAction[] = []): Harness
 
 test('a commit draws the turn header and every combatant panel on the stage', () => {
 	const { stage } = makeScreen(makeView(0));
-	assert.equal(stage.turn?.headerText, "Turn 2 — Hero's turn (45s left)");
+	assert.equal(stage.turn?.headerText, "Round 2 — Hero's turn (45s left)");
 	assert.deepEqual(stage.panels.map(panel => [panel.id, panel.region.kind]), [['hero', 'own-cluster'], ['goblin', 'enemy-row']]);
 });
 
 test('the turn header ticks on the stage between commits', () => {
 	const { screen, stage } = makeScreen(makeView(0));
 	screen.updateTurnTime(9_000);
-	assert.equal(stage.turn?.headerText, "Turn 2 — Hero's turn (9s left)");
+	assert.equal(stage.turn?.headerText, "Round 2 — Hero's turn (9s left)");
 });
 
 test('a commit draws the synergy strip on the stage, staged and empty slots alike', () => {
@@ -191,6 +194,60 @@ test('events other than a played card leave the center play area undrawn', () =>
 	const draws = stage.centerPlayDraws;
 	screen.showEvent({ event: { type: 'DamageDealt', sourceIndex: 1, targetIndex: 0, amount: 7, blocked: 2, cause: 'damage' }, index: 0, batchIndex: 0 });
 	assert.equal(stage.centerPlayDraws, draws);
+});
+
+// --- turn tracker ---
+
+const trackerRows = (stage: FakeStage) => stage.tracker?.entries.map(entry => `${entry.name} ${entry.total} ${entry.state}`);
+
+test('a commit draws the turn tracker in initiative order under its round caption', () => {
+	const { stage } = makeScreen(makeView(1, {
+		initiative: [{ combatantIndex: 0, roll: 15, bonus: 2, total: 17 }, { combatantIndex: 1, roll: 9, bonus: 0, total: 9 }]
+	}));
+	assert.equal(stage.tracker?.caption, 'Round 2');
+	assert.deepEqual(trackerRows(stage), ['Hero 17 done', 'Goblin 9 active']);
+	assert.equal(stage.tracker?.entries[0]!.tooltip, 'Hero — d20 15 + 2 = 17');
+});
+
+test('a played initiative roll reorders the tracker and logs the round, and the round\'s first turn start marks its actor', () => {
+	const { screen, stage } = makeScreen(makeView(1));
+	screen.showEvent({ event: {
+		type: 'InitiativeRolled', turnNumber: 3,
+		order: [{ combatantIndex: 1, roll: 16, bonus: 0, total: 16 }, { combatantIndex: 0, roll: 4, bonus: 0, total: 4 }]
+	}, index: 2, batchIndex: 7 });
+	assert.equal(stage.tracker?.caption, 'Round 3');
+	assert.deepEqual(trackerRows(stage), ['Goblin 16 upcoming', 'Hero 4 upcoming']);
+	assert.equal(stage.eventLog.at(-1), '#7.2 Round 3 — Goblin 16, Hero 4');
+	// A double turn: Goblin acted last in round 2 and acts first in round 3.
+	screen.showEvent({ event: { type: 'TurnStarted', turnNumber: 3, activeIndex: 1 }, index: 3, batchIndex: 7 });
+	assert.deepEqual(trackerRows(stage), ['Goblin 16 active', 'Hero 4 upcoming']);
+});
+
+test('the next commit redraws the tracker from the authoritative view', () => {
+	const { screen, stage } = makeScreen(makeView(0));
+	screen.showEvent({ event: { type: 'ActorDied', combatantIndex: 1 }, index: 0, batchIndex: 0 });
+	assert.deepEqual(trackerRows(stage), ['Hero 12 active', 'Goblin 7 dead']);
+	screen.commit(makeView(1), [], null, 0);
+	assert.deepEqual(trackerRows(stage), ['Hero 12 done', 'Goblin 7 active']);
+});
+
+test('a reconnecting client\'s first commit shows the current round\'s order as it stands', () => {
+	const view = makeView(0, {
+		turnNumber: 5, activeIndex: 2,
+		initiative: [
+			{ combatantIndex: 2, roll: 18, bonus: 0, total: 18 },
+			{ combatantIndex: 1, roll: 11, bonus: 0, total: 11 },
+			{ combatantIndex: 0, roll: 6, bonus: 4, total: 10 }
+		],
+		combatants: [
+			combatant({ id: 'hero', name: 'Hero', team: 0 }),
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, controller: 'ai', alive: false, hp: 0 }),
+			combatant({ id: 'ally', name: 'Ally', team: 0 })
+		]
+	});
+	const { stage } = makeScreen(view);
+	assert.equal(stage.tracker?.caption, 'Round 5');
+	assert.deepEqual(trackerRows(stage), ['Ally 18 active', 'Goblin 11 dead', 'Hero 10 upcoming']);
 });
 
 // --- hand ---
@@ -616,6 +673,7 @@ test('reset clears the previous battle: event log, center play, aim, and banner'
 	assert.deepEqual(stage.eventLog, []);
 	assert.deepEqual(stage.centerPlay, []);
 	assert.deepEqual(stage.panels, []);
+	assert.deepEqual(stage.tracker?.entries, []);
 	assert.deepEqual(stage.hand, []);
 	assert.equal(stage.aimLine, null);
 	assert.equal(stage.banner, null);

@@ -13,13 +13,14 @@
  * injected so component tests run headless under node:test with a fake.
  * Input is ignored while the event-batch animator holds the presentation
  * lock; event playback drives the event log, floating damage numbers, the
- * HP and block of hit panels, and the center play area's last played cards.
+ * HP and block of hit panels, the center play area's last played cards, and
+ * the turn tracker (a new round's order, who is acting, who died).
  */
 import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import type { CanonicalClass } from '../content/classes.js';
-import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, sameDropTarget, selectCardToPlay, setHoveredCard, setSelectedCard, snapAimTarget, startCardDrag, validDropTargets, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnState } from './battle-view-model.js';
+import { applyPlayedEventToPanels, applyPlayedEventToTurnOrder, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeTurnTracker, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, sameDropTarget, selectCardToPlay, setHoveredCard, setSelectedCard, snapAimTarget, startCardDrag, validDropTargets, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnOrderView, type TurnState, type TurnTracker } from './battle-view-model.js';
 
 /**
  * The canvas side of the screen: draws view-model data and reports clicks.
@@ -27,6 +28,8 @@ import { applyPlayedEventToPanels, chooseTarget, computeBattleViewModel, compute
  */
 export interface BattleStage {
 	renderTurn(turn: TurnState): void;
+	/** Redraws the turn tracker from scratch: its caption, then one row per entry in order. */
+	renderTurnTracker(tracker: TurnTracker): void;
 	/** Redraws every panel from scratch, dropping any floats shown on them. */
 	renderPanels(panels: readonly CombatantPanel[]): void;
 	/**
@@ -151,6 +154,9 @@ export interface BattleScreen {
 	reset(): void;
 }
 
+/** The tracker before any battle is drawn. */
+const NO_TURN_TRACKER: TurnTracker = Object.freeze({ caption: '', entries: [] });
+
 /** How many of the most recent event log entries the screen keeps. */
 const EVENT_LOG_LIMIT = 50;
 
@@ -183,6 +189,8 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		view: BattleView;
 		validActions: readonly ValidAction[];
 		model: BattleViewModel;
+		/** What the turn tracker shows: the view, with events played since the commit folded in. */
+		turnOrder: TurnOrderView;
 	} | null = null;
 
 	/** Hand rows and end turn take no input while locked or targeting. */
@@ -247,10 +255,11 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		// A new hand invalidates hover and selection indices.
 		handInteraction = NO_HAND_INTERACTION;
 		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, lastRolls, cards, classes, validActions, handInteraction });
-		current = { view, validActions, model };
+		current = { view, validActions, model, turnOrder: view };
 		targeting = NOT_TARGETING;
 
 		stage.renderTurn(model.turn);
+		stage.renderTurnTracker(model.turnTracker);
 		stage.renderCenterPlay(model.centerPlay);
 		stage.renderSynergyStrip(model.synergySlots);
 		stage.renderPanels(model.panels);
@@ -353,6 +362,16 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 			current.model.centerPlay = computeCenterPlaySlots(current.view, lastPlayedCards, cards, lastRolls);
 			stage.renderCenterPlay(current.model.centerPlay);
 		}
+		// A new round's order, the turn starting, or a death shows in the
+		// tracker as it plays; the next commit redraws it from the view.
+		if (current) {
+			const turnOrder = applyPlayedEventToTurnOrder(current.turnOrder, played);
+			if (turnOrder !== current.turnOrder) {
+				current.turnOrder = turnOrder;
+				current.model.turnTracker = computeTurnTracker(turnOrder, classes);
+				stage.renderTurnTracker(current.model.turnTracker);
+			}
+		}
 		// A hit moves its target's panel as it lands; the next commit redraws
 		// the authoritative panels. Redrawing rebuilds the panels, so it comes
 		// before the floats that attach to them.
@@ -411,6 +430,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		pointerTarget = null;
 		ended = false;
 		stage.renderEndBanner(null);
+		stage.renderTurnTracker(NO_TURN_TRACKER);
 		stage.renderPanels([]);
 		stage.renderCenterPlay([]);
 		stage.renderSynergyStrip([]);

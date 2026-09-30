@@ -11,7 +11,7 @@ export function balanceSummaryMarkdown(report: BalanceReport): string {
   const lines = [
     '# Balance run',
     '',
-    `Seeds ${seeds.from}–${seeds.from + seeds.count - 1} (${seeds.count}), each played twice with the teams' seats swapped; turn cap ${turnCap}.`,
+    `Seeds ${seeds.from}–${seeds.from + seeds.count - 1} (${seeds.count}), each played twice with the teams' seats swapped; turn cap ${turnCap}. The first mover is the team that wins round 1's initiative.`,
     ''
   ];
   for (const matchup of report.matchups) lines.push(...matchupSection(matchup), '');

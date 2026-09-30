@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBattleSessionFromSpecs } from '../src/session/index.js';
 import type { CombatantSpec } from '../src/rules/types.js';
-import { createRoom, FakeSocket, joinRoom, lastError, lobbyRuntime, oneHitFromVictory, player, readyAndStart } from './lobby-fixtures.js';
+import { aiOpensForTheWin, createRoom, FakeSocket, joinRoom, lastError, lobbyRuntime, oneHitFromVictory, player, readyAndStart } from './lobby-fixtures.js';
 
 // --- browsing and the room list ---
 
@@ -213,7 +213,13 @@ test('start sends every seat the in-battle snapshot, then its own opening update
     const kinds = socket.sent.map(m => m.t);
     assert.ok(kinds.indexOf('room_state') < kinds.indexOf('update'));
     const update = socket.last('update');
-    assert.deepEqual(update.events, [{ type: 'TurnStarted', turnNumber: 1, activeIndex: 0 }]);
+    // Round 1's roll, then its winner opens; both seats are human, so nothing else resolves before the update.
+    const view = update.view as { activeIndex: number; initiative: unknown[] };
+    assert.equal((view.initiative[0] as { combatantIndex: number }).combatantIndex, view.activeIndex);
+    assert.deepEqual(update.events, [
+      { type: 'InitiativeRolled', turnNumber: 1, order: view.initiative },
+      { type: 'TurnStarted', turnNumber: 1, activeIndex: view.activeIndex }
+    ]);
     assert.equal((update.view as { combatants: { hand: unknown }[] }).combatants[you]!.hand !== null, true);
   }
 });
@@ -225,6 +231,17 @@ test('solo pve goes through the same lobby: create, ready, start', () => {
   readyAndStart(runtime, solo);
   assert.equal(solo.room.status, 'in_battle');
   assert.equal(solo.of('update').length, 1);
+});
+
+test('an AI that wins round-1 initiative and ends the battle on its opening turn returns the room to the lobby', () => {
+  const { runtime } = lobbyRuntime({ sessionFor: () => aiOpensForTheWin() });
+  const solo = player(runtime, 'Ann').socket;
+  createRoom(runtime, solo, 'pve');
+  readyAndStart(runtime, solo);
+  const kinds = (solo.last('update').events as { type: string }[]).map(event => event.type);
+  assert.ok(kinds.includes('BattleEnded'), `opening update: ${kinds.join(', ')}`);
+  assert.equal(solo.room.status, 'lobby');
+  assert.deepEqual(solo.room.lastResult, { kind: 'won', winnerTeam: 1 });
 });
 
 test('every lobby message except leave is refused in battle and changes nothing', () => {
@@ -421,9 +438,9 @@ test('battle start flattens each seat\'s class and chosen deck into its combatan
   runtime.handleMessage(guest, { t: 'select_deck', deckId: 'shared_skirmish' });
   readyAndStart(runtime, host, guest);
   assert.deepEqual(specs[0], [
-    { id: 'warden', name: 'Warden', team: 0, controller: 'human', classId: 'skirmisher', maxHp: 35, energy: 3, handDraw: 4, deck: 'coop_skirmish' },
-    { id: 'pyre', name: 'Pyre', team: 0, controller: 'human', classId: 'skirmisher', maxHp: 35, energy: 3, handDraw: 4, deck: 'shared_skirmish' },
-    { id: 'wight', name: 'Wight', team: 1, controller: 'ai', classId: 'wight', maxHp: 90, energy: 4, handDraw: 4, deck: 'enemy_starter' }
+    { id: 'warden', name: 'Warden', team: 0, controller: 'human', classId: 'skirmisher', maxHp: 35, energy: 3, handDraw: 4, initiativeBonus: 0, deck: 'coop_skirmish' },
+    { id: 'pyre', name: 'Pyre', team: 0, controller: 'human', classId: 'skirmisher', maxHp: 35, energy: 3, handDraw: 4, initiativeBonus: 0, deck: 'shared_skirmish' },
+    { id: 'wight', name: 'Wight', team: 1, controller: 'ai', classId: 'wight', maxHp: 90, energy: 4, handDraw: 4, initiativeBonus: 0, deck: 'enemy_starter' }
   ]);
 });
 

@@ -20,8 +20,8 @@ const cards = new Map([
 ]);
 
 const duelSpecs: CombatantSpec[] = [
-  { id: 'north', name: 'North', team: 0, controller: 'human', classId: 'duelist', maxHp: 40, energy: 3, handDraw: 4, deck: 'duel' },
-  { id: 'south', name: 'South', team: 1, controller: 'human', classId: 'duelist', maxHp: 40, energy: 3, handDraw: 4, deck: 'duel' }
+  { id: 'north', name: 'North', team: 0, controller: 'human', classId: 'duelist', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 0, deck: 'duel' },
+  { id: 'south', name: 'South', team: 1, controller: 'human', classId: 'duelist', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 0, deck: 'duel' }
 ];
 const decks = new Map([['duel', { cards: ['scout', 'attack', 'defend', 'venom', 'heavy', 'ember', 'heavy', 'attack', 'defend', 'ward'] }]]);
 
@@ -131,7 +131,8 @@ test('replay coverage reaches deck reshuffle, effects, statuses, targeting, deat
   assert.ok(state.combatants[0]!.deck.length < 10 || state.combatants[0]!.discard.length > 0 || state.combatants[0]!.exhaust.length > 0, 'deck flow exercised');
 });
 test('an empty-deck reshuffle replays identically', () => {
-  const initial = createBattleFromSpecs(duelSpecs, 7, decks);
+  // North's bonus outweighs any d20, so it opens both rounds.
+  const initial = createBattleFromSpecs(duelSpecs.map((spec, index) => ({ ...spec, initiativeBonus: index === 0 ? 20 : 0 })), 7, decks);
   initial.combatants[0]!.hand = ['scout'];
   initial.combatants[0]!.deck = [];
   initial.combatants[0]!.discard = ['attack', 'ember', 'heavy', 'venom'];
@@ -280,4 +281,30 @@ test('a battle where a planner-profile AI seat holds Chance cards replays byte-i
   rulesOnly.state.combatants[1]!.controller = 'ai';
   assert.equal(JSON.stringify(rulesOnly.state), JSON.stringify(session.state));
   assert.equal(JSON.stringify(rulesOnly.events), JSON.stringify(live.events));
+});
+
+// --- Replay of initiative ---
+
+test('a recorded battle replays to the same state and events, every round\'s InitiativeRolled included', () => {
+  // A +3 bonus on one seat, so the rolls matter without deciding every round.
+  const specs = duelSpecs.map((spec, index) => ({ ...spec, initiativeBonus: index === 1 ? 3 : 0 }));
+  const initial = createBattleFromSpecs(specs, 42, decks);
+  const session = new BattleSession(initial, cards);
+  const live = driveWithAi(session);
+  const liveEvents = live.events as BattleEvent[];
+  assert.equal(session.state.phase, 'BATTLE_OVER');
+
+  const replayed = replay(initial, cards, session.intentLog);
+  assert.equal(JSON.stringify(replayed.state), JSON.stringify(session.state));
+  assert.equal(JSON.stringify(replayed.events), JSON.stringify(liveEvents));
+
+  // The battle opens on round 1's roll, as stored in the initial state.
+  assert.deepEqual(replayed.events[0], { type: 'InitiativeRolled', turnNumber: 1, order: initial.initiative });
+  // One roll per round, each straight before that round's first TurnStarted, whose actor is the roll's winner.
+  const rolls = replayed.events.flatMap((event, position) => event.type === 'InitiativeRolled' ? [{ event, next: replayed.events[position + 1] }] : []);
+  assert.deepEqual(rolls.map(({ event }) => event.turnNumber), Array.from({ length: session.state.turnNumber }, (_, round) => round + 1));
+  for (const { event, next } of rolls) {
+    assert.deepEqual(next, { type: 'TurnStarted', turnNumber: event.turnNumber, activeIndex: event.order[0]!.combatantIndex });
+  }
+  assert.ok(new Set(rolls.map(({ event }) => event.order[0]!.combatantIndex)).size > 1, 'the lead changed hands between rounds');
 });

@@ -4,6 +4,7 @@ import { resolve } from '../src/rules/index.js';
 import { computeValidActions } from '../src/rules/valid-actions.js';
 import { BattleSession } from '../src/session/battle-session.js';
 import type { BattleEvent, BattleState, CardDefinition, Combatant, SynergySlot } from '../src/rules/types.js';
+import { pinSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
   id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
@@ -18,7 +19,7 @@ const cards = new Map([
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
-  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
+  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
   block: 0, deck: [], hand: ['wait'], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 
@@ -30,7 +31,7 @@ const slot = (ownerIndex: number, cardId: string, extra: Partial<SynergySlot> = 
  * a and b (team 0) against c and d (team 1), on turn 2 with d active: ending d's turn wraps to turn 3,
  * where a slot staged on turn 1 with a 1-turn expiry runs out.
  */
-const lastTurnOfRound = (slots: Array<SynergySlot | null>, overrides: Record<number, Partial<Combatant>> = {}): BattleState => ({
+const lastTurnOfRound = (slots: Array<SynergySlot | null>, overrides: Record<number, Partial<Combatant>> = {}): BattleState => pinSeatOrder({
   phase: 'MAIN', turnNumber: 2, activeIndex: 3, rngState: 7, winnerTeam: null,
   combatants: ['a', 'b', 'c', 'd'].map((id, i) => combatant(id, i < 2 ? 0 : 1, overrides[i])),
   synergySlots: slots
@@ -85,10 +86,11 @@ test('the session accepts a staging target and rejects one that is not a living 
 test('an unpaired slot that expires fires its fallback from the owner at the stored target', () => {
   const result = endAndAdvance(lastTurnOfRound([slot(0, 'flare', { targetIndex: 3 }), null, null, null],
     { 0: { exhaust: ['flare'], statuses: { strength: { amount: 2, duration: 5 } } } }));
-  assert.deepEqual(result.events.slice(0, 4), [
+  assert.deepEqual(result.events.slice(0, 5), [
     { type: 'HandDiscarded', combatantIndex: 3, cardIds: ['wait'] },
     { type: 'SynergyExpired', ownerIndex: 0, cardId: 'flare' },
     { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 7, blocked: 0, cause: 'damage' },
+    { type: 'InitiativeRolled', turnNumber: 3, order: result.state.initiative },
     { type: 'TurnStarted', turnNumber: 3, activeIndex: 0 }
   ]);
   assert.equal(result.state.combatants[3]!.hp, 13);
@@ -113,9 +115,10 @@ test('a slot staged without a target fires its fallback at the first living enem
 
 test('a card with no fallback simply expires', () => {
   const result = endAndAdvance(lastTurnOfRound([slot(0, 'bare', { targetIndex: 3 }), null, null, null]));
-  assert.deepEqual(result.events.slice(0, 3), [
+  assert.deepEqual(result.events.slice(0, 4), [
     { type: 'HandDiscarded', combatantIndex: 3, cardIds: ['wait'] },
     { type: 'SynergyExpired', ownerIndex: 0, cardId: 'bare' },
+    { type: 'InitiativeRolled', turnNumber: 3, order: result.state.initiative },
     { type: 'TurnStarted', turnNumber: 3, activeIndex: 0 }
   ]);
 });

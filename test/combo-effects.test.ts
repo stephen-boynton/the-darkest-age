@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { resolve } from '../src/rules/index.js';
 import type { BattleEvent, BattleState, CardDefinition, Combatant, SynergySlot } from '../src/rules/types.js';
+import { combatantOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
   id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
@@ -16,7 +17,7 @@ const cards = new Map([
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
-  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
+  id, name: id, team, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3,
   block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0, ...overrides
 });
 
@@ -28,7 +29,7 @@ const pairing = (held: Partial<SynergySlot> & { cardId: string }, pairingCard: s
   const combatants = ['a', 'b', 'c', 'd', 'e'].map((id, i) => combatant(id, i < 2 ? 0 : 1, overrides[i]));
   combatants[1]!.hand = [pairingCard];
   return {
-    phase: 'MAIN', turnNumber: 1, activeIndex: 1, rngState: 7, winnerTeam: null, combatants,
+    phase: 'MAIN', turnNumber: 1, activeIndex: 1, rngState: 7, winnerTeam: null, combatants, initiative: combatantOrder(0, 1, 2, 3, 4),
     synergySlots: [{ ownerIndex: 0, colour: 'red', stagedTurn: 1, ...held }, null, null, null, null]
   };
 };
