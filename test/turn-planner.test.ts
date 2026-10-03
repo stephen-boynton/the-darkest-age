@@ -27,7 +27,8 @@ const cards = new Map([
   card('guard', { colour: 'blue', action: [{ kind: 'defendOther', amount: 5 }] }),
   card('ember', { synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
   card('spark', { synergy: { fallback: [{ kind: 'damage', amount: 2 }], effect: { kind: 'damage', amount: 3 }, expiresAfterTurn: 1 } }),
-  card('heavy', { actionCost: 2, action: [{ kind: 'damage', amount: 12 }] })
+  card('heavy', { actionCost: 2, action: [{ kind: 'damage', amount: 12 }] }),
+  card('disarm', { colour: 'blue', action: [{ kind: 'disarm', duration: 1 }] })
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
@@ -60,6 +61,15 @@ test('the planner defends when the only alternative leaves it dead', () => {
     planner({ hp: 5, hand: ['attack', 'defend'], energy: 1 })
   ]);
   assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' });
+});
+
+test('the planner disarms an enemy whose next turn would kill it', () => {
+  // The hero draws one attack a turn with one energy: undisarmed, it deals 6 to a planner on 5.
+  const s = battle([
+    hero('a', { deck: ['attack', 'attack', 'attack'], handDraw: 1, maxEnergy: 1, energy: 1 }),
+    planner({ hp: 5, hand: ['attack', 'disarm'], energy: 1 })
+  ]);
+  assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 0 });
 });
 
 test('the planner wins the battle outright when it can, whatever else is on offer', () => {

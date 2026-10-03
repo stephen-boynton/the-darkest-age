@@ -89,6 +89,8 @@ const CSS = `
 .lobby .deck.picked { border-color: #d8b24a; box-shadow: 0 0 20px rgba(216,178,74,.25); }
 .lobby .deck .t { font-size: 18px; font-weight: bold; }
 .lobby .deck .ds { color: #aaa; margin: 8px 0 12px; flex: 1; }
+.lobby .deck .trait { color: #d8c48a; font-size: 13px; margin: -4px 0 12px; }
+.lobby .deck .trait b { color: #e6c35c; }
 .lobby .deck .meta { display: flex; gap: 6px; font-size: 11px; }
 .lobby .deck .meta span { background: #2a2a36; border-radius: 4px; padding: 2px 6px; color: #ccc; }
 .lobby .deck .meta span.default { background: #3a321a; color: #d8b24a; }
@@ -294,7 +296,13 @@ export function createLobbyDom(parent: HTMLElement, actions: LobbyActions): Lobb
         meta.append(el('span', 'type', klass.classType));
         const stats = el('div', 'stats');
         for (const stat of klass.stats) stats.append(el('span', undefined, stat));
-        card.append(classArt(klass), el('div', 't', klass.name), el('div', 'ds', klass.description), meta, stats);
+        card.append(classArt(klass), el('div', 't', klass.name), el('div', 'ds', klass.description));
+        if (klass.trait) {
+          const trait = el('div', 'trait');
+          trait.append(el('b', undefined, klass.trait.name), document.createTextNode(` — ${klass.trait.text}`));
+          card.append(trait);
+        }
+        card.append(meta, stats);
         card.addEventListener('click', () => actions.pickClass(klass.id));
         classGallery.append(card);
       }

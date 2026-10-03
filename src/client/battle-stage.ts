@@ -574,8 +574,8 @@ interface BarFill {
 /**
  * A combatant's panel: its class medallion over the top-left corner, the seat
  * name with the class name beneath, HP and block over a full-width HP bar,
- * energy as pips under the class's energy name, statuses, and the pile
- * counts. The HP fill draws at the `previous` value, if any, for the caller
+ * energy as pips under the class's energy name, statuses, its class trait
+ * and the pile counts. The HP fill draws at the `previous` value, if any, for the caller
  * to tween to its current width; with none it draws at its current width.
  */
 function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars | undefined, medallions: MedallionNodes): { group: Konva.Group; fills: BarFill[] } {
@@ -584,7 +584,8 @@ function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars
 	group.setAttr('combatantIndex', panel.index);
 	group.setAttr('restX', rect.x);
 	const text = (config: Konva.TextConfig): Konva.Text => new Konva.Text({ fontFamily: FONT, fill: TEXT, fontSize: 16, x: 12, width: rect.width - 24, ...config });
-	const statuses = panel.statuses.map(status => `${status.name} ${status.amount}`).join(', ');
+	// A status with no amount, such as disarm, reads as its name alone.
+	const statuses = panel.statuses.map(status => (status.amount === 0 ? status.name : `${status.name} ${status.amount}`)).join(', ');
 
 	group.add(
 		new Konva.Rect({
@@ -598,7 +599,12 @@ function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars
 		text({ y: 56, text: `HP ${panel.hp}/${panel.maxHp}`, fontSize: 14 }),
 		text({ y: 56, text: `Block ${panel.block}`, fontSize: 14, align: 'right' }),
 		text({ y: 118, text: statuses === '' ? '' : `Status: ${statuses}`, fontSize: 12, fill: MUTED, wrap: 'none', ellipsis: true }),
-		text({ y: rect.height - 20, text: `deck ${panel.deckCount} · discard ${panel.discardCount}`, fontSize: 12, fill: MUTED, align: 'right' })
+		text({ y: rect.height - 20, text: `deck ${panel.deckCount} · discard ${panel.discardCount}`, fontSize: 12, fill: MUTED, align: 'right' }),
+		// The trait's name, left of the pile counts; a fired one-shot trait dims and says so.
+		text({
+			y: rect.height - 20, width: (rect.width - 24) * 0.55, text: panel.trait ? `${panel.trait.name}${panel.trait.spent ? ' (spent)' : ''}` : '',
+			fontSize: 12, fontStyle: 'bold', fill: panel.trait?.spent ? MUTED : GOLD, opacity: panel.trait?.spent ? 0.6 : 1, wrap: 'none', ellipsis: true
+		})
 	);
 	// Sized to its text, so the pips start right after the energy name.
 	const energyLabel = new Konva.Text({ x: 12, y: 92, text: panel.energyName, fontFamily: FONT, fill: TEXT, fontSize: 14 });

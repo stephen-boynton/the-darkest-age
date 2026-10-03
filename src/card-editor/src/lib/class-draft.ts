@@ -2,7 +2,8 @@
 // (src/lib/types.ts) and the class form. Numbers stay as typed text so a
 // blank or non-integer shows a field error instead of being dropped or
 // clamped. Pure functions so the logic is unit-testable without a browser.
-import { CLASS_TYPES, isSafeImageFilename, type ClassType } from '../../../content/classes.js';
+import { CLASS_TYPES, describeTrait, isSafeImageFilename, type ClassType } from '../../../content/classes.js';
+import type { Trait, TraitKind } from '../../../rules/traits.js';
 import type { CanonicalClassEntry, ClassDefinition, FieldError } from './types.js';
 
 export interface ClassDraft {
@@ -19,6 +20,12 @@ export interface ClassDraft {
 	initiativeBonus: string;
 	/** Blank means "Energy", and omits the key. */
 	energyName: string;
+	/** '' means no trait, and omits both trait keys. */
+	traitKind: TraitKind | '';
+	/** The startingBlock amount; ignored by every other kind. */
+	traitAmount: string;
+	/** The trait's player-facing name; ignored when there is no trait. */
+	traitName: string;
 	/** '' until picked: a new class has no default deck. */
 	defaultDeck: string;
 	smallImage: string;
@@ -29,7 +36,7 @@ export function emptyClassDraft(): ClassDraft {
 	return {
 		id: '', idEdited: false, name: '', description: '', classType: '',
 		maxHp: '', energy: '', handDraw: '', initiativeBonus: '0',
-		energyName: '', defaultDeck: '', smallImage: '', largeImage: '',
+		energyName: '', traitKind: '', traitAmount: '', traitName: '', defaultDeck: '', smallImage: '', largeImage: '',
 	};
 }
 
@@ -41,7 +48,24 @@ function integerOf(text: string): number {
 	return INTEGER.test(trimmed) ? Number(trimmed) : Number.NaN;
 }
 
+/** The draft's trait with exactly its kind's parameters, or undefined when none is picked. */
+function traitOf(draft: ClassDraft): Trait | undefined {
+	switch (draft.traitKind) {
+		case '': return undefined;
+		case 'startingBlock': return { kind: 'startingBlock', amount: integerOf(draft.traitAmount) };
+		case 'firstDamageImmunity': return { kind: 'firstDamageImmunity' };
+	}
+}
+
+/** The draft trait's generated rules text as typed, '?' standing in for an unfinished amount; '' when there is no trait. */
+export function draftTraitText(draft: ClassDraft): string {
+	const trait = traitOf(draft);
+	if (!trait) return '';
+	return trait.kind === 'startingBlock' && Number.isNaN(trait.amount) ? describeTrait({ ...trait, amount: 0 }).replace('0', '?') : describeTrait(trait);
+}
+
 export function classDraftToDefinition(draft: ClassDraft): ClassDefinition {
+	const trait = traitOf(draft);
 	const energyName = draft.energyName.trim();
 	const smallImage = draft.smallImage.trim();
 	const largeImage = draft.largeImage.trim();
@@ -55,6 +79,7 @@ export function classDraftToDefinition(draft: ClassDraft): ClassDefinition {
 		...(energyName ? { energyName } : {}),
 		handDraw: integerOf(draft.handDraw),
 		initiativeBonus: integerOf(draft.initiativeBonus),
+		...(trait ? { trait, traitName: draft.traitName.trim() } : {}),
 		defaultDeck: draft.defaultDeck,
 		...(smallImage ? { smallImage } : {}),
 		...(largeImage ? { largeImage } : {}),
@@ -78,6 +103,9 @@ export function classDefinitionToDraft(def: ClassDefinition): ClassDraft {
 		handDraw: String(def.handDraw),
 		initiativeBonus: String(def.initiativeBonus),
 		energyName: def.energyName ?? '',
+		traitKind: def.trait?.kind ?? '',
+		traitAmount: def.trait?.kind === 'startingBlock' ? String(def.trait.amount) : '',
+		traitName: def.traitName ?? '',
 		defaultDeck: def.defaultDeck,
 		smallImage: def.smallImage ?? '',
 		largeImage: def.largeImage ?? '',
@@ -109,6 +137,10 @@ export function validateClassDraft(draft: ClassDraft, context: ClassDraftContext
 		if (!(value >= 1)) errors.push({ field, message: `${label} must be a whole number of at least 1` });
 	}
 	if (Number.isNaN(integerOf(draft.initiativeBonus))) errors.push({ field: 'initiativeBonus', message: 'Initiative bonus must be a whole number (it may be negative)' });
+	if (draft.traitKind !== '') {
+		if (draft.traitName.trim() === '') errors.push({ field: 'traitName', message: 'Trait name is required when a trait is chosen' });
+		if (draft.traitKind === 'startingBlock' && !(integerOf(draft.traitAmount) >= 1)) errors.push({ field: 'traitAmount', message: 'Starting block must be a whole number of at least 1' });
+	}
 	if (draft.defaultDeck === '') errors.push({ field: 'defaultDeck', message: 'Default deck is required' });
 	else if (!context.deckIds.includes(draft.defaultDeck)) errors.push({ field: 'defaultDeck', message: `Default deck "${draft.defaultDeck}" doesn't exist` });
 	for (const [field, label] of [['smallImage', 'Small image'], ['largeImage', 'Large image']] as const) {

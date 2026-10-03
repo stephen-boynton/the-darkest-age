@@ -8,6 +8,11 @@
 		"energyName": "Will",
 		"handDraw": 4,
 		"initiativeBonus": 0,
+		"trait": {
+			"kind": "startingBlock",
+			"amount": 10
+		},
+		"traitName": "Bulwark",
 		"defaultDeck": "warden",
 		"smallImage": "Czarownik Ashary.jpg"
 	},
@@ -19,6 +24,10 @@
 		"energy": 3,
 		"handDraw": 4,
 		"initiativeBonus": 0,
+		"trait": {
+			"kind": "firstDamageImmunity"
+		},
+		"traitName": "Fireproof",
 		"defaultDeck": "pyrotechnik"
 	},
 	"spider_queen": {

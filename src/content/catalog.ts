@@ -5,11 +5,12 @@ import { ADDED_ENEMY_AI_PROFILE, ADDED_ENEMY_CLASS, modeSpecs, type ModeSeat } f
 import { validateClass, type CanonicalClass } from './classes.js';
 import { retiredDeckTypeError } from './decks.js';
 import { DIE_SIDES, isDieSides, isValidHitsOn } from '../rules/roll.js';
+import { CARD_TAGS, DERIVED_TAGS, type CardTag } from '../rules/tags.js';
 import type { AiProfileId, CardDefinition, Controller, Effect, Mode, StagingCondition, SynergyDefinition } from '../rules/types.js';
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
 export type RawEffect = { kind: string; amount?: unknown; duration?: unknown; sides?: unknown; hitsOn?: unknown; success?: unknown; failure?: unknown };
-export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; exhaust?: unknown; action?: RawEffect[]; synergy?: { conditions?: unknown; fallback?: unknown; effect: RawEffect; expiresAfterTurn?: unknown }; art_family?: unknown; art_tier?: unknown };
+export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; exhaust?: unknown; tags?: unknown; action?: RawEffect[]; synergy?: { conditions?: unknown; fallback?: unknown; effect: RawEffect; expiresAfterTurn?: unknown }; art_family?: unknown; art_tier?: unknown };
 export type RawDeck = { name?: unknown; description?: unknown; cards?: unknown };
 export type RawContent = {
   cards: RawCard[];
@@ -41,7 +42,7 @@ export interface ContentCatalog {
   addedEnemyAiProfile?: string;
 }
 
-const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll', 'loseHp', 'roll']);
+const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll', 'loseHp', 'roll', 'disarm']);
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -64,6 +65,11 @@ function validateEffect(effect: RawEffect, cardId: string, placement: EffectPlac
   }
   if (effect.kind === 'roll') {
     validateRoll(effect, cardId, placement);
+    return;
+  }
+  if (effect.kind === 'disarm') {
+    if (Object.hasOwn(effect, 'amount')) throw new Error(`Card ${cardId} has a disarm effect with an amount; disarm takes only a duration`);
+    if (requireNumber(effect.duration, `${cardId} disarm duration`) < 1) throw new Error(`Card ${cardId} has a disarm effect whose duration is not at least 1`);
     return;
   }
   const amount = requireNumber(effect.amount, `${cardId} effect amount`);
@@ -145,6 +151,17 @@ function validateSynergy(synergy: NonNullable<RawCard['synergy']>, cardId: strin
   };
 }
 
+/** Authored tags: known tags, each at most once, never a tag derived from the effects. */
+function validateTags(tags: unknown, cardId: string): CardTag[] {
+  if (!Array.isArray(tags)) throw new Error(`Card ${cardId} tags are not a list of tags`);
+  for (const tag of tags) {
+    if (!(CARD_TAGS as readonly unknown[]).includes(tag)) throw new Error(`Card ${cardId} has an unknown tag: ${String(tag)}`);
+    if (DERIVED_TAGS.includes(tag as CardTag)) throw new Error(`Card ${cardId} authors the ${String(tag)} tag, but ${String(tag)} is derived from effects; remove it`);
+  }
+  if (new Set(tags).size !== tags.length) throw new Error(`Card ${cardId} lists a tag more than once`);
+  return [...(tags as CardTag[])];
+}
+
 function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
   if (!isObject(card)) throw new Error('Card entry is not an object');
   if (typeof card.id !== 'string' || card.id === '') throw new Error('Card is missing id');
@@ -163,6 +180,7 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
   if (hasAction && hasSynergy) throw new Error(`Card ${cardId} has both action and synergy; a card is one or the other`);
   const action = hasAction ? validateEffects(card.action, cardId, 'action') : undefined;
   const synergy = hasSynergy ? validateSynergy(card.synergy!, cardId) : undefined;
+  const tags = card.tags === undefined ? undefined : validateTags(card.tags, cardId);
   ids.add(cardId);
   return {
     id: cardId,
@@ -171,6 +189,7 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
     actionCost: card.actionCost as number,
     synergyCost: card.synergyCost as number,
     ...(card.exhaust === true ? { exhaust: true } : {}),
+    ...(tags ? { tags } : {}),
     ...(action ? { action } : {}),
     ...(synergy ? { synergy } : {}),
     ...(typeof card.art_family === 'string' ? { art_family: card.art_family } : {}),

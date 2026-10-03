@@ -4,6 +4,7 @@
 	// class is first saved, then locks, because mode specs name class ids in code.
 	import { classImageUrl } from '../../../../content/art.js';
 	import { CLASS_TYPES, classPlaceholder } from '../../../../content/classes.js';
+	import { TRAIT_KINDS, type TraitKind } from '../../../../rules/traits.js';
 	import type { ClassDraft } from '../class-draft';
 	import type { FieldError } from '../types';
 	import { slugify } from '../slug';
@@ -28,6 +29,7 @@
 
 	const errorsFor = (field: string) => errors.filter((e) => e.field === field).map((e) => e.message);
 	const placeholder = $derived(classPlaceholder({ id: draft.id, name: draft.name || draft.id }));
+	const TRAIT_LABELS: Record<TraitKind, string> = { startingBlock: 'Starting block', firstDamageImmunity: 'First-damage immunity' };
 	const missingDeck = $derived(draft.defaultDeck !== '' && !decks.some((d) => d.id === draft.defaultDeck));
 
 	function onNameBlur() {
@@ -87,6 +89,33 @@
 	<div>
 		<label class={label} for="class-energyName">Energy name</label>
 		<input id="class-energyName" class={input} placeholder="Energy" bind:value={draft.energyName} />
+	</div>
+	<div class="space-y-2">
+		<div>
+			<label class={label} for="class-traitKind">Trait</label>
+			<select id="class-traitKind" class={input} bind:value={draft.traitKind}>
+				<option value="">None</option>
+				{#each TRAIT_KINDS as kind}
+					<option value={kind}>{TRAIT_LABELS[kind]}</option>
+				{/each}
+			</select>
+		</div>
+		{#if draft.traitKind !== ''}
+			<div class="grid grid-cols-2 gap-3">
+				<div>
+					<label class={label} for="class-traitName">Trait name</label>
+					<input id="class-traitName" class={input} placeholder="Bulwark" bind:value={draft.traitName} />
+					{@render fieldErrors('traitName')}
+				</div>
+				{#if draft.traitKind === 'startingBlock'}
+					<div>
+						<label class={label} for="class-traitAmount">Starting block</label>
+						<input id="class-traitAmount" class={input} inputmode="numeric" bind:value={draft.traitAmount} />
+						{@render fieldErrors('traitAmount')}
+					</div>
+				{/if}
+			</div>
+		{/if}
 	</div>
 	<div>
 		<label class={label} for="class-defaultDeck">Default deck</label>

@@ -106,7 +106,7 @@ function effectsValue(state: BattleState, source: Combatant, effects: readonly E
       case 'heal': value += weights.ownHp * effect.amount; break;
       case 'poison': case 'strength': value += weights.statusValue * effect.amount * effect.duration; break;
       case 'frail': value -= weights.statusValue * effect.amount * effect.duration; break;
-      case 'draw': break;
+      case 'draw': case 'disarm': break;
     }
   }
   return value;
@@ -133,6 +133,8 @@ function enemyThreat(state: BattleState, team: number, cards: ReadonlyMap<string
 }
 
 function expectedTurnDamage(enemy: Combatant, cards: ReadonlyMap<string, CardDefinition>): number {
+  // Disarm lasts through its holder's next turn, when it can play none of its damage cards.
+  if (enemy.statuses.disarm) return 0;
   const pool = [...enemy.deck, ...enemy.discard, ...enemy.hand];
   if (pool.length === 0) return 0;
   const strength = enemy.statuses.strength?.amount ?? 0;

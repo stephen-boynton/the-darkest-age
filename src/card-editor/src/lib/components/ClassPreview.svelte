@@ -2,7 +2,7 @@
 	// Live class preview: what a class card shows, drawn from the draft as typed.
 	import { classImageUrl } from '../../../../content/art.js';
 	import { classPlaceholder } from '../../../../content/classes.js';
-	import type { ClassDraft } from '../class-draft';
+	import { draftTraitText, type ClassDraft } from '../class-draft';
 	import ClassImage from './ClassImage.svelte';
 
 	let { draft }: { draft: ClassDraft } = $props();
@@ -12,6 +12,7 @@
 	const initiative = $derived(/^-?\d+$/.test(draft.initiativeBonus.trim()) ? Number(draft.initiativeBonus) : null);
 	const signed = $derived(initiative === null ? '?' : initiative < 0 ? `−${-initiative}` : `+${initiative}`);
 	const show = (value: string) => value.trim() || '?';
+	const traitText = $derived(draftTraitText(draft));
 </script>
 
 <div class="rounded-lg border border-gray-700 bg-gray-800/50 p-4" data-testid="class-preview">
@@ -25,6 +26,9 @@
 		</div>
 	</div>
 	<p class="mt-2 text-sm text-gray-400">{draft.description}</p>
+	{#if traitText}
+		<p class="mt-2 text-sm text-amber-300" data-testid="class-preview-trait"><b>{draft.traitName.trim() || 'Unnamed trait'}</b> — {traitText}</p>
+	{/if}
 	<div class="mt-3 flex flex-wrap gap-2 text-xs text-gray-300" data-testid="class-preview-stats">
 		<span class="rounded bg-gray-700 px-1.5 py-0.5">HP {show(draft.maxHp)}</span>
 		<span class="rounded bg-gray-700 px-1.5 py-0.5">{draft.energyName.trim() || 'Energy'} {show(draft.energy)}</span>

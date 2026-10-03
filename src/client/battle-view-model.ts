@@ -15,7 +15,7 @@ import type { CardDefinition, CardRow, Effect, InitiativeEntry, RollEffect, Inte
 import type { PlayedEvent } from './event-batch-animator.js';
 import { classImageUrl } from '../content/art.js';
 import { hitChance, rollOf } from '../rules/roll.js';
-import { classPlaceholder, energyNameOf, type CanonicalClass } from '../content/classes.js';
+import { classPlaceholder, describeTrait, energyNameOf, type CanonicalClass } from '../content/classes.js';
 
 type PlayCardIntent = Extract<Intent, { kind: 'PLAY_CARD' }>;
 
@@ -79,6 +79,14 @@ export interface PanelStatus {
 	amount: number;
 }
 
+/** A class trait as a panel shows it: its authored name, its generated rules text, and whether it has fired. */
+export interface PanelTrait {
+	name: string;
+	text: string;
+	/** A one-shot trait that has fired this battle. */
+	spent: boolean;
+}
+
 export interface CombatantPanel {
 	/** Seat index into `BattleView.combatants`; targeting and floats key off it. */
 	index: number;
@@ -100,6 +108,8 @@ export interface CombatantPanel {
 	energy: number;
 	maxEnergy: number;
 	statuses: PanelStatus[];
+	/** Its class's trait; null when the class has none or is unknown. */
+	trait: PanelTrait | null;
 	deckCount: number;
 	discardCount: number;
 	region: PanelRegion;
@@ -385,6 +395,9 @@ export function computeCombatantPanels(view: BattleView, seat: number, classes: 
 			energy: combatant.energy,
 			maxEnergy: combatant.maxEnergy,
 			statuses: Object.entries(combatant.statuses).map(([name, value]) => ({ name, amount: value.amount })),
+			trait: klass?.trait && klass.traitName !== undefined
+				? { name: klass.traitName, text: describeTrait(klass.trait), spent: combatant.traitSpent === true }
+				: null,
 			deckCount: combatant.deckCount,
 			discardCount: combatant.discard.length,
 			region: { kind, slot: nextSlot[kind]++ }
@@ -530,6 +543,7 @@ function describeEffect(effect: Effect): string {
 		case 'poison': return `poison ${effect.amount}`;
 		case 'strength': return `strength ${effect.amount}`;
 		case 'frail': return `frail ${effect.amount}`;
+		case 'disarm': return `disarm ${effect.duration} ${effect.duration === 1 ? 'turn' : 'turns'}`;
 		case 'shieldTeam': return `shield team ${effect.amount}`;
 		case 'defendOther': return `block an ally ${effect.amount}`;
 		case 'damageAll': return `deal ${effect.amount} to all enemies`;
@@ -763,18 +777,22 @@ export type FloatEffect = Extract<VisualEffectRequest, { kind: 'float' }>;
  * the HP lost (the rules already net it of block), or 'blocked' when block
  * absorbed the whole hit; any other amount floats `+amount`. HP loss floats
  * like damage, on its own player's panel. `names` are the combatant names by
- * seat index, for log lines that name who acted.
+ * seat index, for log lines that name who acted. A trait acting floats over
+ * its owner: 'immune' for a negated hit, '+N block' for opening block.
  */
 export function computeVisualEffects(played: PlayedEvent, panels: readonly CombatantPanel[], names: readonly string[] = []): VisualEffectRequest[] {
 	const effects: VisualEffectRequest[] = [{ kind: 'log', text: `#${played.batchIndex}.${played.index} ${describeEvent(played.event, names)}` }];
-	const event = played.event as { type?: string; targetIndex?: number; amount?: number; blocked?: number; targetId?: string } | null;
+	const event = played.event as { type?: string; targetIndex?: number; combatantIndex?: number; kind?: string; amount?: number; blocked?: number; targetId?: string } | null;
 	if (!event || typeof event !== 'object' || typeof event.amount !== 'number') return effects;
 	const panel = typeof event.targetIndex === 'number'
 		? panels.find(p => p.index === event.targetIndex)
-		: typeof event.targetId === 'string' ? panels.find(p => p.id === event.targetId) : undefined;
+		: typeof event.targetId === 'string' ? panels.find(p => p.id === event.targetId)
+			: event.type === 'TraitTriggered' ? panels.find(p => p.index === event.combatantIndex) : undefined;
 	if (!panel) return effects;
 	const target: EffectTarget = { index: panel.index, region: panel.region };
-	if (event.type === 'DamageDealt') {
+	if (event.type === 'TraitTriggered') {
+		effects.push({ kind: 'float', tone: 'effect', text: event.kind === 'firstDamageImmunity' ? 'immune' : `+${event.amount} block`, target });
+	} else if (event.type === 'DamageDealt') {
 		if (event.amount > 0) effects.push({ kind: 'float', tone: 'damage', text: `-${event.amount}`, target });
 		else if (typeof event.blocked === 'number' && event.blocked > 0) effects.push({ kind: 'float', tone: 'damage', text: 'blocked', target });
 	} else {
@@ -795,6 +813,12 @@ function describeEvent(event: unknown, names: readonly string[]): string {
 	if (e.type === 'InitiativeRolled' && typeof e.turnNumber === 'number' && Array.isArray(e.order)) {
 		const order = e.order as InitiativeEntry[];
 		return `Round ${e.turnNumber} — ${order.map(entry => `${nameOf(entry.combatantIndex)} ${entry.total}`).join(', ')}`;
+	}
+	if (e.type === 'TraitTriggered' && typeof e.combatantIndex === 'number' && typeof e.amount === 'number') {
+		const { kind } = e as { kind?: unknown };
+		return kind === 'firstDamageImmunity'
+			? `${nameOf(e.combatantIndex)} ignores ${e.amount} damage (trait)`
+			: `${nameOf(e.combatantIndex)} starts with ${e.amount} block (trait)`;
 	}
 	if (e.type === 'DieRolled' && typeof e.combatantIndex === 'number') {
 		const roll = e as unknown as DieRoll;

@@ -2,6 +2,7 @@ import { isAiProfileId } from './ai-profiles.js';
 import { applyInitiative } from './initiative.js';
 import { shuffle } from './rng.js';
 import { drawCards } from './resolve.js';
+import { applyBattleStartTrait } from './traits.js';
 import type { BattleState, Combatant, CombatantSpec, RulesConfig } from './types.js';
 
 /** Only a deck's cards matter to Rules; content carries the player-facing metadata. */
@@ -26,9 +27,12 @@ export function createBattleFromSpecs(specs: readonly CombatantSpec[], seed: num
       id: spec.id, name: spec.name, team: spec.team, controller: spec.controller, classId: spec.classId,
       ...(spec.aiProfile === undefined ? {} : { aiProfile: spec.aiProfile }), alive: true,
       hp: spec.maxHp, maxHp: spec.maxHp, energy: spec.energy, maxEnergy: spec.energy, block: 0, handDraw: spec.handDraw, initiativeBonus: spec.initiativeBonus,
+      ...(spec.trait === undefined ? {} : { trait: { ...spec.trait }, traitSpent: false }),
       deck: shuffled.items, hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0
     };
   });
+  // Traits act before round 1's initiative, so the opening block is ordinary round-1 block.
+  for (const combatant of combatants) applyBattleStartTrait(combatant);
   const state: BattleState = {
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState,
     combatants, synergySlots: combatants.map(() => null), winnerTeam: null, initiative: []

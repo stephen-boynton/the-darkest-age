@@ -78,11 +78,13 @@
 		"colour": "red",
 		"actionCost": 1,
 		"synergyCost": 2,
+		"art_family": "Fire_Card",
+		"art_tier": 1,
 		"synergy": {
 			"conditions": [
 				{
 					"type": "selfHpBelow",
-					"threshold": 0.5
+					"threshold": 0.9
 				}
 			],
 			"fallback": [
@@ -93,12 +95,10 @@
 			],
 			"effect": {
 				"kind": "damageAll",
-				"amount": 8
+				"amount": 10
 			},
 			"expiresAfterTurn": 1
-		},
-		"art_family": "Fire_Card",
-		"art_tier": 4
+		}
 	},
 	{
 		"id": "envenom",
@@ -168,12 +168,13 @@
 		"colour": "red",
 		"actionCost": 1,
 		"synergyCost": 1,
+		"exhaust": true,
 		"art_family": "Fire_Card",
 		"art_tier": 5,
 		"action": [
 			{
 				"kind": "poison",
-				"amount": 3,
+				"amount": 5,
 				"duration": 3
 			}
 		]
@@ -257,5 +258,44 @@
 		],
 		"art_family": "Moon_Card",
 		"art_tier": 4
+	},
+	{
+		"id": "disarm",
+		"name": "Disarm",
+		"colour": "blue",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"exhaust": true,
+		"art_family": "Sound_Card",
+		"art_tier": 4,
+		"action": [
+			{
+				"kind": "disarm",
+				"duration": 1
+			}
+		]
+	},
+	{
+		"id": "distract",
+		"name": "Opportunity Attack",
+		"colour": "red",
+		"actionCost": 1,
+		"synergyCost": 2,
+		"art_family": "Heal_Card",
+		"art_tier": 1,
+		"synergy": {
+			"fallback": [
+				{
+					"kind": "strength",
+					"amount": 5,
+					"duration": 2
+				}
+			],
+			"effect": {
+				"kind": "damage",
+				"amount": 10
+			},
+			"expiresAfterTurn": 1
+		}
 	}
 ]

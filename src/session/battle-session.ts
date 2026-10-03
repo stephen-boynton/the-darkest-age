@@ -19,6 +19,8 @@ export interface PublicCombatantView {
   statuses: Record<string, { amount: number; duration: number }>;
   defended: boolean;
   defendedLastTurn: boolean;
+  /** Whether its class's one-shot trait has fired; present exactly when it has a trait. The trait itself is class content. */
+  traitSpent?: boolean;
 }
 /** The viewer's own combatant: identical to public plus the hand card ids. */
 export interface OwnCombatantView extends PublicCombatantView { hand: string[] }/** Allow-list battle view: public combat state + synergy info; never deck order, seed, or rng state. */
@@ -98,7 +100,11 @@ export class BattleSession {
   constructor(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig = {}, options: SessionOptions = {}) {
     this.stateValue = structuredClone(initial); this.cards = cards; this.config = config;
     if (options.resolve) this.resolveOverride = options.resolve;
+    // Battle-start traits acted while the state was built, before round 1's roll; surface them first.
     this.openingEvents = [
+      ...initial.combatants.flatMap((combatant, combatantIndex): BattleEvent[] => combatant.trait?.kind === 'startingBlock'
+        ? [{ type: 'TraitTriggered', combatantIndex, kind: 'startingBlock', amount: combatant.trait.amount }]
+        : []),
       { type: 'InitiativeRolled', turnNumber: initial.turnNumber, order: structuredClone(initial.initiative) },
       { type: 'TurnStarted', turnNumber: initial.turnNumber, activeIndex: initial.activeIndex }
     ];
@@ -173,7 +179,8 @@ export class BattleSession {
           energy: combatant.energy, maxEnergy: combatant.maxEnergy, block: combatant.block,
           hand: own ? [...combatant.hand] : null, deckCount: combatant.deck.length, handCount: combatant.hand.length,
           discard: [...combatant.discard], exhaust: [...combatant.exhaust],
-          statuses: structuredClone(combatant.statuses), defended: combatant.defended, defendedLastTurn: combatant.defendedLastTurn
+          statuses: structuredClone(combatant.statuses), defended: combatant.defended, defendedLastTurn: combatant.defendedLastTurn,
+          ...(combatant.traitSpent === undefined ? {} : { traitSpent: combatant.traitSpent })
         };
         return own ? { ...base, hand: [...combatant.hand] } : base;
       })

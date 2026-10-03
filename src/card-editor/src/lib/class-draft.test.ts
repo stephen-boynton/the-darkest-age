@@ -1,7 +1,7 @@
 // Class draft model: field-level errors, never dropped or clamped values, and
 // the conversions between the class form and the canonical classes.json entry.
 import { describe, expect, it } from 'vitest';
-import { canonicalClassToDefinition, classDefinitionToDraft, classDraftToDefinition, emptyClassDraft, validateClassDraft, type ClassDraft } from './class-draft';
+import { canonicalClassToDefinition, classDefinitionToDraft, classDraftToDefinition, draftTraitText, emptyClassDraft, validateClassDraft, type ClassDraft } from './class-draft';
 
 const DECKS = { starter: 'Starter', brute: 'Brute' };
 const complete = (): ClassDraft => ({
@@ -80,5 +80,42 @@ describe('conversions', () => {
 		const draft = classDefinitionToDraft(def);
 		expect(draft.idEdited).toBe(true);
 		expect(classDraftToDefinition(draft)).toEqual(def);
+	});
+});
+
+describe('traits', () => {
+	const bulwark = (): ClassDraft => ({ ...complete(), traitKind: 'startingBlock', traitAmount: '10', traitName: ' Bulwark ' });
+
+	it('starts with no trait, and a traitless draft omits both trait keys', () => {
+		expect([emptyClassDraft().traitKind, emptyClassDraft().traitAmount, emptyClassDraft().traitName]).toEqual(['', '', '']);
+		const def = classDraftToDefinition(complete());
+		expect('trait' in def || 'traitName' in def).toBe(false);
+	});
+
+	it('writes the trait with exactly its kind\'s parameters and a trimmed name', () => {
+		expect(classDraftToDefinition(bulwark())).toMatchObject({ trait: { kind: 'startingBlock', amount: 10 }, traitName: 'Bulwark' });
+		const immune = classDraftToDefinition({ ...complete(), traitKind: 'firstDamageImmunity', traitAmount: '7', traitName: 'Fireproof' });
+		expect(immune.trait).toEqual({ kind: 'firstDamageImmunity' });
+	});
+
+	it('requires a name for a chosen trait and a whole amount of at least 1 for startingBlock', () => {
+		expect(fields(bulwark())).toEqual([]);
+		expect(fields({ ...bulwark(), traitName: ' ' })).toEqual(['traitName']);
+		for (const traitAmount of ['', '0', '-1', '2.5', 'x']) expect(fields({ ...bulwark(), traitAmount })).toEqual(['traitAmount']);
+		expect(fields({ ...complete(), traitKind: 'firstDamageImmunity', traitAmount: '', traitName: 'Fireproof' })).toEqual([]);
+		expect(fields({ ...complete(), traitName: 'stray' }), 'a name with no trait is ignored, not saved').toEqual([]);
+	});
+
+	it('previews the generated rules text as typed', () => {
+		expect(draftTraitText(complete())).toBe('');
+		expect(draftTraitText(bulwark())).toBe('Starts each battle with 10 block.');
+		expect(draftTraitText({ ...bulwark(), traitAmount: '' })).toBe('Starts each battle with ? block.');
+		expect(draftTraitText({ ...complete(), traitKind: 'firstDamageImmunity' })).toBe('Ignores the first damage it takes each battle.');
+	});
+
+	it('round-trips a trait through the draft', () => {
+		const entry = { name: 'Warden', description: 'd', classType: 'player' as const, maxHp: 50, energy: 3, handDraw: 4, initiativeBonus: 0, trait: { kind: 'startingBlock' as const, amount: 10 }, traitName: 'Bulwark', defaultDeck: 'starter' };
+		const def = canonicalClassToDefinition('warden', entry);
+		expect(classDraftToDefinition(classDefinitionToDraft(def))).toEqual(def);
 	});
 });

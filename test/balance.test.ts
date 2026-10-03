@@ -326,3 +326,40 @@ test('a run plays under the rules it is given: the initiative die reaches the po
   const d20 = runBalance(request, { catalog: fixtureCatalog });
   assert.notDeepEqual(d4.matchups[0]!.totals, d20.matchups[0]!.totals);
 });
+
+/** A duelist mirror where one side opens with block and the other ignores its first hit. */
+const traitRun = (seeds = { from: 0, count: 3 }) => {
+  const catalog = createContentCatalog({
+    ...fixtureContent,
+    classes: {
+      ...fixtureContent.classes,
+      bulwark: { ...fixtureContent.classes!.duelist!, name: 'Bulwark', trait: { kind: 'startingBlock', amount: 7 }, traitName: 'Bulwark' },
+      fireproof: { ...fixtureContent.classes!.duelist!, name: 'Fireproof', trait: { kind: 'firstDamageImmunity' }, traitName: 'Fireproof' }
+    }
+  });
+  return runBalance({
+    matchups: [{ name: 'bulwark vs fireproof', seats: [{ team: 0, classId: 'bulwark', aiProfile: 'rules' }, { team: 1, classId: 'fireproof', aiProfile: 'rules' }] }],
+    seeds, turnCap: 40
+  }, { catalog });
+};
+
+test('trait triggers and their amount (block granted, damage negated) are counted per class', () => {
+  const matchup = traitRun().matchups[0]!;
+  const bulwark = matchup.totals.perClass.bulwark!;
+  assert.equal(bulwark.traitTriggers, matchup.games, 'the opening block fires once a game');
+  assert.equal(bulwark.traitAmount, 7 * matchup.games);
+  const fireproof = matchup.totals.perClass.fireproof!;
+  assert.ok(fireproof.traitTriggers > 0 && fireproof.traitTriggers <= matchup.games, 'the immunity fires at most once a game');
+  assert.ok(fireproof.traitAmount >= fireproof.traitTriggers);
+  assert.equal(matchup.perClass.bulwark!.traitAmountPerRound, bulwark.traitAmount / bulwark.seatRounds);
+  assert.equal(matchup.totals.perClass.duelist, undefined);
+});
+
+test('the class table gains trait columns only when some class has a trait that fired', () => {
+  assert.match(balanceSummaryMarkdown(traitRun()), /\| Trait triggers \| Trait amount \/ round \|/);
+  assert.doesNotMatch(balanceSummaryMarkdown(runBalance(duel({ from: 0, count: 2 }), { catalog: fixtureCatalog })), /Trait/);
+});
+
+test('trait totals merge exactly across adjacent seed ranges', () => {
+  assert.deepEqual(mergeBalanceReports([traitRun({ from: 0, count: 2 }), traitRun({ from: 2, count: 2 })]), traitRun({ from: 0, count: 4 }));
+});

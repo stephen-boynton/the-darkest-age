@@ -13,7 +13,7 @@ const DECKS = new Map([
 ]);
 const CLASSES = new Map<string, CanonicalClass>([
   ['hero', { name: 'Hero', description: 'Stands firm.', classType: 'player', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 0, defaultDeck: 'player_starter' }],
-  ['brute', { name: 'Brute', description: 'Hits hard.', classType: 'enemy', maxHp: 60, energy: 2, energyName: 'Rage', handDraw: 3, initiativeBonus: -1, defaultDeck: 'enemy_starter', largeImage: 'ork1.jpg' }],
+  ['brute', { name: 'Brute', description: 'Hits hard.', classType: 'enemy', maxHp: 60, energy: 2, energyName: 'Rage', handDraw: 3, initiativeBonus: -1, trait: { kind: 'startingBlock', amount: 6 }, traitName: 'Thick Hide', defaultDeck: 'enemy_starter', largeImage: 'ork1.jpg' }],
   ['duelist', { name: 'Duelist', description: 'Either side.', classType: 'both', maxHp: 40, energy: 3, handDraw: 4, initiativeBonus: 2, defaultDeck: 'shared_skirmish', largeImage: 'duelist.png' }]
 ]);
 
@@ -149,9 +149,9 @@ test('the gallery edits your own seat by default: every class in file order abov
     seat: 0,
     heading: 'Choose your class',
     classes: [
-      { id: 'hero', name: 'Hero', description: 'Stands firm.', classType: 'player', stats: ['HP 40', 'Energy 3', 'Draw 4', 'Initiative +0'], largeImageUrl: null, placeholder: classPlaceholder({ id: 'hero', name: 'Hero' }), picked: true },
-      { id: 'brute', name: 'Brute', description: 'Hits hard.', classType: 'enemy', stats: ['HP 60', 'Rage 2', 'Draw 3', 'Initiative -1'], largeImageUrl: '/art/portraits/ork1.jpg', placeholder: classPlaceholder({ id: 'brute', name: 'Brute' }), picked: false },
-      { id: 'duelist', name: 'Duelist', description: 'Either side.', classType: 'both', stats: ['HP 40', 'Energy 3', 'Draw 4', 'Initiative +2'], largeImageUrl: '/art/portraits/duelist.png', placeholder: classPlaceholder({ id: 'duelist', name: 'Duelist' }), picked: false }
+      { id: 'hero', name: 'Hero', description: 'Stands firm.', classType: 'player', stats: ['HP 40', 'Energy 3', 'Draw 4', 'Initiative +0'], trait: null, largeImageUrl: null, placeholder: classPlaceholder({ id: 'hero', name: 'Hero' }), picked: true },
+      { id: 'brute', name: 'Brute', description: 'Hits hard.', classType: 'enemy', stats: ['HP 60', 'Rage 2', 'Draw 3', 'Initiative -1'], trait: { name: 'Thick Hide', text: 'Starts each battle with 6 block.' }, largeImageUrl: '/art/portraits/ork1.jpg', placeholder: classPlaceholder({ id: 'brute', name: 'Brute' }), picked: false },
+      { id: 'duelist', name: 'Duelist', description: 'Either side.', classType: 'both', stats: ['HP 40', 'Energy 3', 'Draw 4', 'Initiative +2'], trait: null, largeImageUrl: '/art/portraits/duelist.png', placeholder: classPlaceholder({ id: 'duelist', name: 'Duelist' }), picked: false }
     ],
     deckHeading: 'Deck override (the class default is marked)',
     decks: [

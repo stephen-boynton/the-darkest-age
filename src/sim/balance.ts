@@ -58,6 +58,10 @@ export interface ClassTotals {
   poison: number;
   /** HP loss its seats' own cards cost them; never counted as damage dealt or poison. */
   hpLoss: number;
+  /** Times its seats' trait acted (TraitTriggered). */
+  traitTriggers: number;
+  /** What those triggers were worth: block a startingBlock granted plus damage a firstDamageImmunity negated. */
+  traitAmount: number;
   /** Rounds summed over its seats: the per-round denominator. */
   seatRounds: number;
 }
@@ -108,8 +112,11 @@ export interface MatchupReport {
   /** The share of decisive games won by the team that acted first; null when no game was decisive. */
   firstMoverWinRate: number | null;
   rounds: { mean: number; sd: number };
-  /** Keyed by class id. Damage dealt counts hp lost plus blocked; block absorbed, poison and HP loss are what the class's seats took. */
-  perClass: Record<string, { damagePerRound: number; blockAbsorbedPerRound: number; poisonPerRound: number; hpLossPerRound: number }>;
+  /**
+   * Keyed by class id. Damage dealt counts hp lost plus blocked; block absorbed, poison and HP loss are what the class's seats took;
+   * trait amount is block its trait granted plus damage it negated.
+   */
+  perClass: Record<string, { damagePerRound: number; blockAbsorbedPerRound: number; poisonPerRound: number; hpLossPerRound: number; traitAmountPerRound: number }>;
   /**
    * Keyed by card id. Play rate is plays in that row per draw; the mean turn is the round number of its plays. Played-win
    * rate is correlational only: cards get played more in long games and by the side already ahead.
@@ -295,14 +302,14 @@ function addOutcome(totals: MatchupTotals, outcome: BattleOutcome, cards: Readon
 
 /**
  * Folds one battle's metrics into the totals from its initial state and event stream: damage and block from
- * DamageDealt, draws from the opening hands and CardsDrawn, plays and energy spent from CardPlayed, turns from
+ * DamageDealt, traits from TraitTriggered, draws from the opening hands and CardsDrawn, plays and energy spent from CardPlayed, turns from
  * TurnStarted, discards from HandDiscarded, and synergy outcomes from the slot events.
  */
 function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: number | null, cards: ReadonlyMap<string, CardDefinition>): void {
   const { initial } = record;
   const combatants = initial.combatants;
   const classTotals = (index: number): ClassTotals =>
-    (totals.perClass[combatants[index]!.classId] ??= { damage: 0, blockAbsorbed: 0, poison: 0, hpLoss: 0, seatRounds: 0 });
+    (totals.perClass[combatants[index]!.classId] ??= { damage: 0, blockAbsorbed: 0, poison: 0, hpLoss: 0, traitTriggers: 0, traitAmount: 0, seatRounds: 0 });
   const cardTotals = (cardId: string): CardTotals =>
     (totals.perCard[cardId] ??= { drawn: 0, playedAction: 0, playedSynergy: 0, turnSum: 0, playedGames: 0, playedWins: 0 });
   combatants.forEach((combatant, index) => {
@@ -370,6 +377,10 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
         rolled.push({ totals: die, team: combatants[event.combatantIndex]!.team, success: event.success });
         break;
       }
+      case 'TraitTriggered':
+        classTotals(event.combatantIndex).traitTriggers++;
+        classTotals(event.combatantIndex).traitAmount += event.amount;
+        break;
       case 'ActorDied': alive[event.combatantIndex] = false; break;
       case 'BlockGained': case 'BattleEnded': break;
     }
@@ -432,7 +443,7 @@ function deriveMatchup(name: string, comboScope: ComboScope, totals: MatchupTota
     rounds: { mean, sd: Math.sqrt(variance) },
     perClass: Object.fromEntries(Object.entries(totals.perClass).map(([classId, t]) => [classId, {
       damagePerRound: ratio(t.damage, t.seatRounds), blockAbsorbedPerRound: ratio(t.blockAbsorbed, t.seatRounds), poisonPerRound: ratio(t.poison, t.seatRounds),
-      hpLossPerRound: ratio(t.hpLoss, t.seatRounds)
+      hpLossPerRound: ratio(t.hpLoss, t.seatRounds), traitAmountPerRound: ratio(t.traitAmount, t.seatRounds)
     }])),
     perCard: Object.fromEntries(Object.entries(totals.perCard).map(([cardId, t]) => [cardId, {
       playRate: { action: ratio(t.playedAction, t.drawn), synergy: ratio(t.playedSynergy, t.drawn) },

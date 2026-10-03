@@ -586,6 +586,37 @@ describe('Lose HP (chance cards ticket 17)', () => {
 	})
 })
 
+describe('Disarm', () => {
+	const disarm: CanonicalCard = {
+		id: 'disarm',
+		name: 'Disarm',
+		colour: 'blue',
+		actionCost: 1,
+		synergyCost: 1,
+		action: [{ kind: 'disarm', duration: 1 }],
+	}
+
+	it('loads as a disarm effect with only a duration and saves back unchanged', () => {
+		const draft = canonicalCardToDraft(disarm)
+		expect(draft.action.effects[0]).toEqual({ kind: 'effect', effectType: 'disarm', params: { duration: 1 } })
+		expect(validateDraft(draft)).toEqual([])
+		expect(draftToCanonicalCard(draft).card).toEqual(disarm)
+	})
+
+	it('needs a duration of at least 1', () => {
+		const draft = canonicalCardToDraft(disarm)
+		effectAt(draft, 0).params.duration = 0
+		expect(validateDraft(draft)).toContainEqual({ field: 'action.effects[0].params.duration', message: "'duration' must be positive" })
+	})
+
+	it('can be a Synergy fallback or combo effect', () => {
+		const draft = gatedDraft()
+		draft.synergy = { ...draft.synergy, effectType: 'disarm', params: { duration: 2 }, comboEffectType: 'disarm', comboParams: { duration: 1 } }
+		expect(validateDraft(draft)).toEqual([])
+		expect(draftToCanonicalCard(draft).card?.synergy).toMatchObject({ fallback: [{ kind: 'disarm', duration: 2 }], effect: { kind: 'disarm', duration: 1 } })
+	})
+})
+
 describe('Roll items (chance cards ticket 17)', () => {
 	const recklessBlow: CanonicalCard = {
 		id: 'reckless_blow',

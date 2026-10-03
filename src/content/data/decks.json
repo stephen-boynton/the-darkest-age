@@ -11,20 +11,21 @@
 			"defend",
 			"bulwark",
 			"shield_the_fallen",
-			"shield_the_fallen"
+			"shield_the_fallen",
+			"distract",
+			"disarm",
+			"disarm"
 		]
 	},
 	"pyrotechnik": {
 		"name": "Pyrotechnik",
 		"description": "Firestarter!",
 		"cards": [
-			"attack",
-			"attack",
-			"attack",
 			"defend",
 			"defend",
 			"defend",
 			"fireball",
+			"aflame",
 			"aflame",
 			"aflame"
 		]
@@ -38,11 +39,8 @@
 			"attack",
 			"attack",
 			"attack",
-			"defend",
-			"defend",
-			"defend",
-			"defend",
-			"defend"
+			"envenom",
+			"wild_swing"
 		]
 	},
 	"baby_spider": {
@@ -62,21 +60,6 @@
 			"defend",
 			"defend",
 			"defend"
-		]
-	},
-	"warden_chance": {
-		"name": "Warden (Chance)",
-		"description": "A protector who trusts the dice.",
-		"cards": [
-			"wild_swing",
-			"wild_swing",
-			"reckless_blow",
-			"gambit_guard",
-			"gambit_guard",
-			"defend",
-			"bulwark",
-			"shield_the_fallen",
-			"shield_the_fallen"
 		]
 	}
 }

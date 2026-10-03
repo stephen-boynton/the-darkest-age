@@ -1,0 +1,72 @@
+version: "1.0"
+domains:
+  - id: rules
+    name: Rules Engine
+    purpose: "Core battle mechanics: state types, resolution, valid actions,
+      initiative, statuses, traits, AI policy"
+    pattern: src/rules/**
+    allowedDeps: []
+  - id: content
+    name: Content & Catalog
+    purpose: Card/deck/class/art definitions, raw data, catalog validation and loading
+    pattern: src/content/**
+    allowedDeps:
+      - rules
+  - id: net
+    name: Network Protocol
+    purpose: Shared client-server message types and parsers
+    pattern: src/net/**
+    allowedDeps:
+      - rules
+  - id: session
+    name: Battle Session
+    purpose: BattleSession orchestrates a single battle, replay support
+    pattern: src/session/**
+    allowedDeps:
+      - rules
+      - content
+  - id: server
+    name: Server
+    purpose: HTTP/WebSocket server, room runtime, player sessions, bootstrap, health
+    pattern: src/server/**
+    allowedDeps:
+      - rules
+      - content
+      - net
+      - session
+  - id: client
+    name: Client
+    purpose: "Browser UI: battle screen, lobby flow, connection, view models, Konva
+      rendering"
+    pattern: src/client/**
+    allowedDeps:
+      - rules
+      - content
+      - net
+      - session
+  - id: sim
+    name: Simulation & Balance
+    purpose: Headless battle simulation for balance analysis and reporting
+    pattern: src/sim/**
+    allowedDeps:
+      - rules
+      - content
+      - session
+  - id: cli
+    name: CLI Tools
+    purpose: Command-line balance runner and worker scripts
+    pattern: src/cli/**
+    allowedDeps:
+      - rules
+      - content
+      - session
+      - sim
+  - id: card_editor
+    name: Card Editor
+    purpose: "Card/deck/class editor library: types, drafts, canonical stores,
+      serialisation, API"
+    pattern: src/card-editor/**
+    allowedDeps:
+      - rules
+      - content
+overrides: []

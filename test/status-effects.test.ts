@@ -276,3 +276,27 @@ test('onTurnEnd status hooks run for the outgoing combatant only', () => {
   assert.equal(result.state.combatants[0]!.hp, 19, 'the outgoing combatant runs its turn-end hooks');
   assert.equal(result.state.combatants[1]!.hp, 20, 'the incoming combatant does not');
 });
+
+// --- Disarm ---
+
+test('disarm lands on the targeted enemy and stacks by the longer duration', () => {
+  const local = new Map(cards);
+  local.set(...card('disarm', { action: [{ kind: 'disarm', duration: 1 }] }));
+  local.set(...card('long_disarm', { action: [{ kind: 'disarm', duration: 2 }] }));
+  let s = state({ combatants: [combatant('a', 0, { hand: ['long_disarm', 'disarm'] }), combatant('b', 1)] });
+  s = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, local).state;
+  s = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }, local).state;
+  assert.equal(s.combatants[0]!.statuses.disarm, undefined, 'the source is not disarmed');
+  assert.deepEqual(s.combatants[1]!.statuses.disarm, { amount: 0, duration: 2 });
+});
+
+test('a 1-turn disarm lasts through the victim next turn and is gone at its end', () => {
+  const s = state({ combatants: [combatant('a', 0, { hand: ['defend'] }), combatant('b', 1, { statuses: { disarm: { amount: 0, duration: 1 } } })] });
+  const victimTurn = resolve(resolve(resolve(s, { kind: 'END_TURN' }, cards).state, null, cards).state, null, cards).state;
+  assert.equal(victimTurn.activeIndex, 1);
+  assert.equal(victimTurn.phase, 'MAIN');
+  assert.deepEqual(victimTurn.combatants[1]!.statuses.disarm, { amount: 0, duration: 1 }, 'still disarmed during their turn');
+  const after = resolve(victimTurn, { kind: 'END_TURN' }, cards).state;
+  const next = resolve(after, null, cards).state;
+  assert.equal(next.combatants[1]!.statuses.disarm, undefined, 'disarm counts down at the victim turn end');
+});

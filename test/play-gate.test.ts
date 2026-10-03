@@ -12,6 +12,7 @@ const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition
 
 const cards = new Map([
   card('attack', { action: [{ kind: 'damage', amount: 6 }] }),
+  card('guard', { action: [{ kind: 'defend', amount: 5 }] }),
   card('ember', { synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
   card('pricey', { synergyCost: 3, synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
 ]);
@@ -68,4 +69,21 @@ test('an unaffordable blocked pairing reports insufficient_resource before combo
 test('an unknown card is row_unavailable at the gate', () => {
   const s = state([combatant('a', 0), combatant('b', 1)]);
   assert.equal(playGate(s, s.combatants[0]!, undefined, 'action', 'team'), 'row_unavailable');
+});
+
+test('a disarmed actor reports disarmed for damage cards on every surface, on both rows', () => {
+  const disarmed = { disarm: { amount: 0, duration: 1 } };
+  const s = state([combatant('a', 0, { hand: ['attack', 'ember'], statuses: disarmed }), combatant('b', 1)]);
+  assert.deepEqual(allSurfaces(s, 0, 'action'), { gate: 'disarmed', valid: 'disarmed', session: 'disarmed' });
+  assert.deepEqual(allSurfaces(s, 1, 'synergy'), { gate: 'disarmed', valid: 'disarmed', session: 'disarmed' });
+});
+
+test('a disarmed actor can still play cards that deal no damage', () => {
+  const s = state([combatant('a', 0, { hand: ['guard'], statuses: { disarm: { amount: 0, duration: 1 } } }), combatant('b', 1)]);
+  assert.deepEqual(allSurfaces(s, 0, 'action'), { gate: undefined, valid: undefined, session: undefined });
+});
+
+test('disarmed is reported before insufficient_resource', () => {
+  const s = state([combatant('a', 0, { hand: ['pricey'], energy: 0, statuses: { disarm: { amount: 0, duration: 1 } } }), combatant('b', 1)]);
+  assert.equal(allSurfaces(s, 0, 'synergy').gate, 'disarmed');
 });

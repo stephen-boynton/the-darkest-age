@@ -19,6 +19,7 @@ export const SUPPORTED_EFFECT_KINDS = [
 	'defendOther',
 	'damageAll',
 	'loseHp',
+	'disarm',
 	'roll',
 ] as const;
 
@@ -34,6 +35,7 @@ export type CanonicalEffect =
 	| { kind: 'defendOther'; amount: number }
 	| { kind: 'damageAll'; amount: number }
 	| { kind: 'loseHp'; amount: number }
+	| { kind: 'disarm'; duration: number }
 	| CanonicalRoll;
 
 /** A Roll: one die roll; `success` fires on a face ≥ `hitsOn`, else `failure` (or nothing when absent). Only in an action list. */
@@ -221,6 +223,12 @@ function validateCanonicalEffect(effect: unknown, path: string, placement: Effec
 	if (kind === 'roll') return validateCanonicalRoll(effect, path, placement);
 	if (kind === 'loseHp' && placement === 'synergy') {
 		return [`${path} is loseHp; Roll / Lose HP can't be a Synergy effect — move it to an Action card`];
+	}
+	if (kind === 'disarm') {
+		if (Object.hasOwn(effect, 'amount')) errors.push(`${path} is disarm, which takes only a duration; remove its amount`);
+		const duration = effect.duration;
+		if (typeof duration !== 'number' || !Number.isInteger(duration) || duration < 1) errors.push(`${path}.duration must be an integer of at least 1 for disarm`);
+		return errors;
 	}
 	const amount = effect.amount;
 	if (typeof amount !== 'number' || !Number.isInteger(amount)) {

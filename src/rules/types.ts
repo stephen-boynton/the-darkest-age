@@ -1,5 +1,9 @@
 import type { AiProfile } from './ai-profiles.js';
 import type { DieSides } from './roll.js';
+import type { CardTag } from './tags.js';
+import type { Trait, TraitKind } from './traits.js';
+
+export type { Trait, TraitKind } from './traits.js';
 
 export type Mode = 'pve' | 'coop' | 'pvp';
 export type Phase = 'TURN_START' | 'MAIN' | 'TURN_END' | 'BATTLE_OVER';
@@ -15,6 +19,8 @@ export interface CardDefinition {
   synergyCost: number;
   /** When true, playing the card sends it to the exhaust pile instead of discard. */
   exhaust?: boolean;
+  /** Authored tags; derived tags such as `damage` come from the effects and are never authored (tags.ts). */
+  tags?: CardTag[];
   action?: Effect[];
   synergy?: SynergyDefinition;
   /** Authored art family/tier (see src/content/art.ts, ADR 0002); absent falls back to the card back. */
@@ -28,6 +34,8 @@ export type Effect =
   | { kind: 'draw'; amount: number }
   | { kind: 'poison'; amount: number; duration: number }
   | { kind: 'strength' | 'frail'; amount: number; duration: number }
+  /** Disarms one enemy for its next `duration` turns: it can't play damage-tagged cards (tags.ts). */
+  | { kind: 'disarm'; duration: number }
   | { kind: 'shieldTeam'; amount: number }
   /** Grants block, scaled by the source's statuses, to one chosen living ally other than the source. */
   | { kind: 'defendOther'; amount: number }
@@ -72,6 +80,10 @@ export interface Combatant {
   handDraw: number;
   /** Added to this combatant's d20 when initiative is rolled each round (initiative.ts). */
   initiativeBonus: number;
+  /** Its class's trait (traits.ts), fixed for the battle; absent means none. */
+  trait?: Trait;
+  /** Whether a one-shot trait has fired this battle; present exactly when `trait` is. */
+  traitSpent?: boolean;
   deck: string[]; hand: string[]; discard: string[]; exhaust: string[];
   statuses: Record<string, Status>;
   /** Whether the combatant applied a defend effect during their current own turn (shieldTeam and defendOther do not count). */
@@ -95,7 +107,7 @@ export interface BattleState {
   initiative: InitiativeEntry[];
 }
 export type Intent = { kind: 'PLAY_CARD'; cardIndex: number; row: CardRow; targetIndex?: number } | { kind: 'END_TURN' };
-export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target' | 'condition_unmet' | 'combo_blocked';
+export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target' | 'condition_unmet' | 'combo_blocked' | 'disarmed';
 
 /**
  * Rules configuration; absent fields fall back to their defaults (comboScope: 'team', initiativeDie: 20, the built-in
@@ -132,11 +144,13 @@ export type BattleEvent =
   | { type: 'ComboFired'; ownerIndex: number; cardId: string; pairedIndex: number; pairedCardId: string }
   /** A Roll: the face `value` rolled on a die of `sides` against the Hit number, and whether it hit. Public. */
   | { type: 'DieRolled'; combatantIndex: number; cardId: string; sides: number; hitsOn: number; value: number; success: boolean }
+  /** A trait acting: `amount` is the block a startingBlock granted or the damage a firstDamageImmunity negated. Public. */
+  | { type: 'TraitTriggered'; combatantIndex: number; kind: TraitKind; amount: number }
   | { type: 'ActorDied'; combatantIndex: number }
   | { type: 'BattleEnded'; /** The sole surviving team, or -1 when all teams were eliminated simultaneously. */ winnerTeam: number };
 
 /** A combatant flattened from its seat, class, and chosen deck: everything rules need to build it. */
-export interface CombatantSpec { id: string; name: string; team: number; controller: Controller; classId: string; aiProfile?: string; maxHp: number; energy: number; handDraw: number; initiativeBonus: number; deck: string; }
+export interface CombatantSpec { id: string; name: string; team: number; controller: Controller; classId: string; aiProfile?: string; maxHp: number; energy: number; handDraw: number; initiativeBonus: number; trait?: Trait; deck: string; }
 
 /** The named AI profiles: a closed set, defined as data in ai-profiles.ts. */
 export type AiProfileId = 'rules' | 'planner';

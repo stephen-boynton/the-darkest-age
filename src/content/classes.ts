@@ -1,6 +1,7 @@
 // Class content helpers shared by the server, the client, and the card editor.
 // Pure: no JSON imports and no DOM, so every surface can bundle it.
-import type { CombatantSpec, Controller } from '../rules/types.js';
+import { isTraitKind } from '../rules/traits.js';
+import type { CombatantSpec, Controller, Trait } from '../rules/types.js';
 import { isPortraitFilename } from './art.js';
 
 /** Muted tints a class placeholder is drawn in; a class's id picks one. */
@@ -55,6 +56,10 @@ export interface CanonicalClass {
   readonly handDraw: number;
   /** Added to the combatant's d20 when initiative is rolled each round. */
   readonly initiativeBonus: number;
+  /** The class's passive, fixed for the battle; absent means none. */
+  readonly trait?: Trait;
+  /** The trait's authored player-facing name; present exactly when `trait` is. Its rules text is generated (`describeTrait`). */
+  readonly traitName?: string;
   readonly defaultDeck: string;
   readonly smallImage?: string;
   readonly largeImage?: string;
@@ -66,7 +71,7 @@ export function energyNameOf(klass: Pick<CanonicalClass, 'energyName'>): string 
 }
 
 const CLASS_FIELDS: ReadonlySet<string> = new Set([
-  'name', 'description', 'classType', 'maxHp', 'energy', 'energyName', 'handDraw', 'initiativeBonus', 'defaultDeck', 'smallImage', 'largeImage'
+  'name', 'description', 'classType', 'maxHp', 'energy', 'energyName', 'handDraw', 'initiativeBonus', 'trait', 'traitName', 'defaultDeck', 'smallImage', 'largeImage'
 ]);
 
 /**
@@ -89,6 +94,9 @@ export function validateClass(classId: string, raw: unknown, decks: { has(deckId
   }
   if (!Number.isInteger(entry.initiativeBonus)) fail(`has an invalid initiativeBonus (an integer): ${String(entry.initiativeBonus)}`);
   if (entry.energyName !== undefined && (typeof entry.energyName !== 'string' || entry.energyName.trim() === '')) fail('has an empty energyName');
+  const trait = entry.trait === undefined ? undefined : validateTrait(entry.trait, fail);
+  if (trait !== undefined && (typeof entry.traitName !== 'string' || entry.traitName.trim() === '')) fail('has a trait but is missing traitName');
+  if (trait === undefined && entry.traitName !== undefined) fail('has a traitName without a trait');
   for (const field of ['smallImage', 'largeImage'] as const) {
     if (entry[field] !== undefined && !isSafeImageFilename(entry[field])) fail(`has an unsafe ${field} (a .jpg, .jpeg or .png filename in src/art/portraits/, with no separators, '..' or ':'): ${String(entry[field])}`);
   }
@@ -102,10 +110,32 @@ export function validateClass(classId: string, raw: unknown, decks: { has(deckId
     ...(entry.energyName !== undefined ? { energyName: entry.energyName as string } : {}),
     handDraw: entry.handDraw as number,
     initiativeBonus: entry.initiativeBonus as number,
+    ...(trait !== undefined ? { trait, traitName: entry.traitName as string } : {}),
     defaultDeck: entry.defaultDeck as string,
     ...(entry.smallImage !== undefined ? { smallImage: entry.smallImage as string } : {}),
     ...(entry.largeImage !== undefined ? { largeImage: entry.largeImage as string } : {})
   };
+}
+
+/** Validates a class's raw `trait`: a known kind and exactly that kind's parameters. */
+function validateTrait(raw: unknown, fail: (problem: string) => never): Trait {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return fail('has a trait that is not an object');
+  const entry = raw as Record<string, unknown>;
+  if (!isTraitKind(entry.kind)) return fail(`has an unknown trait kind: ${String(entry.kind)}`);
+  const allowed = entry.kind === 'startingBlock' ? ['kind', 'amount'] : ['kind'];
+  const extra = Object.keys(entry).find(key => !allowed.includes(key));
+  if (extra !== undefined) fail(`has a trait with an unexpected field: ${extra}`);
+  if (entry.kind === 'firstDamageImmunity') return { kind: 'firstDamageImmunity' };
+  if (!Number.isInteger(entry.amount) || (entry.amount as number) < 1) fail(`has an invalid trait amount (an integer of at least 1): ${String(entry.amount)}`);
+  return { kind: 'startingBlock', amount: entry.amount as number };
+}
+
+/** A trait's rules text, generated from its kind and parameters so it can never drift from what the trait does. */
+export function describeTrait(trait: Trait): string {
+  switch (trait.kind) {
+    case 'startingBlock': return `Starts each battle with ${trait.amount} block.`;
+    case 'firstDamageImmunity': return 'Ignores the first damage it takes each battle.';
+  }
 }
 
 /** Filename safety only: a portrait filename (src/content/art.ts); whether the file exists is not checked here. */
@@ -122,12 +152,14 @@ export interface CombatantSeat { id: string; name: string; team: number; control
 /**
  * Flattens a seat, the class it plays as, and its chosen deck (the class's
  * default deck unless overridden) into the flat spec rules consume, copying
- * the seat's AI profile through. Stats, the initiative bonus included, arrive flat, so rules never read the class.
+ * the seat's AI profile through. Stats, the initiative bonus and trait included, arrive flat, so rules never read
+ * the class; the trait's name is presentation and stays behind.
  */
 export function combatantSpecFor(seat: CombatantSeat, classId: string, klass: CanonicalClass, deckId: string = klass.defaultDeck): CombatantSpec {
   return {
     id: seat.id, name: seat.name, team: seat.team, controller: seat.controller,
     classId, ...(seat.aiProfile === undefined ? {} : { aiProfile: seat.aiProfile }),
-    maxHp: klass.maxHp, energy: klass.energy, handDraw: klass.handDraw, initiativeBonus: klass.initiativeBonus, deck: deckId
+    maxHp: klass.maxHp, energy: klass.energy, handDraw: klass.handDraw, initiativeBonus: klass.initiativeBonus,
+    ...(klass.trait === undefined ? {} : { trait: klass.trait }), deck: deckId
   };
 }

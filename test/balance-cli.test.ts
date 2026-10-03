@@ -5,7 +5,7 @@ import { runBalanceInWorkers } from '../src/cli/balance-runner.js';
 import { loadContentCatalog } from '../src/content/catalog.js';
 
 test('the four presets exist, each under both the rules and planner profiles', () => {
-  assert.deepEqual(Object.keys(BALANCE_PRESETS).sort(), ['chance-warden', 'coop-queen-and-spiders', 'pve-warden-vs-queen', 'pvp-warden-mirror']);
+  assert.deepEqual(Object.keys(BALANCE_PRESETS).sort(), ['chance-warden', 'coop-queen-and-spiders', 'disarm-warden', 'pve-warden-vs-queen', 'pvp-warden-mirror']);
   for (const [name, preset] of Object.entries(BALANCE_PRESETS)) {
     const profiles = preset.matchups.map(matchup => [...new Set(matchup.seats.map(seat => seat.aiProfile))]);
     assert.deepEqual(profiles, [['rules'], ['planner']], `${name} runs once per profile`);

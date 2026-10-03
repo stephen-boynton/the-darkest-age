@@ -68,15 +68,17 @@ function rollsTable(matchup: MatchupReport): string[] {
   ];
 }
 
-/** The per-class table; the HP loss column shows only when some class took HP loss. */
+/** The per-class table; the HP loss and trait columns show only when some class took HP loss or had a trait fire. */
 function classTable(matchup: MatchupReport): string[] {
   const hpLoss = Object.values(matchup.totals.perClass).some(totals => totals.hpLoss > 0);
+  const traits = Object.values(matchup.totals.perClass).some(totals => totals.traitTriggers > 0);
   const lines = [
-    `| Class | Damage dealt / round | Block absorbed / round | Poison taken / round |${hpLoss ? ' HP loss taken / round |' : ''}`,
-    `| --- | --- | --- | --- |${hpLoss ? ' --- |' : ''}`
+    `| Class | Damage dealt / round | Block absorbed / round | Poison taken / round |${hpLoss ? ' HP loss taken / round |' : ''}${traits ? ' Trait triggers | Trait amount / round |' : ''}`,
+    `| --- | --- | --- | --- |${hpLoss ? ' --- |' : ''}${traits ? ' --- | --- |' : ''}`
   ];
   for (const [classId, perClass] of Object.entries(matchup.perClass)) {
-    lines.push(`| ${classId} | ${fixed(perClass.damagePerRound)} | ${fixed(perClass.blockAbsorbedPerRound)} | ${fixed(perClass.poisonPerRound)} |${hpLoss ? ` ${fixed(perClass.hpLossPerRound)} |` : ''}`);
+    const totals = matchup.totals.perClass[classId]!;
+    lines.push(`| ${classId} | ${fixed(perClass.damagePerRound)} | ${fixed(perClass.blockAbsorbedPerRound)} | ${fixed(perClass.poisonPerRound)} |${hpLoss ? ` ${fixed(perClass.hpLossPerRound)} |` : ''}${traits ? ` ${totals.traitTriggers} | ${fixed(perClass.traitAmountPerRound)} |` : ''}`);
   }
   return lines;
 }

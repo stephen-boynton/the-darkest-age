@@ -10,3 +10,5 @@ export * from './valid-actions.js';
 export * from './ai-profiles.js';
 export * from './enemy-policy.js';
 export * from './battle.js';
+export * from './tags.js';
+export { TRAIT_KINDS, isTraitKind } from './traits.js';

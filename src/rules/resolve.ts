@@ -3,6 +3,8 @@ import { battleDecided, checkBattleCompletion, die } from './defeat.js';
 import { applyInitiative } from './initiative.js';
 import { nextRandom, shuffle } from './rng.js';
 import { rollFace } from './roll.js';
+import { hasTag } from './tags.js';
+import { negateDamageByTrait } from './traits.js';
 import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, runStatusHooks, type StatusBehaviours } from './statuses.js';
 import { defaultComboScope } from './types.js';
 import type { BattleEvent, BattleState, CardDefinition, CardRow, Combatant, ComboScope, Effect, Intent, RejectReason, RollEffect, RollOutcome, RulesConfig, StagingCondition, SynergySlot } from './types.js';
@@ -84,6 +86,7 @@ export function rowAvailable(card: CardDefinition, row: 'action' | 'synergy'): b
  */
 export function playGate(state: BattleState, actor: Combatant, card: CardDefinition | undefined, row: CardRow, scope: ComboScope): RejectReason | undefined {
   if (!card || !rowAvailable(card, row)) return 'row_unavailable';
+  if (actor.statuses.disarm && hasTag(card, 'damage')) return 'disarmed';
   if (actor.energy < rowCost(card, row)) return 'insufficient_resource';
   if (row === 'synergy' && !(card.synergy!.conditions ?? []).every(condition => conditionHolds(actor, condition))) return 'condition_unmet';
   if (row === 'synergy' && pairingBlocked(state, actor, card, scope)) return 'combo_blocked';
@@ -242,6 +245,7 @@ type TurnStep = (turn: TurnChange) => void;
 /** Turn end, for the combatant whose turn is ending. */
 const TURN_END: readonly CombatantStep[] = [
   ({ state, events, behaviours }, combatant) => runStatusHooks(state, combatant, 'onTurnEnd', events, behaviours),
+  ({ behaviours }, combatant) => countDownStatuses(combatant, 'turnEnd', behaviours),
   ({ state, events }, combatant) => discardHand(state, combatant, events)
 ];
 
@@ -258,7 +262,7 @@ const TURN_START: readonly CombatantStep[] = [
   // Defend tracking: whether they defended during the turn just gone, for didNotDefendLastTurn.
   (_turn, combatant) => { combatant.defendedLastTurn = combatant.defended; combatant.defended = false; },
   ({ state, events, behaviours }, combatant) => runStatusHooks(state, combatant, 'onTurnStart', events, behaviours),
-  (_turn, combatant) => countDownStatuses(combatant),
+  ({ behaviours }, combatant) => countDownStatuses(combatant, 'turnStart', behaviours),
   ({ state, events }, combatant) => drawCards(state, combatant, combatant.handDraw, events)
 ];
 
@@ -343,7 +347,7 @@ function isLivingOtherAlly(state: BattleState, actor: Combatant, targetIndex: nu
  */
 export function aimOf(effects: readonly Effect[]): 'enemy' | 'ally' | undefined {
   const all = effects.flatMap(effect => effect.kind === 'roll' ? [...effect.success, ...(effect.failure ?? [])] : [effect]);
-  if (all.some(effect => effect.kind === 'damage' || effect.kind === 'poison')) return 'enemy';
+  if (all.some(effect => effect.kind === 'damage' || effect.kind === 'poison' || effect.kind === 'disarm')) return 'enemy';
   if (all.some(effect => effect.kind === 'defendOther')) return 'ally';
   return undefined;
 }
@@ -377,6 +381,7 @@ function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: n
 
 /** Applies damage through the target's block first; emits the hp loss and blocked amounts. */
 function dealDamage(state: BattleState, source: Combatant, target: Combatant, amount: number, events: BattleEvent[]): void {
+  if (negateDamageByTrait(state, target, amount, events)) return;
   const blocked = Math.min(Math.max(target.block, 0), Math.max(amount, 0));
   const hpLoss = Math.max(amount, 0) - blocked;
   target.block -= blocked;
@@ -395,7 +400,7 @@ function loseHp(state: BattleState, source: Combatant, amount: number, events: B
 }
 
 /** Stacks a status onto a combatant, clamping the total amount at ±99. */
-function applyStatus(target: Combatant, kind: 'poison' | 'strength' | 'frail', amount: number, duration: number): void {
+function applyStatus(target: Combatant, kind: 'poison' | 'strength' | 'frail' | 'disarm', amount: number, duration: number): void {
   const existing = target.statuses[kind];
   const total = Math.max(-99, Math.min(99, (existing?.amount ?? 0) + amount));
   target.statuses[kind] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration) };
@@ -471,6 +476,11 @@ function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targe
       const target = effect.kind === 'poison' ? resolveEnemyTarget(state, actor, targetIndex) : actor;
       if (!target) break;
       applyStatus(target, effect.kind, effect.amount, effect.duration);
+      break;
+    }
+    case 'disarm': {
+      const target = resolveEnemyTarget(state, actor, targetIndex);
+      if (target) applyStatus(target, 'disarm', 0, effect.duration);
       break;
     }
     case 'shieldTeam':

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { ContentCatalogCache, loadContentCatalog, resetContentCatalogForTests, validateContent, type RawContent, type RawEffect } from '../src/content/catalog.js';
 import { cards as tsCards } from '../src/content/data/cards.js';
-import { combatantSpecFor } from '../src/content/classes.js';
+import { combatantSpecFor, describeTrait } from '../src/content/classes.js';
 import { retiredDeckTypeError } from '../src/content/decks.js';
 import type { BattleEvent, BattleState } from '../src/rules/index.js';
 import { referencedArtFilenames, validateArtPackaging } from '../src/server/art-serving.js';
@@ -289,6 +289,35 @@ test('HP loss in a synergy combo effect or fallback fails, pointing at the actio
   assert.throws(() => validateContent(withSynergyCard({ fallback: [{ kind: 'loseHp', amount: 2 }], effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), /fireball.*loseHp.*only.*action/i);
 });
 
+test('disarm with a duration of at least 1 is valid in an action, a combo effect and a fallback', () => {
+  const content = validContent();
+  content.cards[0]!.action = [{ kind: 'disarm', duration: 1 }];
+  assert.deepEqual(validateContent(content).cards[0]!.action, [{ kind: 'disarm', duration: 1 }]);
+  validateContent(withSynergyCard({ fallback: [{ kind: 'disarm', duration: 2 }], effect: { kind: 'disarm', duration: 1 }, expiresAfterTurn: 1 }));
+});
+
+test('disarm with an amount, or a duration that is not an integer of at least 1, fails naming the card', () => {
+  for (const effect of [{ kind: 'disarm' }, { kind: 'disarm', duration: 0 }, { kind: 'disarm', duration: 1.5 }, { kind: 'disarm', duration: 1, amount: 2 }]) {
+    const content = validContent();
+    content.cards[0]!.action = [effect];
+    assert.throws(() => validateContent(content), /attack.*disarm/i, JSON.stringify(effect));
+  }
+});
+
+test('an authored damage tag fails: it is derived from the effects', () => {
+  const content = validContent();
+  content.cards[0]!.tags = ['damage'];
+  assert.throws(() => validateContent(content), /attack.*damage.*derived/i);
+});
+
+test('an unknown tag, or tags that are not a list, fail naming the card', () => {
+  for (const tags of [['fire'], 'damage', [3]]) {
+    const content = validContent();
+    content.cards[0]!.tags = tags;
+    assert.throws(() => validateContent(content), /attack.*tag/i, JSON.stringify(tags));
+  }
+});
+
 const roll = (fields: Record<string, unknown> = {}) => ({ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], ...fields });
 /** Content whose first card (attack) has `action` as its action list. */
 const withAction = (action: unknown[]): RawContent => {
@@ -488,6 +517,45 @@ test('an energy name, when present, must be non-empty', () => {
   assert.throws(() => validateContent(content), /Class hero .*energyName/);
 });
 
+test('a trait is kept with its name and flattens into the combatant spec; its name stays content-only', () => {
+  const content = validContent();
+  Object.assign(heroOf(content), { trait: { kind: 'startingBlock', amount: 10 }, traitName: 'Bulwark' });
+  const catalog = validateContent(content);
+  const hero = catalog.classes.get('hero')!;
+  assert.deepEqual([hero.trait, hero.traitName], [{ kind: 'startingBlock', amount: 10 }, 'Bulwark']);
+  const spec = combatantSpecFor(catalog.modeSpecs.pve[0]!, 'hero', hero);
+  assert.deepEqual(spec.trait, { kind: 'startingBlock', amount: 10 });
+  assert.equal('traitName' in spec, false);
+  assert.equal('trait' in combatantSpecFor(catalog.modeSpecs.pve[0]!, 'hero', validateContent(validContent()).classes.get('hero')!), false);
+  const immune = validContent();
+  Object.assign(heroOf(immune), { trait: { kind: 'firstDamageImmunity' }, traitName: 'Fireproof' });
+  assert.deepEqual(validateContent(immune).classes.get('hero')!.trait, { kind: 'firstDamageImmunity' });
+});
+
+test('an invalid trait or trait name fails', () => {
+  const cases: Array<[Record<string, unknown>, RegExp]> = [
+    [{ trait: { kind: 'regenerate' }, traitName: 'X' }, /trait kind/],
+    [{ trait: 'startingBlock', traitName: 'X' }, /trait/],
+    [{ trait: { kind: 'startingBlock' }, traitName: 'X' }, /trait amount/],
+    [{ trait: { kind: 'startingBlock', amount: 0 }, traitName: 'X' }, /trait amount/],
+    [{ trait: { kind: 'startingBlock', amount: 2.5 }, traitName: 'X' }, /trait amount/],
+    [{ trait: { kind: 'firstDamageImmunity', amount: 3 }, traitName: 'X' }, /trait .*unexpected field: amount/],
+    [{ trait: { kind: 'firstDamageImmunity' } }, /traitName/],
+    [{ trait: { kind: 'firstDamageImmunity' }, traitName: ' ' }, /traitName/],
+    [{ traitName: 'Orphan' }, /traitName without a trait/]
+  ];
+  for (const [fields, pattern] of cases) {
+    const content = validContent();
+    Object.assign(heroOf(content), fields);
+    assert.throws(() => validateContent(content), new RegExp(`Class hero .*${pattern.source}`), JSON.stringify(fields));
+  }
+});
+
+test('trait rules text is generated from its kind and parameters', () => {
+  assert.equal(describeTrait({ kind: 'startingBlock', amount: 10 }), 'Starts each battle with 10 block.');
+  assert.equal(describeTrait({ kind: 'firstDamageImmunity' }), 'Ignores the first damage it takes each battle.');
+});
+
 test('class image filenames must be filename-safe portrait images', () => {
   for (const field of ['smallImage', 'largeImage']) {
     for (const value of ['', 'art/hero.png', 'a\\b.png', '..hero.png', 'c:hero.png', 'hero.gif', '.jpg', ' hero.jpg', 3]) {
@@ -590,6 +658,7 @@ test('rules structures carry the multi-combatant contract', () => {
       case 'SynergyFizzled': return event.cardId;
       case 'ComboFired': return event.cardId;
       case 'DieRolled': return `d${event.sides} ${event.value}`;
+      case 'TraitTriggered': return `${event.kind} ${event.amount}`;
       case 'ActorDied': return `died ${event.combatantIndex}`;
       case 'BattleEnded': return `team ${event.winnerTeam}`;
     }

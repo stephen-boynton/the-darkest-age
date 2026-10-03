@@ -83,13 +83,13 @@ function widthCapped(layer: readonly PlanNode[], plays: readonly Intent[][], bud
 
 /**
  * Identifies a mid-turn position for merging: the actor's hand (as a multiset), energy and the synergy
- * slots, and every combatant's life, hp, block, expiring block and statuses.
+ * slots, and every combatant's life, hp, block, expiring block, statuses and whether its trait is spent.
  */
 function positionKey(state: BattleState): string {
   const actor = state.combatants[state.activeIndex]!;
   return JSON.stringify([
     [...actor.hand].sort(), actor.energy, state.synergySlots,
-    state.combatants.map(c => [c.alive, c.hp, c.block, c.expiringBlock, c.statuses])
+    state.combatants.map(c => [c.alive, c.hp, c.block, c.expiringBlock, c.statuses, c.traitSpent ?? false])
   ]);
 }
 

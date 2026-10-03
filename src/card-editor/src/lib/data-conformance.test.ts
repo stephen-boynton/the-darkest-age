@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { validateClass } from '../../../content/classes.js';
 import { validateCanonicalCard } from './canonical-card';
+import { canonicalClassToDefinition, classDefinitionToDraft, classDraftToDefinition, validateClassDraft } from './class-draft';
 
 // The canonical card catalog shipped in src/content/data/cards.json is the
 // single source the editor reads and writes (ticket 01). Every entry must
@@ -51,6 +53,22 @@ describe('canonical deck catalog has the required shape', () => {
 			for (const cardId of cardList) {
 				expect(cardIds.has(cardId)).toBe(true);
 			}
+		}
+	});
+});
+
+describe('canonical class catalog conforms to the class contract and survives the editor', () => {
+	const classes = JSON.parse(readFileSync(join(dataDir, 'classes.json'), 'utf8')) as Record<string, unknown>;
+	const deckIds = Object.keys(JSON.parse(readFileSync(join(dataDir, 'decks.json'), 'utf8')) as Record<string, unknown>);
+
+	it('validates every class and round-trips it through the class draft unchanged', () => {
+		expect(Object.keys(classes).length).toBeGreaterThan(0);
+		for (const [classId, raw] of Object.entries(classes)) {
+			const entry = validateClass(classId, raw, new Set(deckIds));
+			const draft = classDefinitionToDraft(canonicalClassToDefinition(classId, entry));
+			const otherNames = Object.entries(classes).filter(([id]) => id !== classId).map(([, c]) => (c as { name: string }).name);
+			expect(validateClassDraft(draft, { otherNames, deckIds })).toEqual([]);
+			expect(classDraftToDefinition(draft)).toEqual({ id: classId, ...entry });
 		}
 	});
 });

@@ -163,3 +163,9 @@ test('fallback damage that kills the last enemy completes the battle in the same
   ]);
   assert.equal(result.state.phase, 'BATTLE_OVER');
 });
+
+test('a disarmed owner’s expiring fallback still fires: disarm gates plays only', () => {
+  const result = endAndAdvance(lastTurnOfRound([slot(0, 'flare', { targetIndex: 3 }), null, null, null],
+    { 0: { exhaust: ['flare'], statuses: { disarm: { amount: 0, duration: 2 } } } }));
+  assert.deepEqual(damage(result.events)[0], { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 5, blocked: 0, cause: 'damage' });
+});

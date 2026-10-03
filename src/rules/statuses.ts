@@ -17,6 +17,8 @@ export interface StatusBehaviour {
   modifyOutgoingDamage?(amount: number, status: Status): number;
   /** Adjusts block the owner gains; the total is clamped at zero after every modifier. */
   modifyBlockGain?(amount: number, status: Status): number;
+  /** When the status's duration counts down: at the owner's turn start (the default) or turn end. */
+  countsDown?: 'turnStart' | 'turnEnd';
 }
 /** Behaviour for each status kind; a kind with no entry has no behaviour. */
 export type StatusBehaviours = Readonly<Record<string, StatusBehaviour>>;
@@ -35,7 +37,9 @@ export const STATUS_BEHAVIOURS: StatusBehaviours = {
     }
   },
   strength: { modifyOutgoingDamage: (amount, status) => amount + status.amount },
-  frail: { modifyBlockGain: (amount, status) => amount - status.amount }
+  frail: { modifyBlockGain: (amount, status) => amount - status.amount },
+  // Gating lives in the play gate; counting down at turn end makes a duration count the victim's own turns.
+  disarm: { countsDown: 'turnEnd' }
 };
 
 /** Runs one turn hook for each of the owner's statuses, in status order, stopping once the owner dies. */
@@ -46,9 +50,10 @@ export function runStatusHooks(state: BattleState, owner: Combatant, hook: 'onTu
   }
 }
 
-/** Counts every status down by one turn, removing those that run out. */
-export function countDownStatuses(owner: Combatant): void {
+/** Counts down by one turn every status that counts down at `when`, removing those that run out. */
+export function countDownStatuses(owner: Combatant, when: 'turnStart' | 'turnEnd', behaviours: StatusBehaviours): void {
   for (const [kind, status] of Object.entries(owner.statuses)) {
+    if ((behaviours[kind]?.countsDown ?? 'turnStart') !== when) continue;
     status.duration--;
     if (status.duration <= 0) delete owner.statuses[kind];
   }

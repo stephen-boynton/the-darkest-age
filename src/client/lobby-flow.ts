@@ -12,7 +12,7 @@
 import type { LastResult, RoomListEntry, RoomStateMsg, ServerMsg } from '../net/protocol.js';
 import type { CanonicalDeck } from '../content/catalog.js';
 import { classImageUrl } from '../content/art.js';
-import { classPlaceholder, energyNameOf, type CanonicalClass, type ClassType } from '../content/classes.js';
+import { classPlaceholder, describeTrait, energyNameOf, type CanonicalClass, type ClassType } from '../content/classes.js';
 
 export type LobbyScreen = 'naming' | 'connecting' | 'reconnecting' | 'browsing' | 'lobby' | 'battle' | 'battle_over';
 
@@ -207,6 +207,8 @@ export interface GalleryClass {
   classType: ClassType;
   /** HP, energy (under its flavor name), hand draw, and the signed initiative bonus. */
   stats: string[];
+  /** The class trait's name and generated rules text; null when it has none. */
+  trait: { name: string; text: string } | null;
   /** The large image, or null when none is served: the placeholder shows without a request. */
   largeImageUrl: string | null;
   /** What shows when there is no image, or it fails to load. */
@@ -360,6 +362,7 @@ function gallery(state: LobbyFlowState, room: RoomStateMsg, { decks, classes }: 
     classes: [...classes].map(([id, klass]) => ({
       id, name: klass.name, description: klass.description, classType: klass.classType,
       stats: [`HP ${klass.maxHp}`, `${energyNameOf(klass)} ${klass.energy}`, `Draw ${klass.handDraw}`, `Initiative ${signed(klass.initiativeBonus)}`],
+      trait: klass.trait && klass.traitName !== undefined ? { name: klass.traitName, text: describeTrait(klass.trait) } : null,
       largeImageUrl: classImageUrl(klass.largeImage),
       placeholder: classPlaceholder({ id, name: klass.name }),
       picked: id === seat.classId

@@ -161,7 +161,7 @@ test('combatant panels carry name, hp, block, energy, statuses, and deck/discard
 		index: 0, id: 'hero', name: 'Hero', isOwn: true,
 		className: 'Starter', energyName: 'Energy', smallImageUrl: null, placeholder: classPlaceholder({ id: 'starter', name: 'Starter' }),
 		hp: 22, maxHp: 30, block: 4, energy: 2, maxEnergy: 3,
-		statuses: [{ name: 'poison', amount: 3 }],
+		statuses: [{ name: 'poison', amount: 3 }], trait: null,
 		deckCount: 7, discardCount: 2,
 		region: { kind: 'own-cluster', slot: 0 }
 	});
@@ -187,6 +187,38 @@ test('a panel resolves its class by classId: name, energy name, small image URL,
 		{ className: 'Shade', energyName: 'Energy', smallImageUrl: '/art/portraits/zepsuty%20elf.jpg', placeholder: classPlaceholder({ id: 'shade', name: 'Shade' }) },
 		{ className: 'gone', energyName: 'Energy', smallImageUrl: null, placeholder: classPlaceholder({ id: 'gone', name: 'gone' }) }
 	]);
+});
+
+test('a panel shows its class trait by name and generated text, and whether a one-shot trait is spent', () => {
+	const traited = new Map<string, CanonicalClass>([
+		['warden', { name: 'Warden', description: 'd', classType: 'player', maxHp: 50, energy: 3, handDraw: 4, initiativeBonus: 0, trait: { kind: 'startingBlock', amount: 10 }, traitName: 'Bulwark', defaultDeck: 'x' }],
+		['pyro', { name: 'Pyro', description: 'd', classType: 'player', maxHp: 30, energy: 3, handDraw: 4, initiativeBonus: 0, trait: { kind: 'firstDamageImmunity' }, traitName: 'Fireproof', defaultDeck: 'x' }]
+	]);
+	const view = makeView(0, { combatants: [
+		combatant({ id: 'w', name: 'W', classId: 'warden', traitSpent: false }),
+		combatant({ id: 'p', name: 'P', team: 1, classId: 'pyro', traitSpent: true }),
+		combatant({ id: 'n', name: 'N', team: 1, classId: 'gone' })
+	] });
+	assert.deepEqual(computeCombatantPanels(view, 0, traited).map(panel => panel.trait), [
+		{ name: 'Bulwark', text: 'Starts each battle with 10 block.', spent: false },
+		{ name: 'Fireproof', text: 'Ignores the first damage it takes each battle.', spent: true },
+		null
+	]);
+});
+
+test('a trait acting logs by name and floats over its owner', () => {
+	const panels = computeCombatantPanels(makeView(0), 0, classes);
+	const names = ['Hero', 'Goblin'];
+	assert.deepEqual(computeVisualEffects({ event: { type: 'TraitTriggered', combatantIndex: 1, kind: 'firstDamageImmunity', amount: 6 }, index: 2, batchIndex: 3 }, panels, names), [
+		{ kind: 'log', text: '#3.2 Goblin ignores 6 damage (trait)' },
+		{ kind: 'float', tone: 'effect', text: 'immune', target: { index: 1, region: panels[1]!.region } }
+	]);
+	assert.deepEqual(computeVisualEffects({ event: { type: 'TraitTriggered', combatantIndex: 0, kind: 'startingBlock', amount: 10 }, index: 0, batchIndex: 0 }, panels, names), [
+		{ kind: 'log', text: '#0.0 Hero starts with 10 block (trait)' },
+		{ kind: 'float', tone: 'effect', text: '+10 block', target: { index: 0, region: panels[0]!.region } }
+	]);
+	const before = panels.map(panel => panel.block);
+	assert.deepEqual(applyPlayedEventToPanels(panels, { event: { type: 'TraitTriggered', combatantIndex: 0, kind: 'startingBlock', amount: 10 }, index: 0, batchIndex: 0 }).map(panel => panel.block), before, 'the state already holds the block');
 });
 
 test('the local seat is distinguished from every other combatant', () => {
@@ -604,7 +636,7 @@ test('unavailable rows are disabled with their server-provided reason', () => {
 });
 
 test('every server rejection reason carries through as the row\'s disabled reason', () => {
-	const reasons = ['battle_over', 'out_of_turn', 'invalid_card_index', 'row_unavailable', 'insufficient_resource', 'invalid_target', 'condition_unmet', 'combo_blocked'] as const;
+	const reasons = ['battle_over', 'out_of_turn', 'invalid_card_index', 'row_unavailable', 'insufficient_resource', 'invalid_target', 'condition_unmet', 'combo_blocked', 'disarmed'] as const;
 	for (const reason of reasons) {
 		const [card] = handCards(viewWithHand(['ember']), [
 			{ cardIndex: 0, availableRows: [], unavailableReasons: { action: reason, synergy: reason }, targetIndices: [] }
