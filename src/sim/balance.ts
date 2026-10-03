@@ -22,6 +22,11 @@ export interface BalanceRequest {
   turnCap: number;
 }
 
+/** The games a request plays: every seed twice (seats swapped), for each matchup. */
+export function gamesInRequest(request: Pick<BalanceRequest, 'matchups' | 'seeds'>): number {
+  return request.seeds.count * 2 * request.matchups.length;
+}
+
 /**
  * Raw counts and sums for one matchup. Every derived figure in the report is computed from these, so reports
  * over disjoint seed ranges merge exactly.

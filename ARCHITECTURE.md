@@ -139,7 +139,7 @@ Current files:
 
 Location: `src/sim/`
 
-Sim is the pure, deterministic balance harness, beside Session: it may import Content, Rules and Session, and only the balance CLI and tests import it. Its seam is `runBalance(request, { catalog }) → BalanceReport`: seeded AI-vs-AI battles, every seed played twice with the teams' seats swapped (varying tiebreaks and RNG draws; the first mover is the team of the round-1 initiative winner, `initial.activeIndex`), stepped one intent at a time so a turn cap can stop them. The report gives win rates with Wilson intervals, first-mover advantage, game length, per-class damage and block, per-card play rates, synergy outcomes, waste and AI health, and keeps raw totals so `mergeBalanceReports` merges reports over adjacent seed ranges exactly. The shipped presets (`presets.ts`) and the Markdown summary (`summary.ts`) live here too. It is held to the Rules and Session lint rules.
+Sim is the pure, deterministic balance harness, beside Session: it may import Content, Rules and Session, and only the balance CLI, the CMS Balance Lab (presets, report types and the Markdown summary and its formatters; its runs go through the CLI, ADR 0012) and tests import it. Its seam is `runBalance(request, { catalog }) → BalanceReport`: seeded AI-vs-AI battles, every seed played twice with the teams' seats swapped (varying tiebreaks and RNG draws; the first mover is the team of the round-1 initiative winner, `initial.activeIndex`), stepped one intent at a time so a turn cap can stop them. The report gives win rates with Wilson intervals, first-mover advantage, game length, per-class damage and block, per-card play rates, synergy outcomes, waste and AI health, and keeps raw totals so `mergeBalanceReports` merges reports over adjacent seed ranges exactly. The shipped presets (`presets.ts`) and the Markdown summary (`summary.ts`) live here too. It is held to the Rules and Session lint rules.
 
 Current files:
 
@@ -148,7 +148,7 @@ Current files:
 - `src/sim/summary.ts`
 - `src/sim/index.ts`
 
-The balance CLI (`src/cli/balance.ts`, run as `npm run balance`) sits outside Sim. It reads a preset or a request file, splits the seed range across `worker_threads` (`src/cli/balance-runner.ts`, `src/cli/balance-worker.ts`), merges the partial reports, and writes JSON plus a Markdown summary to `balance-reports/`.
+The balance CLI (`src/cli/balance.ts`, run as `npm run balance`) sits outside Sim. It reads a preset, a request file or (with `--stdin`) request JSON, splits the seed range into chunks that a pool of `worker_threads` plays (`src/cli/balance-runner.ts`, `src/cli/balance-worker.ts`), merges the partial reports, and writes JSON plus a Markdown summary to `balance-reports/`. With `--json-progress` it reports progress as NDJSON on stdout; the CMS Balance Lab runs it that way as a child process (ADR 0012).
 
 ### Net
 
@@ -330,7 +330,8 @@ pnpm test                         # node:test through tsx (includes content
                                   # validation and asset checks)
 pnpm lint                         # ESLint
 pnpm balance <preset|file.json>   # balance run across worker threads
-                                  # (--seeds, --from, --workers, --out)
+                                  # (--seeds, --from, --workers, --out, --name;
+                                  # --stdin and --json-progress for the CMS)
 pnpm dev                          # dev server + dev client together
 pnpm dev:server                   # Start the WebSocket server
 pnpm dev:client                   # Start the Vite client

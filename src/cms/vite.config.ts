@@ -36,6 +36,15 @@ import {
 } from "./src/lib/canonical-class-store.ts";
 
 import {
+  BalanceRuns,
+  balanceCliCommand,
+  listBalanceReports,
+  readBalanceReport,
+  runReportName,
+} from "./src/lib/balance-store.ts";
+import { BALANCE_PRESETS } from "../sim/presets.ts";
+import type { BalanceRequest } from "../sim/balance.ts";
+import {
   loadCanonicalSettings,
   saveCanonicalSettings,
 } from "./src/lib/canonical-settings-store.ts";
@@ -55,6 +64,7 @@ const SETTINGS_FILE = join(
   "settings.json",
 );
 const ART_DIR = join(REPO_ROOT, "src", "art");
+const BALANCE_REPORTS_DIR = join(REPO_ROOT, "balance-reports");
 
 function emitJSON(res: ServerResponse, status: number, data: unknown) {
   res.statusCode = status;
@@ -460,6 +470,95 @@ const APIMiddleware = (): Plugin => ({
           emitJSON(res, 200, loadCanonicalSettings(SETTINGS_FILE));
         } catch (e) {
           emitJSON(res, 500, { status: "error", error: (e as Error).message });
+        }
+      },
+    );
+
+    // Balance Lab (ADR 0012): runs are child processes of the balance CLI,
+    // which writes the report into balance-reports/ like a CLI run.
+    //   GET  /api/balance/presets         — BALANCE_PRESETS
+    //   POST /api/balance/run             — { request, name } → { runId }; 409 while a run is in flight
+    //   GET  /api/balance/run/:id         — the run's state (the UI polls it)
+    //   POST /api/balance/run/:id/cancel  — kill the run; no report is written
+    //   GET  /api/balance/reports         — every report, newest first
+    //   GET  /api/balance/reports/:name   — one full report
+    const balanceRuns = new BalanceRuns(balanceCliCommand(REPO_ROOT));
+    server.httpServer?.on("close", () => balanceRuns.dispose());
+    server.middlewares.use(
+      "/api/balance",
+      async (
+        req: IncomingMessage,
+        res: ServerResponse,
+        next: Connect.NextFunction,
+      ) => {
+        const path = (req.url ?? "").split("?")[0]!.replace(/\/+$/, "");
+        try {
+          if (req.method === "GET" && path === "/presets") {
+            emitJSON(res, 200, BALANCE_PRESETS);
+            return;
+          }
+          if (req.method === "GET" && path === "/reports") {
+            emitJSON(res, 200, listBalanceReports(BALANCE_REPORTS_DIR));
+            return;
+          }
+          const report = /^\/reports\/([^/]+)$/.exec(path);
+          if (req.method === "GET" && report) {
+            const result = readBalanceReport(
+              BALANCE_REPORTS_DIR,
+              decodeURIComponent(report[1]!),
+            );
+            emitJSON(
+              res,
+              result.status === "ok" ? 200 : result.status === "missing" ? 404 : 400,
+              result.status === "ok" ? result.report : result,
+            );
+            return;
+          }
+          if (req.method === "POST" && path === "/run") {
+            const { request, name } = JSON.parse(await readBody(req)) as {
+              request?: BalanceRequest;
+              name?: unknown;
+            };
+            if (
+              !request ||
+              !Array.isArray(request.matchups) ||
+              typeof request.seeds?.count !== "number" ||
+              typeof name !== "string"
+            ) {
+              emitJSON(res, 400, {
+                status: "error",
+                error: "Body must be { request, name }",
+              });
+              return;
+            }
+            const started = balanceRuns.start(
+              request,
+              // eslint-disable-next-line no-restricted-globals -- wall-clock time only names the report file
+              runReportName(name, new Date().toISOString()),
+            );
+            if (started.status === "busy") {
+              emitJSON(res, 409, {
+                status: "busy",
+                error: "A balance run is already in progress",
+              });
+              return;
+            }
+            emitJSON(res, 200, { runId: started.runId });
+            return;
+          }
+          const run = /^\/run\/([^/]+)$/.exec(path);
+          const cancel = /^\/run\/([^/]+)\/cancel$/.exec(path);
+          if ((req.method === "GET" && run) || (req.method === "POST" && cancel)) {
+            const state = run
+              ? balanceRuns.get(run[1]!)
+              : balanceRuns.cancel(cancel![1]!);
+            if (!state) emitJSON(res, 404, { status: "missing" });
+            else emitJSON(res, 200, state);
+            return;
+          }
+          next();
+        } catch (e) {
+          emitJSON(res, 400, { status: "error", error: (e as Error).message });
         }
       },
     );

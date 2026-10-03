@@ -1,9 +1,14 @@
 import type { BalanceReport, MatchupReport } from './balance.js';
 
-const percent = (value: number): string => `${(value * 100).toFixed(1)}%`;
-const range = ([lo, hi]: readonly [number, number]): string => `${(lo * 100).toFixed(1)}–${(hi * 100).toFixed(1)}%`;
-const optionalPercent = (value: number | null): string => value === null ? '–' : percent(value);
-const fixed = (value: number | null, digits = 2): string => value === null ? '–' : value.toFixed(digits);
+// Number formats shared with the CMS Balance screen, so its figures read exactly as the Markdown report's.
+/** `0.621` → `"62.1%"`. */
+export const percent = (value: number): string => `${(value * 100).toFixed(1)}%`;
+/** A 95% interval: `[0.59, 0.65]` → `"59.0–65.0%"`. */
+export const range = ([lo, hi]: readonly [number, number]): string => `${(lo * 100).toFixed(1)}–${(hi * 100).toFixed(1)}%`;
+/** `percent`, or `"–"` for a figure with nothing to measure. */
+export const optionalPercent = (value: number | null): string => value === null ? '–' : percent(value);
+/** A fixed-point number, or `"–"` for a figure with nothing to measure. */
+export const fixed = (value: number | null, digits = 2): string => value === null ? '–' : value.toFixed(digits);
 
 /** A readable Markdown summary of a balance report; the JSON report stays the machine-readable record. */
 export function balanceSummaryMarkdown(report: BalanceReport): string {

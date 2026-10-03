@@ -2,7 +2,7 @@
 
 ## Layers
 
-`Content` → `Rules` → `Session` → `Transport/Server`. The client receives authoritative views from the server; it never calls `resolve()` locally. **Sim** (`src/sim/`) sits beside Session: it may import Content, Rules and Session, nothing imports it except the balance CLI and tests, and it is held to the same determinism lint rules as Rules and Session (no `Date`, timers, `Math.random` or `Promise`). See ARCHITECTURE.md for the full layer map.
+`Content` → `Rules` → `Session` → `Transport/Server`. The client receives authoritative views from the server; it never calls `resolve()` locally. **Sim** (`src/sim/`) sits beside Session: it may import Content, Rules and Session, nothing imports it except the balance CLI, the CMS Balance Lab (presets, report types and the Markdown summary and its formatters; runs still go through the CLI, ADR 0012) and tests, and it is held to the same determinism lint rules as Rules and Session (no `Date`, timers, `Math.random` or `Promise`). See ARCHITECTURE.md for the full layer map.
 
 ## Ubiquitous language
 

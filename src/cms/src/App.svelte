@@ -17,6 +17,7 @@
 	import CardForm from './lib/components/CardForm.svelte';
 	import CardPreview from './lib/components/CardPreview.svelte';
 	import SettingsForm from './lib/components/SettingsForm.svelte';
+	import BalanceLab from './lib/components/BalanceLab.svelte';
 	import { DEFAULT_SETTINGS, type Settings } from '../../content/settings';
 	import { draftToSettings, settingsToDraft, validateSettingsDraft, type SettingsDraft } from './lib/settings-draft';
 
@@ -28,6 +29,7 @@
 	// Canonical settings: the player-experience tunables plus the file content hash.
 	let settingsFile = $state<{ settings: Settings; hash: string }>({ settings: DEFAULT_SETTINGS, hash: '' });
 	let settingsActive = $state(false);
+	let balanceActive = $state(false);
 	let settingsDraft = $state<SettingsDraft>(settingsToDraft(DEFAULT_SETTINGS));
 	let settingsStatus = $state('');
 	const settingsErrors = $derived(validateSettingsDraft(settingsDraft));
@@ -71,6 +73,7 @@
 			deckIds: Object.keys(decks.decks),
 		}),
 	});
+	const classOptions = $derived(Object.entries(classes.classes).map(([id, klass]) => ({ id, name: klass.name, defaultDeck: klass.defaultDeck })));
 	const deckOptions = $derived(Object.entries(decks.decks).map(([id, deck]) => ({ id, name: deck.name })));
 	/** The classes using each deck as their default, by name: the deck delete guard, visible before a click. */
 	const defaultFor = $derived(Object.values(classes.classes).reduce<Record<string, string[]>>((users, klass) => {
@@ -110,10 +113,16 @@
 	}
 
 	function openSettings() {
-		cardSession.active = false; deckSession.active = false; classSession.active = false;
+		cardSession.active = false; deckSession.active = false; classSession.active = false; balanceActive = false;
 		settingsDraft = settingsToDraft(settingsFile.settings);
 		settingsStatus = '';
 		settingsActive = true;
+	}
+
+	function openBalance() {
+		if (settingsActive && settingsDirty && !confirm('Discard unsaved settings changes?')) return;
+		cardSession.active = false; deckSession.active = false; classSession.active = false; settingsActive = false;
+		balanceActive = true;
 	}
 
 	function closeSettings() {
@@ -325,21 +334,31 @@
 <main class="mx-auto max-w-7xl p-6">
 	<header class="mb-6 flex items-center justify-between">
 		<h1 class="text-2xl font-bold">Card Editor</h1>
-		{#if listStatus && !cardSession.active && !deckSession.active && !classSession.active && !settingsActive}<p class="text-sm text-amber-400" data-testid="list-status">{listStatus}</p>{/if}
+		{#if listStatus && !cardSession.active && !deckSession.active && !classSession.active && !settingsActive && !balanceActive}<p class="text-sm text-amber-400" data-testid="list-status">{listStatus}</p>{/if}
 		<div class="flex items-center gap-2">
 			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="settings-nav" onclick={openSettings}>
 				Settings
 			</button>
-			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="deck-builder-nav" onclick={() => { settingsActive = false; cardSession.active = false; classSession.active = false; deckSession.active = true; }}>
+			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="balance-nav" onclick={openBalance}>
+				Balance
+			</button>
+			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="deck-builder-nav" onclick={() => { settingsActive = false; balanceActive = false; cardSession.active = false; classSession.active = false; deckSession.active = true; }}>
 				Deck Builder
 			</button>
-			<button class="rounded bg-indigo-600 px-4 py-2 text-sm font-semibold hover:bg-indigo-500" onclick={() => { settingsActive = false; cardSession.create(); }}>
+			<button class="rounded bg-indigo-600 px-4 py-2 text-sm font-semibold hover:bg-indigo-500" onclick={() => { settingsActive = false; balanceActive = false; cardSession.create(); }}>
 				+ New Card
 			</button>
 		</div>
 	</header>
 
-	{#if settingsActive}
+	{#if balanceActive}
+		<section class="mb-4 flex items-center gap-3">
+			<button class="text-sm text-gray-400 underline" onclick={() => (balanceActive = false)}>← Back to list</button>
+			<h2 class="text-lg font-semibold">Balance Lab</h2>
+		</section>
+		<p class="mb-4 text-sm text-gray-500">Plays seeded AI-vs-AI battles headlessly, like <code>npm run balance</code>, and saves each run to balance-reports/.</p>
+		<BalanceLab classes={classOptions} decks={deckOptions} />
+	{:else if settingsActive}
 		<section class="mb-4 flex items-center gap-3">
 			<button class="text-sm text-gray-400 underline" onclick={closeSettings}>← Back to list</button>
 			<h2 class="text-lg font-semibold">

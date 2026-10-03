@@ -26,6 +26,18 @@ test('a run split across worker threads merges to the report of a single-threade
   assert.deepEqual(split, runBalance(request, { catalog: loadContentCatalog() }));
 });
 
+test('a pooled run reports progress in games, rising to the total, and still merges to the single-threaded report', async () => {
+  const request: BalanceRequest = { ...BALANCE_PRESETS['pvp-warden-mirror']!, seeds: { from: 0, count: 6 } };
+  const progress: Array<[number, number]> = [];
+  const pooled = await runBalanceInWorkers(request, 2, (done, total) => progress.push([done, total]));
+  // 6 seeds × 2 seat orders × 2 matchups.
+  assert.ok(progress.length > 1, 'progress is reported more than once');
+  assert.ok(progress.every(([, total]) => total === 24));
+  assert.ok(progress.every(([done], index) => index === 0 || done > progress[index - 1]![0]), 'done only rises');
+  assert.deepEqual(progress.at(-1), [24, 24]);
+  assert.deepEqual(pooled, runBalance(request, { catalog: loadContentCatalog() }));
+});
+
 test('the Markdown summary shows win rates with CIs and game counts, draws separately, and flags played-win rate', () => {
   const report = runBalance({ ...BALANCE_PRESETS['pvp-warden-mirror']!, seeds: { from: 0, count: 3 } }, { catalog: loadContentCatalog() });
   const markdown = balanceSummaryMarkdown(report);
