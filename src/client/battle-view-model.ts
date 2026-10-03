@@ -15,6 +15,7 @@ import type { CardDefinition, CardRow, Effect, InitiativeEntry, RollEffect, Inte
 import type { PlayedEvent } from './event-batch-animator.js';
 import { classImageUrl } from '../content/art.js';
 import { hitChance, rollOf } from '../rules/roll.js';
+import { allEffects } from '../rules/tags.js';
 import { classPlaceholder, describeTrait, energyNameOf, type CanonicalClass } from '../content/classes.js';
 
 type PlayCardIntent = Extract<Intent, { kind: 'PLAY_CARD' }>;
@@ -166,6 +167,8 @@ export type CenterPlaySlot =
 		cardName: string;
 		/** Short effect summary (`describeEffects`); empty for an unknown card. */
 		summary: string;
+		/** Full rules text for the hover tooltip (`describeCardDetails`); empty for an unknown card. */
+		details: string;
 		/** A Chance card's die badge; null for any other card, or an unknown one. */
 		badge: DieBadge | null;
 		/** The roll since this card was played; null before it rolls, or for a card with no Roll. */
@@ -204,6 +207,8 @@ export interface HandCardState {
 	name: string;
 	/** Short effect summary (`describeEffects`), one line per face range; empty for an unknown card. */
 	summary: string;
+	/** Full rules text for the hover tooltip (`describeCardDetails`); empty for an unknown card. */
+	details: string;
 	/** A Chance card's die badge; null for any other card, or an unknown one. */
 	badge: DieBadge | null;
 	rows: Record<CardRow, HandRowState>;
@@ -450,6 +455,7 @@ export function computeHandCards(input: HandCardsInput): HandCardState[] {
 			card,
 			name: card?.name ?? cardId,
 			summary: card ? describeEffects(card) : '',
+			details: card ? describeCardDetails(card) : '',
 			badge: badgeOf(card),
 			rows: { action: rowState('action', card?.actionCost), synergy: rowState('synergy', card?.synergyCost) },
 			hovered: interaction.hoveredIndex === cardIndex,
@@ -522,8 +528,7 @@ function faceRange(low: number, high: number): string {
 
 /** An effect list in sentence case: "Lose 2 HP, draw 3". */
 function describeEffectList(effects: readonly Effect[]): string {
-	const text = effects.map(describeEffect).join(', ');
-	return text.charAt(0).toUpperCase() + text.slice(1);
+	return sentenceCase(effects.map(describeEffect).join(', '));
 }
 
 function describeCondition(condition: StagingCondition): string {
@@ -551,6 +556,98 @@ function describeEffect(effect: Effect): string {
 		// Never reached from a card's action list, which reads its Roll by face range.
 		case 'roll': return `roll d${effect.sides}, ${effect.hitsOn}+`;
 	}
+}
+
+/**
+ * A card's full rules text for its hover tooltip, one section per line, each
+ * only when the card has it: its action row with each effect as a sentence
+ * worded for the target the rules resolve it against (a Roll in place, by
+ * face range), its synergy row, whether it exhausts, then a glossary line
+ * for each status it uses.
+ */
+export function describeCardDetails(card: CardDefinition): string {
+	const sections: string[] = [];
+	if (card.action) sections.push(`Action (${card.actionCost} energy): ${card.action.map(effectSentence).join(' ')}`);
+	if (card.synergy) sections.push(`Synergy (${card.synergyCost} energy): ${describeSynergyDetails(card.colour, card.synergy)}`);
+	if (card.exhaust) sections.push('Exhaust — removed for the rest of the battle once played.');
+	sections.push(...statusesOf(card).map(status => STATUS_GLOSSARY[status]));
+	return sections.join('\n');
+}
+
+type StatusKind = Extract<Effect, { kind: 'poison' | 'strength' | 'frail' | 'disarm' }>['kind'];
+
+/** What each status does, as the rules' status behaviours and play gate apply it. */
+const STATUS_GLOSSARY: Readonly<Record<StatusKind, string>> = {
+	poison: 'Poison: at the start of each of its turns, a poisoned combatant loses HP equal to its poison, ignoring block.',
+	strength: 'Strength: a combatant with strength deals that much extra damage with each hit.',
+	frail: 'Frail: a frail combatant gains that much less block from each block effect, and gives an ally that much less; team shields are unaffected.',
+	disarm: 'Disarm: a disarmed combatant can\'t play cards that deal damage, on either row, until it wears off at the end of its own turns.'
+};
+
+/** Each status a card's effects apply, anywhere on the card, once, in the order it first appears. */
+function statusesOf(card: CardDefinition): StatusKind[] {
+	const statuses = allEffects(card).map(effect => effect.kind).filter((kind): kind is StatusKind => kind in STATUS_GLOSSARY);
+	return [...new Set(statuses)];
+}
+
+/**
+ * A synergy row in full. Expiry follows the rules' slot expiry: a slot staged
+ * with `expiresAfterTurn` E survives through E more rounds and expires as the
+ * last of them ends, then fires its fallback.
+ */
+function describeSynergyDetails(colour: string, synergy: NonNullable<CardDefinition['synergy']>): string {
+	const { conditions = [], fallback = [], effect, expiresAfterTurn } = synergy;
+	const sentences = ['Stage it in the synergy strip.'];
+	if (conditions.length > 0) sentences.push(`Requires: ${conditions.map(describeCondition).join(', ')}.`);
+	sentences.push(`If it pairs with an ally's ${colour} synergy card: ${effectPhrase(effect)}.`);
+	const roundEnd = expiresAfterTurn === 0 ? 'this round' : expiresAfterTurn === 1 ? 'next round' : `the round ${expiresAfterTurn} rounds from now`;
+	sentences.push(fallback.length > 0
+		? `If it expires unpaired at the end of ${roundEnd}: ${phraseList(fallback)}.`
+		: `Unpaired, it expires at the end of ${roundEnd}.`);
+	return sentences.join(' ');
+}
+
+/** One effect as a sentence: its phrase, sentence-cased, with a full stop. */
+function effectSentence(effect: Effect): string {
+	return `${sentenceCase(effectPhrase(effect))}.`;
+}
+
+function sentenceCase(text: string): string {
+	return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** "1 card", "2 cards". */
+function plural(count: number, noun: string): string {
+	return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** One effect in full, in lower case, worded for where it lands (see `applyEffect` in the rules). */
+function effectPhrase(effect: Effect): string {
+	switch (effect.kind) {
+		case 'damage': return `deal ${effect.amount} damage to an enemy`;
+		case 'damageAll': return `deal ${effect.amount} damage to all enemies`;
+		case 'defend': return `gain ${effect.amount} block`;
+		case 'defendOther': return `give an ally ${effect.amount} block`;
+		case 'shieldTeam': return `give every ally, you included, ${effect.amount} block`;
+		case 'heal': return `heal ${effect.amount} HP`;
+		case 'draw': return `draw ${plural(effect.amount, 'card')}`;
+		case 'loseHp': return `lose ${effect.amount} HP`;
+		case 'poison': return `apply ${effect.amount} poison to an enemy for ${plural(effect.duration, 'turn')}`;
+		case 'strength': return `gain ${effect.amount} strength for ${plural(effect.duration, 'turn')}`;
+		case 'frail': return `gain ${effect.amount} frail for ${plural(effect.duration, 'turn')}`;
+		case 'disarm': return `disarm an enemy for ${plural(effect.duration, 'turn')}`;
+		case 'roll': {
+			const success = `on ${faceRange(effect.hitsOn, effect.sides)}, ${phraseList(effect.success)}`;
+			const failure = effect.failure?.length ? `; on ${faceRange(1, effect.hitsOn - 1)}, ${phraseList(effect.failure)}` : '';
+			return `roll a d${effect.sides} (${dieBadge(effect).odds}%): ${success}${failure}`;
+		}
+	}
+}
+
+/** A Roll branch's effects as one clause: "deal 12 damage to an enemy, gain 2 block and draw 1 card". */
+function phraseList(effects: readonly Effect[]): string {
+	const phrases = effects.map(effectPhrase);
+	return phrases.length <= 1 ? phrases.join('') : `${phrases.slice(0, -1).join(', ')} and ${phrases.at(-1)}`;
 }
 
 /** Points at a hand card by index, or at none; selection is left as is. */
@@ -740,6 +837,7 @@ export function computeCenterPlaySlots(view: BattleView, lastPlayedCards: LastPl
 		return {
 			kind: 'played', combatantIndex, combatantName: combatant.name, cardId, card, cardName: card?.name ?? cardId,
 			summary: card ? describeEffects(card) : '',
+			details: card ? describeCardDetails(card) : '',
 			badge: badgeOf(card),
 			roll: roll ? resultDie(roll) : null
 		};

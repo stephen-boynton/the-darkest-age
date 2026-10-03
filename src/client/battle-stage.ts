@@ -85,6 +85,8 @@ const TURN_TRACKER = {
 const TRACKER_ROW_HEIGHT = (TRACKER.height - TURN_TRACKER.captionHeight) / TURN_TRACKER.rows;
 /** The gap between the tracker column and the hover tooltip beside it. */
 const TRACKER_TOOLTIP_GAP = 6;
+/** A card's hover tooltip: its full rules text wrapped to a fixed width, clear of the card and the stage edges. */
+const CARD_TOOLTIP = { width: 260, gap: 8, margin: 8, padding: 8, fontSize: 13, lineHeight: 1.3 };
 /** How far the card being played rises out of the hand. */
 const SELECTED_LIFT = 14;
 const HAND_ROW_WIDTH = HAND_CARD_WIDTH - 12;
@@ -109,19 +111,23 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 
 	// Bottom to top: backdrop (with the header), the five regions, the turn
 	// tracker (its tooltip overhangs the regions to its right), the chrome
-	// (leave, end turn, event log, notice), the aim line and the hand card
-	// being dragged, then the end banner over everything.
+	// (leave, end turn, event log, notice), the card tooltip, the aim line and
+	// the hand card being dragged, then the end banner over everything.
 	const backdrop = new Konva.Layer({ listening: false });
 	const enemyRow = new Konva.Layer();
-	const centerPlay = new Konva.Layer({ listening: false });
+	// Listening only for its played cards' hover tooltips; it has no click handlers.
+	const centerPlay = new Konva.Layer();
 	const synergyStrip = new Konva.Layer({ listening: false });
 	const ownCluster = new Konva.Layer();
 	const tracker = new Konva.Layer();
 	const hand = new Konva.Layer();
 	const chrome = new Konva.Layer();
+	const tooltipLayer = new Konva.Layer({ listening: false });
 	const dragLayer = new Konva.Layer();
 	const bannerLayer = new Konva.Layer({ visible: false });
-	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, tracker, hand, chrome, dragLayer, bannerLayer);
+	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, tracker, hand, chrome, tooltipLayer, dragLayer, bannerLayer);
+	const cardTooltip = cardTooltipNode();
+	tooltipLayer.add(cardTooltip);
 	// Added first, so a card lifted onto the drag layer draws over it.
 	const aimArrow = new Konva.Arrow({ ...AIM_LINE, points: [], visible: false, listening: false });
 	dragLayer.add(aimArrow);
@@ -189,6 +195,30 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	/** The aim line as the screen last set it; its ends follow the drawn nodes. */
 	let aim: AimLine | null = null;
 	let pointerTargetHandler: (target: DropTarget | null) => void = () => {};
+
+	/**
+	 * Shows a card's rules text above the card at `anchor`, centred on it but
+	 * kept within the stage's width, or below the card when there is no room
+	 * above. Nothing shows for empty text.
+	 */
+	function showCardTooltip(text: string, anchor: Rect): void {
+		if (text === '') return hideCardTooltip();
+		cardTooltip.getText().text(text);
+		const { width, height } = cardTooltip.size();
+		const x = Math.min(Math.max(anchor.x + anchor.width / 2 - width / 2, CARD_TOOLTIP.margin), LOGICAL_WIDTH - width - CARD_TOOLTIP.margin);
+		const above = anchor.y - CARD_TOOLTIP.gap - height;
+		cardTooltip.position({ x, y: above >= CARD_TOOLTIP.margin ? above : anchor.y + anchor.height + CARD_TOOLTIP.gap });
+		cardTooltip.visible(true);
+		tooltipLayer.batchDraw();
+	}
+
+	function hideCardTooltip(): void {
+		if (!cardTooltip.visible()) return;
+		cardTooltip.visible(false);
+		tooltipLayer.batchDraw();
+	}
+
+	const tooltip: CardTooltip = { show: showCardTooltip, hide: hideCardTooltip };
 
 	function renderTurn(turn: TurnState): void {
 		header.text(turn.headerText);
@@ -289,8 +319,10 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	}
 
 	function renderCenterPlay(slots: readonly CenterPlaySlot[]): void {
+		// The hovered card's node is about to go; pointer enter re-fires on its replacement.
+		hideCardTooltip();
 		centerPlay.destroyChildren();
-		slots.forEach((slot, slotIndex) => centerPlay.add(centerPlaySlotNode(slot, centerPlaySlotRect(slotIndex, slots.length), cardArt)));
+		slots.forEach((slot, slotIndex) => centerPlay.add(centerPlaySlotNode(slot, centerPlaySlotRect(slotIndex, slots.length), cardArt, tooltip)));
 		centerPlay.batchDraw();
 	}
 
@@ -302,10 +334,12 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 
 	function renderHand(cards: readonly HandCardState[], block: HandBlock): void {
 		lastHand = { cards, block };
+		// The hovered card's node is about to go; pointer enter re-fires on its replacement.
+		hideCardTooltip();
 		hand.destroyChildren();
 		if (!endTurn.isHovered() && !dragging) container.style.cursor = '';
 		hand.opacity(block === 'locked' ? LOCKED_HAND_OPACITY : 1);
-		const draw: HandDraw = { cardCount: cards.length, inputBlocked: block !== 'open', cardArt, input: handInput, container };
+		const draw: HandDraw = { cardCount: cards.length, inputBlocked: block !== 'open', cardArt, input: handInput, container, tooltip };
 		for (const card of cards) {
 			if (card.cardIndex === dragging?.cardIndex) continue;
 			const node = handCardNode(card, draw);
@@ -328,6 +362,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		node.dragDistance(DRAG_DISTANCE);
 		node.on('dragstart', () => {
 			dragging = { cardIndex, node };
+			hideCardTooltip();
 			node.moveTo(dragLayer);
 			const { width, height } = node.size();
 			node.scale({ x: DRAG_LIFT_SCALE, y: DRAG_LIFT_SCALE });
@@ -724,12 +759,29 @@ function trackerTooltipNode(): Konva.Label {
 	return label;
 }
 
+/** Shows and hides the card hover tooltip; `show` takes the card's rules text and its stage-space rect. */
+interface CardTooltip {
+	show(text: string, anchor: Rect): void;
+	hide(): void;
+}
+
+/** The card hover tooltip, hidden until a card is hovered: rules text wrapped on a gold-edged panel. */
+function cardTooltipNode(): Konva.Label {
+	const label = new Konva.Label({ visible: false, listening: false });
+	label.add(
+		new Konva.Tag({ fill: PANEL_FILL, stroke: GOLD, strokeWidth: 1, cornerRadius: 4 }),
+		new Konva.Text({ text: '', width: CARD_TOOLTIP.width, padding: CARD_TOOLTIP.padding, fontFamily: FONT, fontSize: CARD_TOOLTIP.fontSize, lineHeight: CARD_TOOLTIP.lineHeight, fill: TEXT, wrap: 'word' })
+	);
+	return label;
+}
+
 /**
  * A combatant's last played card: its name above the card's art and name, or
- * a dashed placeholder under the name until it plays a card.
+ * a dashed placeholder under the name until it plays a card. Hovering a played
+ * card shows its rules text.
  */
-function centerPlaySlotNode(slot: CenterPlaySlot, rect: Rect, cardArt: CardArtNodes): Konva.Group {
-	const group = new Konva.Group({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+function centerPlaySlotNode(slot: CenterPlaySlot, rect: Rect, cardArt: CardArtNodes, tooltip: CardTooltip): Konva.Group {
+	const group = new Konva.Group({ x: rect.x, y: rect.y, width: rect.width, height: rect.height, listening: slot.kind === 'played' });
 	const text = (config: Konva.TextConfig): Konva.Text => new Konva.Text({
 		fontFamily: FONT, fill: TEXT, x: 6, width: rect.width - 12, height: 18, align: 'center', wrap: 'none', ellipsis: true, ...config
 	});
@@ -751,6 +803,8 @@ function centerPlaySlotNode(slot: CenterPlaySlot, rect: Rect, cardArt: CardArtNo
 	);
 	if (slot.badge) group.add(dieBadgeNode(slot.badge, art));
 	if (slot.roll) group.add(resultDieNode(slot.roll, art));
+	group.on('mouseenter', () => tooltip.show(slot.details, { x: rect.x, y: rect.y + card.y, width: card.width, height: card.height }));
+	group.on('mouseleave', () => tooltip.hide());
 	return group;
 }
 
@@ -785,6 +839,7 @@ interface HandDraw {
 	input: HandInput;
 	/** Where the pointer cursor is set over enabled rows. */
 	container: HTMLDivElement;
+	tooltip: CardTooltip;
 }
 
 function handCardNode(card: HandCardState, draw: HandDraw): Konva.Group {
@@ -807,8 +862,15 @@ function handCardNode(card: HandCardState, draw: HandDraw): Konva.Group {
 		rowNode(card, 'synergy', 198, draw)
 	);
 	if (card.badge) group.add(dieBadgeNode(card.badge, art));
-	group.on('mouseenter', () => draw.input.enter(card.cardIndex));
-	group.on('mouseleave', () => draw.input.leave(card.cardIndex));
+	group.on('mouseenter', () => {
+		// After the hover input, which may redraw the hand and hide the tooltip.
+		draw.input.enter(card.cardIndex);
+		draw.tooltip.show(card.details, { x: group.x(), y: group.y(), width: rect.width, height: rect.height });
+	});
+	group.on('mouseleave', () => {
+		draw.input.leave(card.cardIndex);
+		draw.tooltip.hide();
+	});
 	return group;
 }
 

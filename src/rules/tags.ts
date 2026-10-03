@@ -22,7 +22,7 @@ export function hasTag(card: CardDefinition, tag: CardTag): boolean {
 }
 
 /** Every effect on a card, Roll branches flattened in. */
-function allEffects(card: CardDefinition): Effect[] {
+export function allEffects(card: CardDefinition): Effect[] {
   const top = [...(card.action ?? []), ...(card.synergy ? [card.synergy.effect, ...(card.synergy.fallback ?? [])] : [])];
   return top.flatMap(effect => (effect.kind === 'roll' ? [...effect.success, ...(effect.failure ?? [])] : [effect]));
 }

@@ -4,7 +4,7 @@
 // never the battle screen — so this coverage survives any rendering change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPlayedEventToPanels, applyPlayedEventToTurnOrder, chooseTarget, computeBattleViewModel, computeTurnOrder, computeTurnTracker, describeInitiativeRoll, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, describeEffectLines, describeEffects, dieBadge, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type LastPlayedCards, type LastRolls, type VisualEffectRequest } from '../src/client/battle-view-model.js';
+import { applyPlayedEventToPanels, applyPlayedEventToTurnOrder, chooseTarget, computeBattleViewModel, computeTurnOrder, computeTurnTracker, describeInitiativeRoll, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, describeCardDetails, describeEffectLines, describeEffects, dieBadge, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type LastPlayedCards, type LastRolls, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView } from '../src/session/battle-session.js';
 import type { CardDefinition, ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -376,12 +376,18 @@ test('a combatant\'s center play slot shows its last played card, with the catal
 	const lastPlayedCards = recordLastPlayedCard(NO_LAST_PLAYED_CARDS, played(cardPlayed(1, card.id)));
 	const [hero, goblin] = computeCenterPlaySlots(makeView(0), lastPlayedCards, cards, NO_LAST_ROLLS);
 	assert.deepEqual(hero, { kind: 'empty', combatantIndex: 0, combatantName: 'Hero' });
-	assert.deepEqual(goblin, { kind: 'played', combatantIndex: 1, combatantName: 'Goblin', cardId: card.id, card, cardName: card.name, summary: describeEffects(card), badge: null, roll: null });
+	assert.deepEqual(goblin, { kind: 'played', combatantIndex: 1, combatantName: 'Goblin', cardId: card.id, card, cardName: card.name, summary: describeEffects(card), details: describeCardDetails(card), badge: null, roll: null });
 });
 
 test('a center play slot for an unknown card shows the card id with no definition', () => {
 	const [hero] = computeCenterPlaySlots(makeView(0), { 0: 'no_such_card' }, cards, NO_LAST_ROLLS);
-	assert.deepEqual(hero, { kind: 'played', combatantIndex: 0, combatantName: 'Hero', cardId: 'no_such_card', card: null, cardName: 'no_such_card', summary: '', badge: null, roll: null });
+	assert.deepEqual(hero, { kind: 'played', combatantIndex: 0, combatantName: 'Hero', cardId: 'no_such_card', card: null, cardName: 'no_such_card', summary: '', details: '', badge: null, roll: null });
+});
+
+test('a played center play slot carries its card\'s full details for the hover tooltip', () => {
+	const strike = actionCard([{ kind: 'damage', amount: 6 }], { id: 'strike', actionCost: 1 });
+	const [hero] = computeCenterPlaySlots(makeView(0), { 0: 'strike' }, new Map([[strike.id, strike]]), NO_LAST_ROLLS);
+	assert.equal(hero?.kind === 'played' && hero.details, 'Action (1 energy): Deal 6 damage to an enemy.');
 });
 
 test('dead combatants keep their center play slot', () => {
@@ -431,6 +437,7 @@ test('a played Chance card\'s center play slot carries its badge and face-range 
 	assert.deepEqual(goblin, {
 		kind: 'played', combatantIndex: 1, combatantName: 'Goblin', cardId: 'gamble', card: gamble, cardName: 'Gamble',
 		summary: 'Draw 1\n4–6: Deal 12\n1–3: Lose 3 HP',
+		details: 'Action (1 energy): Draw 1 card. Roll a d6 (50%): on 4–6, deal 12 damage to an enemy; on 1–3, lose 3 HP.',
 		badge: { sides: 6, hitsOn: 4, odds: 50, glyph: 'square' },
 		roll: null
 	});
@@ -533,6 +540,13 @@ test('hand cards carry each own card in hand order with its definition and row c
 	assert.equal(second!.summary, '');
 });
 
+test('hand cards carry their full card details for the hover tooltip, empty for an unknown card', () => {
+	const strike = actionCard([{ kind: 'damage', amount: 6 }], { id: 'strike', actionCost: 1 });
+	const [known, unknown] = computeHandCards({ view: viewWithHand(['strike', 'no-such-card']), seat: 0, validActions: [], cards: new Map([[strike.id, strike]]), interaction: NO_HAND_INTERACTION });
+	assert.equal(known!.details, 'Action (1 energy): Deal 6 damage to an enemy.');
+	assert.equal(unknown!.details, '');
+});
+
 test('effect summaries describe damage to all enemies', () => {
 	const sweep = { id: 'sweep', name: 'Sweep', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damageAll', amount: 8 }] } as CardDefinition;
 	assert.equal(describeEffects(sweep), 'Deal 8 to all enemies');
@@ -541,6 +555,93 @@ test('effect summaries describe damage to all enemies', () => {
 test('effect summaries read HP loss as Lose N HP, in list order', () => {
 	const bloodPrice = { id: 'blood_price', name: 'Blood Price', colour: 'red', actionCost: 0, synergyCost: 0, action: [{ kind: 'loseHp', amount: 2 }, { kind: 'draw', amount: 3 }] } as CardDefinition;
 	assert.equal(describeEffects(bloodPrice), 'Lose 2 HP, draw 3');
+});
+
+// --- card details (hover tooltip) ---
+
+function actionCard(action: CardDefinition['action'], extra: Partial<CardDefinition> = {}): CardDefinition {
+	return { id: 'test_card', name: 'Test Card', colour: 'red', actionCost: 2, synergyCost: 1, action, ...extra } as CardDefinition;
+}
+
+test('card details read an action card\'s cost and each effect as a full sentence, at the target it lands on', () => {
+	const card = actionCard([
+		{ kind: 'damage', amount: 6 },
+		{ kind: 'defend', amount: 5 },
+		{ kind: 'defendOther', amount: 4 },
+		{ kind: 'damageAll', amount: 10 },
+		{ kind: 'loseHp', amount: 3 },
+		{ kind: 'draw', amount: 2 },
+		{ kind: 'draw', amount: 1 },
+		{ kind: 'heal', amount: 4 },
+		{ kind: 'shieldTeam', amount: 7 }
+	]);
+	assert.equal(describeCardDetails(card), 'Action (2 energy): Deal 6 damage to an enemy. Gain 5 block. Give an ally 4 block. '
+		+ 'Deal 10 damage to all enemies. Lose 3 HP. Draw 2 cards. Draw 1 card. Heal 4 HP. Give every ally, you included, 7 block.');
+});
+
+test('card details end an exhaust card with what exhaust means', () => {
+	const card = actionCard([{ kind: 'shieldTeam', amount: 10 }], { actionCost: 3, exhaust: true });
+	assert.equal(describeCardDetails(card), 'Action (3 energy): Give every ally, you included, 10 block.\n'
+		+ 'Exhaust — removed for the rest of the battle once played.');
+});
+
+test('card details read a Roll in place: die, odds, then the success and failure face ranges', () => {
+	const card = actionCard([
+		{ kind: 'loseHp', amount: 1 },
+		{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }, { kind: 'draw', amount: 1 }], failure: [{ kind: 'loseHp', amount: 3 }] }
+	], { actionCost: 1 });
+	assert.equal(describeCardDetails(card), 'Action (1 energy): Lose 1 HP. Roll a d6 (50%): on 4–6, deal 12 damage to an enemy and draw 1 card; on 1–3, lose 3 HP.');
+});
+
+test('card details give a Roll with no failure branch no failure clause', () => {
+	const card = actionCard([{ kind: 'roll', sides: 20, hitsOn: 20, success: [{ kind: 'damage', amount: 20 }] }], { actionCost: 1 });
+	assert.equal(describeCardDetails(card), 'Action (1 energy): Roll a d20 (5%): on 20, deal 20 damage to an enemy.');
+});
+
+function synergyOnly(synergy: NonNullable<CardDefinition['synergy']>, extra: Partial<CardDefinition> = {}): CardDefinition {
+	return { id: 'test_synergy', name: 'Test Synergy', colour: 'red', actionCost: 1, synergyCost: 2, synergy, ...extra } as CardDefinition;
+}
+
+test('card details explain a synergy card: staging, requirements, its combo effect, and its fallback on expiry', () => {
+	const card = synergyOnly({
+		conditions: [{ type: 'selfHpBelow', threshold: 0.5 }],
+		fallback: [{ kind: 'damage', amount: 10 }],
+		effect: { kind: 'damageAll', amount: 8 },
+		expiresAfterTurn: 1
+	});
+	assert.equal(describeCardDetails(card), 'Synergy (2 energy): Stage it in the synergy strip. Requires: below 50% HP. '
+		+ 'If it pairs with an ally\'s red synergy card: deal 8 damage to all enemies. '
+		+ 'If it expires unpaired at the end of next round: deal 10 damage to an enemy.');
+});
+
+test('a synergy card\'s expiry reads in rounds, and with no fallback it simply expires', () => {
+	const expiring = (expiresAfterTurn: number) => describeCardDetails(synergyOnly({ effect: { kind: 'defend', amount: 6 }, expiresAfterTurn }, { colour: 'blue' }));
+	assert.equal(expiring(0), 'Synergy (2 energy): Stage it in the synergy strip. If it pairs with an ally\'s blue synergy card: gain 6 block. '
+		+ 'Unpaired, it expires at the end of this round.');
+	assert.match(expiring(1), /Unpaired, it expires at the end of next round\.$/);
+	assert.match(expiring(3), /Unpaired, it expires at the end of the round 3 rounds from now\.$/);
+});
+
+const POISON_GLOSSARY = 'Poison: at the start of each of its turns, a poisoned combatant loses HP equal to its poison, ignoring block.';
+
+test('card details end a status card with a glossary line for its status', () => {
+	const card = actionCard([{ kind: 'poison', amount: 4, duration: 3 }], { actionCost: 1 });
+	assert.equal(describeCardDetails(card), `Action (1 energy): Apply 4 poison to an enemy for 3 turns.\n${POISON_GLOSSARY}`);
+});
+
+test('each status a card uses gets one glossary line, in the order it first appears, wherever it appears', () => {
+	const card = actionCard([
+		{ kind: 'poison', amount: 1, duration: 1 },
+		{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'disarm', duration: 1 }, { kind: 'poison', amount: 2, duration: 2 }], failure: [{ kind: 'frail', amount: 2, duration: 2 }] }
+	], { exhaust: true });
+	assert.deepEqual(describeCardDetails(card).split('\n').slice(1), [
+		'Exhaust — removed for the rest of the battle once played.',
+		POISON_GLOSSARY,
+		'Disarm: a disarmed combatant can\'t play cards that deal damage, on either row, until it wears off at the end of its own turns.',
+		'Frail: a frail combatant gains that much less block from each block effect, and gives an ally that much less; team shields are unaffected.'
+	]);
+	const fallbackStrength = synergyOnly({ fallback: [{ kind: 'strength', amount: 5, duration: 2 }], effect: { kind: 'damage', amount: 10 }, expiresAfterTurn: 1 });
+	assert.equal(describeCardDetails(fallbackStrength).split('\n').at(-1), 'Strength: a combatant with strength deals that much extra damage with each hit.');
 });
 
 // --- Chance card face ---
