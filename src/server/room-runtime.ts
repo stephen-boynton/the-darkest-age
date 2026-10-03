@@ -1,14 +1,14 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { parseClientMsg, type ClientMsg, type LastResult, type LobbyMsg, type RoomListEntry, type RoomStateMsg, type RoomStatus, type ServerMsg } from '../net/protocol.js';
 import { createBattleSessionFromSpecs } from '../session/index.js';
-import { ADDED_ENEMY_TEAM, type ModeSeat } from '../content/modes.js';
+import { ADDED_ENEMY_TEAM, MODE_OPENINGS, type ModeSeat } from '../content/modes.js';
 import { combatantSpecFor } from '../content/classes.js';
 import { BattleSession, redactEventsForViewer } from '../session/battle-session.js';
 import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions.js';
 import type { PlayerSession, OwnershipSignal, SeatReleaseReason } from './player-sessions.js';
 import type { BattleCatalog } from '../session/index.js';
 import { DEFAULT_SETTINGS, rulesConfigFor, type Settings } from '../content/settings.js';
-import type { BattleEvent, CardDefinition, CombatantSpec, Intent, Mode, RulesConfig } from '../rules/types.js';
+import type { BattleEvent, BattleOpening, CardDefinition, CombatantSpec, Intent, Mode, RulesConfig } from '../rules/types.js';
 
 /** Socket-like surface the room runtime needs; the ws adapter maps onto this. */
 export interface RoomSocket {
@@ -35,8 +35,11 @@ export interface RoomRuntimeOptions {
   token?: () => string;
   /** Opaque room id generator (must match the wire room grammar); injectable for deterministic tests. */
   roomId?: () => string;
-  /** Test-only session factory; production sessions come from the content catalog. `specs` holds one combatant per seat, each with its chosen deck. */
-  sessionFor?: (specs: readonly CombatantSpec[], seed: number, catalog: BattleCatalog) => BattleSession;
+  /**
+   * Test-only session factory; production sessions come from the content catalog. `specs` holds one combatant per seat,
+   * each with its chosen deck, and `opening` is the room mode's round-1 opening.
+   */
+  sessionFor?: (specs: readonly CombatantSpec[], seed: number, catalog: BattleCatalog, opening?: BattleOpening) => BattleSession;
   /** Session lifetime in milliseconds; sessions never expire when null. */
   sessionLifetimeMs?: number | null;
   /** Reconnect grace period for a disconnected session; registry default when unset. */
@@ -140,7 +143,7 @@ export class RoomRuntime {
     this.seed = options.seed ?? (() => randomInt(0, 2 ** 31));
     const token = options.token ?? (() => randomUUID());
     this.newRoomId = options.roomId ?? (() => randomUUID().replaceAll('-', ''));
-    this.sessionFor = options.sessionFor ?? ((specs, seedValue, cat) => createBattleSessionFromSpecs(specs, seedValue, cat, this.cards, this.rulesConfig));
+    this.sessionFor = options.sessionFor ?? ((specs, seedValue, cat, opening) => createBattleSessionFromSpecs(specs, seedValue, cat, this.cards, opening ? { ...this.rulesConfig, opening } : this.rulesConfig));
     this.onSignal = options.onSignal ?? (() => undefined);
     this.sessions = options.sessions ?? new PlayerSessionRegistry({
       clock: this.clock,
@@ -431,13 +434,13 @@ export class RoomRuntime {
     const humans = room.seats.filter(seat => seat.spec.controller === 'human');
     if (!humans.every(seat => seat.owner && seat.ready)) throw new Refusal('every human seat must be filled and ready');
     const specs = room.seats.map(seat => combatantSpecFor(seat.spec, seat.classId, this.catalog.classes.get(seat.classId)!, seat.deckId));
-    room.session = this.sessionFor(specs, this.seed(), this.catalog);
+    room.session = this.sessionFor(specs, this.seed(), this.catalog, MODE_OPENINGS[room.mode]);
     room.status = 'in_battle';
     room.lastResult = null;
     room.battles += 1;
     this.onSignal({ event: 'battle_started', outcome: 'ok', roomId: room.id });
     this.sendRoomState(room);
-    // An AI seat that wins round-1 initiative opens: its turns resolve before anyone's first update, as after an intent.
+    // An AI seat that opens round 1 (pvp has none; a pve or coop room opens on the players) goes first: its turns resolve before anyone's first update, as after an intent.
     const opening = [...room.session.openingEvents, ...room.session.playAiTurn().events];
     // Arm before sending so turnMsRemaining reflects the fresh deadline.
     this.armTurnTimer(room);

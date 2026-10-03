@@ -1,8 +1,12 @@
+import { MODE_OPENINGS } from '../content/modes.js';
+import type { BattleOpening } from '../rules/types.js';
 import type { BalanceMatchup, BalanceRequest, BalanceSeat } from './balance.js';
 
 /** The same seats once under each AI profile, so a skill-floor problem can be told from an overpowered class. */
-function underBothProfiles(name: string, seats: ReadonlyArray<Omit<BalanceSeat, 'aiProfile'>>): BalanceMatchup[] {
-  return (['rules', 'planner'] as const).map(aiProfile => ({ name: `${name} (${aiProfile})`, seats: seats.map(seat => ({ ...seat, aiProfile })) }));
+function underBothProfiles(name: string, seats: ReadonlyArray<Omit<BalanceSeat, 'aiProfile'>>, opening?: BattleOpening): BalanceMatchup[] {
+  return (['rules', 'planner'] as const).map(aiProfile => ({
+    name: `${name} (${aiProfile})`, seats: seats.map(seat => ({ ...seat, aiProfile })), ...(opening === undefined ? {} : { opening })
+  }));
 }
 
 const SEEDS = { from: 0, count: 500 };
@@ -29,14 +33,14 @@ export const BALANCE_PRESETS: Readonly<Record<string, BalanceRequest>> = {
     seeds: SEEDS, turnCap: TURN_CAP
   },
   'pve-warden-vs-queen': {
-    matchups: underBothProfiles('pve Warden vs Spider Queen', [{ team: 0, classId: 'warden' }, { team: 1, classId: 'spider_queen' }]),
+    matchups: underBothProfiles('pve Warden vs Spider Queen', [{ team: 0, classId: 'warden' }, { team: 1, classId: 'spider_queen' }], MODE_OPENINGS.pve),
     seeds: SEEDS, turnCap: TURN_CAP
   },
   'coop-queen-and-spiders': {
     matchups: underBothProfiles('coop Warden + Pyrotechnik vs Queen + Baby Spiders', [
       { team: 0, classId: 'warden' }, { team: 0, classId: 'pyrotechnik' },
       { team: 1, classId: 'spider_queen' }, { team: 1, classId: 'baby_spider' }, { team: 1, classId: 'baby_spider' }
-    ]),
+    ], MODE_OPENINGS.coop),
     seeds: SEEDS, turnCap: TURN_CAP
   }
 };

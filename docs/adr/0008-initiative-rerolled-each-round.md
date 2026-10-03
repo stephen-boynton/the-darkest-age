@@ -1,6 +1,6 @@
 # ADR 0008: Initiative is re-rolled each round and stored in battle state
 
-Status: Accepted
+Status: Accepted. Point 1 amended by ADR 0013 (round 1 is rolled under the battle's opening).
 
 ## Context
 

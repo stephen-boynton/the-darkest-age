@@ -109,14 +109,18 @@ export interface BattleState {
 export type Intent = { kind: 'PLAY_CARD'; cardIndex: number; row: CardRow; targetIndex?: number } | { kind: 'END_TURN' };
 export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target' | 'condition_unmet' | 'combo_blocked' | 'disarmed';
 
+/** How round 1's turn order is formed; later rounds always roll plain initiative. */
+export type BattleOpening = { kind: 'initiative' } | { kind: 'teamFirst'; team: number } | { kind: 'surprise'; team: number };
 /**
- * Rules configuration; absent fields fall back to their defaults (comboScope: 'team', initiativeDie: 20, the built-in
- * AI profiles). `aiProfiles` overrides entries of `AI_PROFILES` by id.
+ * Rules configuration; absent fields fall back to their defaults (comboScope: 'team', initiativeDie: 20, opening: a plain
+ * initiative roll, the built-in AI profiles). `aiProfiles` overrides entries of `AI_PROFILES` by id.
  */
 export interface RulesConfig {
   comboScope?: ComboScope;
   /** Sides of the die each combatant rolls for initiative. */
   initiativeDie?: number;
+  /** Round 1's order (absent means a plain initiative roll). Read only when the battle is built: its result lives in `BattleState.initiative`. */
+  opening?: BattleOpening;
   aiProfiles?: Readonly<Partial<Record<AiProfileId, AiProfile>>>;
 }
 /** Resolves a config's comboScope to its default ('team'). */

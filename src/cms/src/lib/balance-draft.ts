@@ -1,7 +1,7 @@
 // Balance Lab form model: one matchup of two teams, edited as a draft and
 // flattened into the BalanceRequest the balance CLI runs (src/sim/balance.ts).
 import { gamesInRequest, type BalanceMatchup, type BalanceRequest, type BalanceSeat } from '../../../sim/balance.js';
-import type { AiProfileId, ComboScope } from '../../../rules/types.js';
+import type { AiProfileId, BattleOpening, ComboScope } from '../../../rules/types.js';
 import { isAiProfileId } from '../../../rules/ai-profiles.js';
 import type { FieldError } from './types.js';
 
@@ -24,6 +24,8 @@ export interface BalanceDraft {
 	turnCap: number;
 	/** Absent: the settings' combo scope. */
 	comboScope?: ComboScope;
+	/** How round 1 is ordered; absent: a plain initiative roll. */
+	opening?: BattleOpening;
 }
 
 /** The profiles a both-profiles draft runs under, in the presets' order and naming (`underBothProfiles`). */
@@ -50,6 +52,7 @@ export function draftToRequest(draft: BalanceDraft): BalanceRequest {
 		name,
 		seats: seats(aiProfile),
 		...(draft.comboScope === undefined ? {} : { comboScope: draft.comboScope }),
+		...(draft.opening === undefined ? {} : { opening: { ...draft.opening } }),
 	});
 	return {
 		matchups: draft.bothProfiles
@@ -83,10 +86,11 @@ export function requestToDraft(request: BalanceRequest): BalanceDraft {
 		seedCount: request.seeds.count,
 		turnCap: request.turnCap,
 		...(first.comboScope === undefined ? {} : { comboScope: first.comboScope }),
+		...(first.opening === undefined ? {} : { opening: { ...first.opening } }),
 	};
 }
 
-/** Field errors, keyed `name`, `teams.<team>`, `teams.<team>.<seat>.<field>`, `seedsFrom`, `seedCount`, `turnCap`. */
+/** Field errors, keyed `name`, `teams.<team>`, `teams.<team>.<seat>.<field>`, `opening`, `seedsFrom`, `seedCount`, `turnCap`. */
 export function validateBalanceDraft(draft: BalanceDraft, known: { classIds: readonly string[]; deckIds: readonly string[] }): FieldError[] {
 	const errors: FieldError[] = [];
 	if (draft.name.trim() === '') errors.push({ field: 'name', message: 'Name the matchup' });
@@ -99,6 +103,9 @@ export function validateBalanceDraft(draft: BalanceDraft, known: { classIds: rea
 			if (!draft.bothProfiles && !isAiProfileId(seat.aiProfile)) errors.push({ field: `${at}.aiProfile`, message: `Unknown AI profile: ${seat.aiProfile}` });
 		});
 	});
+	if (draft.opening !== undefined && draft.opening.kind !== 'initiative' && draft.opening.team !== 0 && draft.opening.team !== 1) {
+		errors.push({ field: 'opening', message: 'The opening team must be team 0 or team 1' });
+	}
 	if (!Number.isInteger(draft.seedsFrom) || draft.seedsFrom < 0) errors.push({ field: 'seedsFrom', message: 'Seed start must be a whole number, 0 or more' });
 	if (!Number.isInteger(draft.seedCount) || draft.seedCount < 1) errors.push({ field: 'seedCount', message: 'Seeds must be a whole number, 1 or more' });
 	if (!Number.isInteger(draft.turnCap) || draft.turnCap < 1) errors.push({ field: 'turnCap', message: 'Turn cap must be a whole number, 1 or more' });
@@ -112,7 +119,7 @@ function bothProfilesName(matchups: readonly BalanceMatchup[]): string | undefin
 	if (!matchups[0]!.name.endsWith(suffix)) return undefined;
 	const name = matchups[0]!.name.slice(0, -suffix.length);
 	const withoutProfile = (matchup: BalanceMatchup) =>
-		JSON.stringify({ seats: matchup.seats.map((seat) => ({ team: seat.team, classId: seat.classId, deckId: seat.deckId })), comboScope: matchup.comboScope });
+		JSON.stringify({ seats: matchup.seats.map((seat) => ({ team: seat.team, classId: seat.classId, deckId: seat.deckId })), comboScope: matchup.comboScope, opening: matchup.opening });
 	const paired = matchups.every((matchup, index) =>
 		matchup.name === `${name} (${BOTH_PROFILES[index]})`
 		&& matchup.seats.every((seat) => seat.aiProfile === BOTH_PROFILES[index])

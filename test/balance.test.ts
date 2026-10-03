@@ -363,3 +363,41 @@ test('the class table gains trait columns only when some class has a trait that 
 test('trait totals merge exactly across adjacent seed ranges', () => {
   assert.deepEqual(mergeBalanceReports([traitRun({ from: 0, count: 2 }), traitRun({ from: 2, count: 2 })]), traitRun({ from: 0, count: 4 }));
 });
+
+/** The duel mirror with an opening on its matchup. */
+const openedDuel = (seeds: { from: number; count: number }, opening: NonNullable<BalanceRequest['matchups'][number]['opening']>): BalanceRequest => {
+  const request = duel(seeds);
+  return { ...request, matchups: [{ ...request.matchups[0]!, opening }] };
+};
+
+test("a matchup's opening reaches its battles: under surprise or team first, that team moves first in every game", () => {
+  for (const opening of [{ kind: 'surprise', team: 0 }, { kind: 'teamFirst', team: 1 }] as const) {
+    const matchup = runBalance(openedDuel({ from: 0, count: 6 }, opening), { catalog: fixtureCatalog }).matchups[0]!;
+    assert.equal(matchup.games, 12);
+    assert.deepEqual(matchup.movedFirst, { 0: opening.team === 0 ? 12 : 0, 1: opening.team === 1 ? 12 : 0 }, opening.kind);
+  }
+});
+
+test('the report states each matchup\'s opening, defaulting to initiative, and merging keeps it', () => {
+  assert.deepEqual(runBalance(duel({ from: 0, count: 1 }), { catalog: fixtureCatalog }).matchups[0]!.opening, { kind: 'initiative' });
+  const opening = { kind: 'surprise', team: 1 } as const;
+  const whole = runBalance(openedDuel({ from: 4, count: 5 }, opening), { catalog: fixtureCatalog });
+  assert.deepEqual(whole.matchups[0]!.opening, opening);
+  const merged = mergeBalanceReports([runBalance(openedDuel({ from: 4, count: 2 }, opening), { catalog: fixtureCatalog }), runBalance(openedDuel({ from: 6, count: 3 }, opening), { catalog: fixtureCatalog })]);
+  assert.deepEqual(merged, whole);
+});
+
+test('a report from before openings merges as an initiative opening', () => {
+  const report = runBalance(duel({ from: 0, count: 2 }), { catalog: fixtureCatalog });
+  const old = structuredClone(report);
+  for (const matchup of old.matchups) delete (matchup as { opening?: unknown }).opening;
+  assert.deepEqual(mergeBalanceReports([old]).matchups[0]!.opening, { kind: 'initiative' });
+});
+
+test('the summary states each matchup\'s opening beside its combo scope', () => {
+  const line = (opening?: Parameters<typeof openedDuel>[1]) =>
+    balanceSummaryMarkdown(runBalance(opening ? openedDuel({ from: 0, count: 1 }, opening) : duel({ from: 0, count: 1 }), { catalog: fixtureCatalog })).split('\n').find(l => l.includes('comboScope'))!;
+  assert.match(line(), /opening: initiative/);
+  assert.match(line({ kind: 'teamFirst', team: 0 }), /team 0 first/);
+  assert.match(line({ kind: 'surprise', team: 1 }), /team 1 surprises/);
+});

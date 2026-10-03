@@ -69,6 +69,30 @@ describe('balance draft', () => {
 		]);
 	});
 
+	it('carries an opening onto every matchup and reads it back, single or both profiles', () => {
+		for (const bothProfiles of [true, false]) {
+			const draft: BalanceDraft = { ...coop, bothProfiles, opening: { kind: 'surprise', team: 1 } };
+			const request = draftToRequest(draft);
+			expect(request.matchups.every((m) => JSON.stringify(m.opening) === JSON.stringify({ kind: 'surprise', team: 1 }))).toBe(true);
+			const read = requestToDraft(request);
+			expect(read.bothProfiles).toBe(bothProfiles);
+			expect(read.opening).toStrictEqual({ kind: 'surprise', team: 1 });
+			if (!bothProfiles) expect(read).toStrictEqual(draft);
+		}
+		expect(draftToRequest(coop).matchups.every((m) => !('opening' in m))).toBe(true);
+	});
+
+	it('pairs both profiles only when their openings match', () => {
+		const request = draftToRequest({ ...coop, opening: { kind: 'teamFirst', team: 0 } });
+		request.matchups[1]!.opening = { kind: 'teamFirst', team: 1 };
+		expect(requestToDraft(request).bothProfiles).toBe(false);
+	});
+
+	it('reports an opening team other than 0 or 1 under opening', () => {
+		expect(validateBalanceDraft({ ...coop, opening: { kind: 'surprise', team: 2 } }, known).map((e) => e.field)).toEqual(['opening']);
+		expect(validateBalanceDraft({ ...coop, opening: { kind: 'teamFirst', team: 1 } }, known)).toEqual([]);
+	});
+
 	it('ignores per-seat profiles while running under both', () => {
 		const draft: BalanceDraft = { ...coop, teams: [[{ classId: 'warden', aiProfile: 'genius' as never }], coop.teams[1]] };
 		expect(validateBalanceDraft(draft, known)).toEqual([]);

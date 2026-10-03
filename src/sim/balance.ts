@@ -3,17 +3,19 @@ import { chooseEnemyIntent } from '../rules/enemy-policy.js';
 import { rowCost } from '../rules/resolve.js';
 import { hitChance } from '../rules/roll.js';
 import { defaultComboScope } from '../rules/types.js';
-import type { BattleEvent, BattleState, CardDefinition, ComboScope, CombatantSpec, Intent, RulesConfig } from '../rules/types.js';
+import type { BattleEvent, BattleOpening, BattleState, CardDefinition, ComboScope, CombatantSpec, Intent, RulesConfig } from '../rules/types.js';
 import { BattleSession } from '../session/battle-session.js';
 import { combatantSpecFor } from '../content/classes.js';
 import type { ContentCatalog } from '../content/catalog.js';
 
 /** One seat of a matchup: every seat in a balance run is AI-controlled. */
 export interface BalanceSeat { team: number; classId: string; deckId?: string; aiProfile: string }
-export interface BalanceMatchup { name: string; seats: BalanceSeat[]; comboScope?: ComboScope }
+/** A matchup's seats and the rules it overrides; an absent `opening` rolls round 1 as plain initiative. */
+export interface BalanceMatchup { name: string; seats: BalanceSeat[]; comboScope?: ComboScope; opening?: BattleOpening }
 /**
  * What a balance run plays: each matchup over each seed in the range, twice (the second time with the teams' seats
- * swapped). Initiative decides who acts first; the swap varies the seat-order tiebreaks and RNG draws.
+ * swapped). The matchup's opening decides who acts first; the swap varies the seat-order tiebreaks and RNG draws, and
+ * keeps team numbers, so an opening's team is the same side in both games.
  */
 export interface BalanceRequest {
   matchups: BalanceMatchup[];
@@ -37,7 +39,7 @@ export interface MatchupTotals {
   teamWins: Record<number, number>;
   wipeDraws: number;
   turnCapDraws: number;
-  /** Games in which each team acted first: the team of the round-1 initiative winner. */
+  /** Games in which each team acted first: the team of round 1's first entry. */
   movedFirst: Record<number, number>;
   firstMoverWins: number;
   roundsSum: number;
@@ -136,6 +138,8 @@ export interface MatchupReport {
   synergy: SynergyTotals;
   /** The matchup's combo scope, which synergy outcomes depend on. */
   comboScope: ComboScope;
+  /** How the matchup's round 1 was ordered, which the first-mover figures depend on. */
+  opening: BattleOpening;
   waste: { energyUnspentPerTurn: number; cardsDiscardedPerTurn: number };
   health: { rejections: number; turnCapHits: number; stalls: number };
   totals: MatchupTotals;
@@ -164,7 +168,7 @@ export interface BalanceOptions {
   catalog: BalanceCatalog;
   /** Test-only policy override; balance runs always play `chooseEnemyIntent`. */
   policy?: BalancePolicy;
-  /** Rules every matchup plays under (initiative die, AI profiles); a matchup's own `comboScope` overrides its base. The CLI passes the game's settings. */
+  /** Rules every matchup plays under (initiative die, AI profiles); a matchup's own `comboScope` and `opening` override its base. The CLI passes the game's settings. */
   rules?: RulesConfig;
 }
 
@@ -177,14 +181,18 @@ export function runBalance(request: BalanceRequest, options: BalanceOptions): Ba
   const policy = options.policy ?? chooseEnemyIntent;
   const matchups = request.matchups.map(matchup => {
     const totals = emptyTotals(matchup);
-    const config: RulesConfig = matchup.comboScope === undefined ? { ...options.rules } : { ...options.rules, comboScope: matchup.comboScope };
+    const config: RulesConfig = {
+      ...options.rules,
+      ...(matchup.comboScope === undefined ? {} : { comboScope: matchup.comboScope }),
+      ...(matchup.opening === undefined ? {} : { opening: matchup.opening })
+    };
     for (let seed = request.seeds.from; seed < request.seeds.from + request.seeds.count; seed++) {
       for (const swapped of [false, true]) {
         const specs = matchupSpecs(matchup, swapped, options.catalog);
         addOutcome(totals, playBattle(specs, seed, options.catalog, cards, config, request.turnCap, policy), cards);
       }
     }
-    return deriveMatchup(matchup.name, defaultComboScope(config), sortTree(totals));
+    return deriveMatchup(matchup.name, defaultComboScope(config), openingOf(config), sortTree(totals));
   });
   return { request: structuredClone(request), matchups };
 }
@@ -207,7 +215,7 @@ export function mergeBalanceReports(reports: readonly BalanceReport[]): BalanceR
   }
   const request: BalanceRequest = { ...structuredClone(first.request), seeds: { from: first.request.seeds.from, count: next - first.request.seeds.from } };
   const matchups = first.matchups.map((matchup, index) =>
-    deriveMatchup(matchup.name, matchup.comboScope, sorted.map(report => report.matchups[index]!.totals).reduce(addTrees)));
+    deriveMatchup(matchup.name, matchup.comboScope, openingOf(matchup), sorted.map(report => report.matchups[index]!.totals).reduce(addTrees)));
   return { request, matchups };
 }
 
@@ -291,7 +299,7 @@ function addOutcome(totals: MatchupTotals, outcome: BattleOutcome, cards: Readon
   if (outcome.kind === 'rejected') { totals.rejections++; return; }
   if (outcome.kind === 'stalled') { totals.stalls++; return; }
   foldMetrics(totals, outcome, outcome.kind === 'ended' ? outcome.winnerTeam : null, cards);
-  // The round-1 initiative winner's team: the seat order no longer decides who acts first.
+  // The team of round 1's first entry: the opening, not the seat order, decides who acts first.
   const firstMover = outcome.initial.combatants[outcome.initial.activeIndex]!.team;
   totals.games++;
   totals.movedFirst[firstMover]!++;
@@ -433,7 +441,12 @@ function compareKeys(a: string, b: string): number {
   return Number.isNaN(numeric) ? (a < b ? -1 : a > b ? 1 : 0) : numeric;
 }
 
-function deriveMatchup(name: string, comboScope: ComboScope, totals: MatchupTotals): MatchupReport {
+/** A config's or report's opening; absent (as in reports from before openings) means a plain initiative roll. */
+function openingOf(source: { opening?: BattleOpening | undefined }): BattleOpening {
+  return structuredClone(source.opening ?? { kind: 'initiative' });
+}
+
+function deriveMatchup(name: string, comboScope: ComboScope, opening: BattleOpening, totals: MatchupTotals): MatchupReport {
   const decisive = totals.games - totals.wipeDraws - totals.turnCapDraws;
   const mean = totals.games === 0 ? 0 : totals.roundsSum / totals.games;
   const variance = totals.games === 0 ? 0 : Math.max(0, totals.roundsSquaredSum / totals.games - mean * mean);
@@ -459,6 +472,7 @@ function deriveMatchup(name: string, comboScope: ComboScope, totals: MatchupTota
       Object.fromEntries(Object.entries(byDie).map(([die, t]) => [die, deriveRolls(die, t)]))])),
     synergy: { ...totals.synergy },
     comboScope,
+    opening,
     waste: { energyUnspentPerTurn: ratio(totals.waste.energyUnspent, totals.waste.turns), cardsDiscardedPerTurn: ratio(totals.waste.cardsDiscarded, totals.waste.turns) },
     health: { rejections: totals.rejections, turnCapHits: totals.turnCapDraws, stalls: totals.stalls },
     totals: structuredClone(totals)

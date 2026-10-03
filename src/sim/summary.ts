@@ -1,3 +1,4 @@
+import type { BattleOpening } from '../rules/types.js';
 import type { BalanceReport, MatchupReport } from './balance.js';
 
 // Number formats shared with the CMS Balance screen, so its figures read exactly as the Markdown report's.
@@ -16,7 +17,7 @@ export function balanceSummaryMarkdown(report: BalanceReport): string {
   const lines = [
     '# Balance run',
     '',
-    `Seeds ${seeds.from}–${seeds.from + seeds.count - 1} (${seeds.count}), each played twice with the teams' seats swapped; turn cap ${turnCap}. The first mover is the team that wins round 1's initiative.`,
+    `Seeds ${seeds.from}–${seeds.from + seeds.count - 1} (${seeds.count}), each played twice with the teams' seats swapped; turn cap ${turnCap}. The first mover is the team that takes round 1's first turn, as each matchup's opening decides.`,
     ''
   ];
   for (const matchup of report.matchups) lines.push(...matchupSection(matchup), '');
@@ -24,7 +25,7 @@ export function balanceSummaryMarkdown(report: BalanceReport): string {
 }
 
 function matchupSection(matchup: MatchupReport): string[] {
-  const lines = [`## ${matchup.name}`, '', `${matchup.games} games, comboScope \`${matchup.comboScope}\`.`, ''];
+  const lines = [`## ${matchup.name}`, '', `${matchup.games} games, comboScope \`${matchup.comboScope}\`, ${openingLabel(matchup.opening)}.`, ''];
   lines.push('| Team | Wins | Win rate | 95% CI |', '| --- | --- | --- | --- |');
   for (const [team, wins] of Object.entries(matchup.teamWins)) {
     lines.push(`| ${team} | ${wins} | ${matchup.games === 0 ? '–' : percent(wins / matchup.games)} | ${range(matchup.winRateCI[Number(team)]!)} |`);
@@ -54,6 +55,12 @@ function matchupSection(matchup: MatchupReport): string[] {
   }
   lines.push(...rollsTable(matchup));
   return lines;
+}
+
+/** How a matchup's round 1 was ordered, in words (shared with the CMS Balance screen); a report from before openings rolled plain initiative. */
+export function openingLabel(opening: BattleOpening | undefined): string {
+  if (opening === undefined || opening.kind === 'initiative') return 'opening: initiative';
+  return opening.kind === 'teamFirst' ? `team ${opening.team} first` : `team ${opening.team} surprises`;
 }
 
 /** The Rolls table, one row per card and die; left out when the matchup made no rolls. */

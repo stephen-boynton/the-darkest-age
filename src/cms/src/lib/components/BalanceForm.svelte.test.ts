@@ -66,4 +66,23 @@ describe('BalanceForm', () => {
 		await fireEvent.click(screen.getByLabelText('Run under both AI profiles'))
 		expect(screen.getByTestId('games-count').textContent).toContain('= 100 games')
 	})
+
+	it('picking an opening sets the draft\'s opening and explains it', async () => {
+		const draft = renderForm()
+		await fireEvent.change(screen.getByLabelText('Opening round'), { target: { value: 'surprise:1' } })
+		expect(draft.opening).toEqual({ kind: 'surprise', team: 1 })
+		expect(screen.getByTestId('opening-hint').textContent).toContain('Team 0 skips round 1')
+		await fireEvent.change(screen.getByLabelText('Opening round'), { target: { value: 'initiative' } })
+		expect(draft.opening).toBeUndefined()
+	})
+
+	it('loading a preset sets its opening, or clears one it does not have', async () => {
+		const draft = renderForm({ ...emptyBalanceDraft(), opening: { kind: 'surprise', team: 1 } })
+		await fireEvent.change(screen.getByLabelText('Load preset'), { target: { value: 'pve-warden-vs-queen' } })
+		expect(draft.opening).toEqual({ kind: 'teamFirst', team: 0 })
+		expect((screen.getByLabelText('Opening round') as HTMLSelectElement).value).toBe('first:0')
+		await fireEvent.change(screen.getByLabelText('Load preset'), { target: { value: 'chance-warden' } })
+		expect(draft.opening).toBeUndefined()
+		expect((screen.getByLabelText('Opening round') as HTMLSelectElement).value).toBe('initiative')
+	})
 })

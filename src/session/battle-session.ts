@@ -6,7 +6,7 @@ import { computeValidActions } from '../rules/valid-actions.js';
 import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, InitiativeEntry, Intent, Mode, Phase, RejectReason, RulesConfig, SynergySlot, ValidAction } from '../rules/types.js';
 import type { RecordedIntent } from './replay.js';
 import { combatantSpecFor, type CanonicalClass } from '../content/classes.js';
-import type { ModeSeat } from '../content/modes.js';
+import { MODE_OPENINGS, type ModeSeat } from '../content/modes.js';
 
 /** Public, per-combatant view fields every seat may see (SPEC hidden-information table). */
 export interface PublicCombatantView {
@@ -67,7 +67,8 @@ export interface BattleCatalog {
  * Session construction from a mode and a server-generated seed: the one seam
  * transport code uses to start a battle, so rooms never call Rules directly.
  * Each seat plays its mode-spec class; `deckIds` holds one chosen deck id per
- * combatant index, and the class's default deck applies when omitted.
+ * combatant index, and the class's default deck applies when omitted. Round 1 opens as the mode's
+ * `MODE_OPENINGS` entry unless `config.opening` names another.
  */
 export function createBattleSession(mode: Mode, seed: number, catalog: BattleCatalog, cards?: ReadonlyMap<string, CardDefinition>, deckIds?: readonly string[], config: RulesConfig = {}): BattleSession {
   const seats = catalog.modeSpecs[mode];
@@ -77,7 +78,7 @@ export function createBattleSession(mode: Mode, seed: number, catalog: BattleCat
     if (!klass) throw new Error(`Mode ${mode} combatant ${seat.id} references unknown class: ${seat.classId}`);
     return combatantSpecFor(seat, seat.classId, klass, deckIds?.[index]);
   });
-  return createBattleSessionFromSpecs(specs, seed, catalog, cards, config);
+  return createBattleSessionFromSpecs(specs, seed, catalog, cards, { opening: MODE_OPENINGS[mode], ...config });
 }
 
 /**

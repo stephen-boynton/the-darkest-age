@@ -82,9 +82,10 @@ test('decks are shuffled with the seeded battle rng in specification order', () 
     return result.items;
   });
   const battle = battleFor('pve', 123);
-  // Round 1's initiative is rolled from the rng the shuffles leave behind.
+  // Round 1's initiative is rolled from the rng the shuffles leave behind; pve opens with the players' side first.
   const rolled = rollInitiative({ ...battle, rngState: state });
-  assert.deepEqual(battle.initiative, rolled.entries);
+  const teamOf = (entry: { combatantIndex: number }) => battle.combatants[entry.combatantIndex]!.team;
+  assert.deepEqual(battle.initiative, [...rolled.entries.filter(e => teamOf(e) === 0), ...rolled.entries.filter(e => teamOf(e) !== 0)]);
   assert.equal(battle.rngState, rolled.rngState);
   // The winner's turn-1 draw comes off the top (the end) of its shuffled deck, so its remaining deck is
   // the shuffled order with the drawn cards popped off, and its hand is those popped cards in draw order.
@@ -162,4 +163,27 @@ test("battle creation copies each combatant's AI profile into the battle state",
 
 test('battle creation throws on an unknown AI profile', () => {
   assert.throws(() => createBattleFromSpecs(profileSpecs('genius'), 1, catalog.decks), /Combatant e references unknown AI profile: genius/);
+});
+
+test('pve and coop open with the players: team 0 holds the start of round 1, whatever the seed', () => {
+  for (const mode of ['pve', 'coop'] as const) {
+    for (let seed = 0; seed < 60; seed++) {
+      const battle = battleFor(mode, seed);
+      const teams = battle.initiative.map(e => battle.combatants[e.combatantIndex]!.team);
+      assert.deepEqual(teams, [...teams].sort(), `${mode} seed ${seed}: every team-0 entry before team 1`);
+      assert.equal(battle.combatants[battle.activeIndex]!.team, 0);
+    }
+  }
+});
+
+test('pvp keeps the plain round-1 roll, and an explicit opening overrides the mode', () => {
+  let enemyFirst = 0;
+  for (let seed = 0; seed < 60; seed++) {
+    const battle = battleFor('pvp', seed);
+    if (battle.combatants[battle.activeIndex]!.team === 1) enemyFirst++;
+    assert.deepEqual(battle.initiative, createBattleSession('pvp', seed, catalog, undefined, undefined, { opening: { kind: 'initiative' } }).state.initiative);
+  }
+  assert.ok(enemyFirst > 0, 'team 1 can open a pvp battle');
+  const surprised = createBattleSession('pve', 3, catalog, undefined, undefined, { opening: { kind: 'surprise', team: 1 } }).state;
+  assert.deepEqual(surprised.initiative.map(e => surprised.combatants[e.combatantIndex]!.team), [1]);
 });

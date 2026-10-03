@@ -2,7 +2,7 @@
 	// Balance Lab run form: two teams of AI seats, the seeds to play, and the
 	// run button with its progress. Edits a BalanceDraft; BalanceLab runs it.
 	import { AI_PROFILES, DEFAULT_AI_PROFILE } from '../../../../rules/ai-profiles.js';
-	import type { AiProfileId } from '../../../../rules/types.js';
+	import type { AiProfileId, BattleOpening } from '../../../../rules/types.js';
 	import type { BalanceRequest } from '../../../../sim/balance.js';
 	import { gamesInDraft, requestToDraft, type BalanceDraft } from '../balance-draft';
 	import type { RunState } from '../balance-store';
@@ -43,6 +43,7 @@
 			// In place, so the parent's draft follows whether or not it binds.
 			const loaded = requestToDraft(request);
 			if (loaded.comboScope === undefined) delete draft.comboScope;
+			if (loaded.opening === undefined) delete draft.opening;
 			Object.assign(draft, loaded);
 			advanced = draft.seedsFrom !== 0 || draft.comboScope !== undefined;
 		}
@@ -62,6 +63,29 @@
 		if (value === 'team' || value === 'any') draft.comboScope = value;
 		else delete draft.comboScope;
 	}
+
+	/** The opening select's options: `initiative`, `first:<team>` or `surprise:<team>`, mapped by `setOpening`. */
+	const OPENINGS: Array<{ value: string; label: string; hint: string }> = [
+		{ value: 'initiative', label: 'Initiative roll (PvP)', hint: 'Everyone rolls initiative, every round.' },
+		{ value: 'first:0', label: 'Team 0 goes first (PvE / co-op)', hint: 'Everyone rolls; all of team 0 acts in its rolled order, then team 1. Plain rolls from round 2.' },
+		{ value: 'first:1', label: 'Team 1 goes first', hint: 'Everyone rolls; all of team 1 acts in its rolled order, then team 0. Plain rolls from round 2.' },
+		{ value: 'surprise:0', label: 'Team 0 surprises', hint: 'Team 1 skips round 1; everyone rolls from round 2.' },
+		{ value: 'surprise:1', label: 'Team 1 surprises', hint: 'Team 0 skips round 1; everyone rolls from round 2.' },
+	];
+
+	function openingValue(opening: BattleOpening | undefined): string {
+		if (opening === undefined || opening.kind === 'initiative') return 'initiative';
+		return `${opening.kind === 'teamFirst' ? 'first' : 'surprise'}:${opening.team}`;
+	}
+
+	function setOpening(value: string) {
+		const [kind, team] = value.split(':');
+		if (kind === 'first') draft.opening = { kind: 'teamFirst', team: Number(team) };
+		else if (kind === 'surprise') draft.opening = { kind: 'surprise', team: Number(team) };
+		else delete draft.opening;
+	}
+
+	const opening = $derived(OPENINGS.find((o) => o.value === openingValue(draft.opening)));
 
 	const input = 'rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm';
 	const hint = 'text-xs text-gray-500';
@@ -125,6 +149,18 @@
 				{@render fieldErrors(`teams.${team}`)}
 			</section>
 		{/each}
+	</div>
+
+	<div>
+		<div class="flex flex-wrap items-center gap-2">
+			<label class="text-sm" for="balance-opening">Opening round</label>
+			<select id="balance-opening" class={input} value={openingValue(draft.opening)} onchange={(e) => setOpening(e.currentTarget.value)}>
+				{#each OPENINGS as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
+				{#if !opening}<option value={openingValue(draft.opening)}>{openingValue(draft.opening)}</option>{/if}
+			</select>
+		</div>
+		{#if opening}<p class={hint} data-testid="opening-hint">{opening.hint}</p>{/if}
+		{@render fieldErrors('opening')}
 	</div>
 
 	<div>

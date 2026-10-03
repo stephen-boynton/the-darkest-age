@@ -3,7 +3,7 @@
 	// side when the run played under both profiles. Figures use the Markdown
 	// report's own formatters, so the two always read the same.
 	import type { BalanceReport, MatchupReport } from '../../../../sim/balance.js';
-	import { balanceSummaryMarkdown, fixed, optionalPercent, percent, range } from '../../../../sim/summary.js';
+	import { balanceSummaryMarkdown, fixed, openingLabel, optionalPercent, percent, range } from '../../../../sim/summary.js';
 
 	let { report }: { report: BalanceReport } = $props();
 
@@ -83,7 +83,7 @@
 	<article class="min-w-0 space-y-4 rounded-lg border border-gray-700 bg-gray-900 p-4" data-testid="matchup-card">
 		<header>
 			<h3 class="font-semibold">{matchup.name}</h3>
-			<p class="text-xs text-gray-500">{matchup.games} games · comboScope <code>{matchup.comboScope}</code></p>
+			<p class="text-xs text-gray-500">{matchup.games} games · comboScope <code>{matchup.comboScope}</code> · {openingLabel(matchup.opening)}</p>
 		</header>
 
 		<!-- Headline: who wins, with draws between the teams. -->

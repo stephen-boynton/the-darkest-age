@@ -279,3 +279,65 @@ test('the initiative die is configurable: a d6 rolls faces 1 to 6, and the wrap 
     for (const entry of result.state.initiative) assert.ok(entry.roll >= 1 && entry.roll <= 4, `wrap d4 face ${entry.roll}`);
   }
 });
+
+// --- opening ---
+
+/** Two per side, seats interleaved, so a team-first order cannot fall out of seat order. */
+const squads = (): CombatantSpec[] => [
+  { ...specs()[0]!, id: 'p1', name: 'P1' }, { ...specs()[1]!, id: 'e1', name: 'E1' },
+  { ...specs()[0]!, id: 'p2', name: 'P2' }, { ...specs()[1]!, id: 'e2', name: 'E2' }
+];
+const teamsOf = (battle: BattleState) => battle.initiative.map(e => battle.combatants[e.combatantIndex]!.team);
+
+test('a teamFirst opening puts that team first in round 1, each side keeping its rolled order', () => {
+  for (const team of [0, 1]) {
+    for (let seed = 0; seed < 40; seed++) {
+      const plain = createBattleFromSpecs(squads(), seed, fixtureCatalog.decks);
+      const battle = createBattleFromSpecs(squads(), seed, fixtureCatalog.decks, { opening: { kind: 'teamFirst', team } });
+      const expected = [...plain.initiative.filter(e => plain.combatants[e.combatantIndex]!.team === team), ...plain.initiative.filter(e => plain.combatants[e.combatantIndex]!.team !== team)];
+      assert.deepEqual(battle.initiative, expected, `seed ${seed}: team ${team}, then the rest, each in rolled order`);
+      assert.deepEqual(teamsOf(battle), [team, team, 1 - team, 1 - team]);
+      assert.equal(battle.activeIndex, battle.initiative[0]!.combatantIndex);
+      assert.equal(battle.combatants[battle.activeIndex]!.hand.length, battle.combatants[battle.activeIndex]!.handDraw, 'the opener is dealt');
+    }
+  }
+});
+
+test('a teamFirst opening draws the same rng as a plain roll', () => {
+  for (let seed = 0; seed < 40; seed++) {
+    const plain = createBattleFromSpecs(squads(), seed, fixtureCatalog.decks);
+    const battle = createBattleFromSpecs(squads(), seed, fixtureCatalog.decks, { opening: { kind: 'teamFirst', team: 0 } });
+    assert.equal(battle.rngState, plain.rngState, `seed ${seed}`);
+  }
+});
+
+test('an initiative opening, or none, is the plain roll', () => {
+  for (let seed = 0; seed < 20; seed++) {
+    assert.deepEqual(createBattleFromSpecs(squads(), seed, fixtureCatalog.decks, { opening: { kind: 'initiative' } }), createBattleFromSpecs(squads(), seed, fixtureCatalog.decks));
+  }
+});
+
+test('a surprise opening rolls only the surprising team, and the surprised side first starts a turn in round 2', () => {
+  for (let seed = 0; seed < 20; seed++) {
+    let battle = createBattleFromSpecs(squads(), seed, fixtureCatalog.decks, { opening: { kind: 'surprise', team: 1 } });
+    assert.deepEqual(teamsOf(battle), [1, 1], `seed ${seed}: only team 1 is in round 1`);
+    assert.ok(sorted(battle.initiative));
+    const events: BattleEvent[] = [];
+    while (battle.combatants[battle.activeIndex]!.team !== 0) {
+      const step = endTurn(battle);
+      events.push(...step.events);
+      battle = step.state;
+    }
+    const started = events.filter((e): e is Extract<BattleEvent, { type: 'TurnStarted' }> => e.type === 'TurnStarted');
+    assert.equal(started.filter(e => e.turnNumber === 1).length, 1, 'round 1 holds just the second team-1 turn after the opener');
+    assert.equal(started.at(-1)!.turnNumber, 2, "the surprised side's first turn is in round 2");
+    const rolled = initiativeOf(events);
+    assert.equal(rolled.length, 1);
+    assert.deepEqual(rolled[0]!.order.map(e => e.combatantIndex).sort(), [0, 1, 2, 3], "round 2's roll includes everyone");
+  }
+});
+
+test('an opening whose team has no combatant throws', () => {
+  assert.throws(() => createBattleFromSpecs(squads(), 1, fixtureCatalog.decks, { opening: { kind: 'surprise', team: 2 } }), /team 2/);
+  assert.throws(() => createBattleFromSpecs(squads(), 1, fixtureCatalog.decks, { opening: { kind: 'teamFirst', team: 5 } }), /team 5/);
+});

@@ -536,3 +536,14 @@ test('malformed lobby messages get a generic error and mutate nothing', () => {
   assert.equal(host.of('room_state').length, snapshots);
 });
 
+
+test('a pve room opens on the human: no AI turn resolves before their first update', () => {
+  for (let seed = 0; seed < 20; seed++) {
+    const { runtime } = lobbyRuntime({ seed: () => seed });
+    const solo = player(runtime, 'Ann').socket;
+    createRoom(runtime, solo, 'pve');
+    readyAndStart(runtime, solo);
+    const events = solo.last('update').events as { type: string; activeIndex?: number }[];
+    assert.deepEqual(events.filter(event => event.type === 'TurnStarted'), [{ type: 'TurnStarted', turnNumber: 1, activeIndex: 0 }], `seed ${seed}`);
+  }
+});
