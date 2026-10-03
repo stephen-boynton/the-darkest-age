@@ -8,14 +8,13 @@ Status: Accepted
 The repository now contains two TypeScript projects with separate toolchains:
 
 - the **game root** (rules, content, session, net, server, client) — Node test runner through `tsx`, ESLint, `tsc --noEmit`, Vite client build;
-- the **card editor** (`src/card-editor/`, Svelte + Vite + Vitest, npm-managed with its own lockfile).
+- the **card editor** (`src/cms/`, Svelte + Vite + Vitest, npm-managed with its own lockfile).
 
 Contributors and CI need one supported command that proves a clean checkout is healthy: type checks, unit/component tests, content validation, asset checks, and production builds for both projects. Nothing here should depend on local, untracked data — a fresh clone must run the documented workflow unchanged.
 
 ## Decision
 
 1. **One supported command.** From the repository root, `pnpm verify` (or `npm run verify`) runs the full validated workflow, in order:
-
    1. Root type check (`tsc --noEmit`)
    2. Root lint (ESLint)
    3. Root tests (Node test runner through `tsx`) — includes content validation and asset checks
@@ -26,7 +25,7 @@ Contributors and CI need one supported command that proves a clean checkout is h
 
    Individual steps remain available (`pnpm build`, `pnpm test`, `pnpm lint`, `pnpm build:client`, and the editor's `npm run dev|check|test|build`), but `verify` is the single command referenced by documentation and CI.
 
-2. **Clean checkout, no ignored local data.** At the game root the only ignored paths are build artifacts and dependency directories (`node_modules/`, `dist/`, `.vite/`, `coverage/`); the editor's own `.gitignore` adds only local-environment exclusions (logs, `*.local`, editor/OS files such as `.idea`, `.vscode`, `.DS_Store`). All content (`src/content/data/`), all art (`src/art/`), and all source are tracked, so `git clone && pnpm install && npm install in src/card-editor && pnpm verify` is fully reproducible.
+2. **Clean checkout, no ignored local data.** At the game root the only ignored paths are build artifacts and dependency directories (`node_modules/`, `dist/`, `.vite/`, `coverage/`); the editor's own `.gitignore` adds only local-environment exclusions (logs, `*.local`, editor/OS files such as `.idea`, `.vscode`, `.DS_Store`). All content (`src/content/data/`), all art (`src/art/`), and all source are tracked, so `git clone && pnpm install && npm install in src/cms && pnpm verify` is fully reproducible.
 
 3. **Bundle boundary.** Editor-only dependencies — Svelte, the editor's Vite toolchain, browser APIs, and the filesystem-facing editor stores — must not enter rules or server bundles. Because both production bundles are built only from tracked sources under `src/`, excluding those dependencies at source level excludes them from every emitted bundle. This is pinned by `test/integration-round-trip.test.ts`, which scans `src/rules`, `src/content`, `src/session`, `src/net`, and `src/server` for forbidden imports and browser globals, and forbids `node:` builtins in `src/rules` (the pure engine).
 
@@ -53,6 +52,6 @@ Contributors and CI need one supported command that proves a clean checkout is h
 ## Consequences
 
 - CI and contributors have exactly one green/red signal for repository health.
-- The editor stays a leaf project: nothing in the game imports from `src/card-editor/` except tests that exercise its canonical store seams (the documented data boundary).
+- The editor stays a leaf project: nothing in the game imports from `src/cms/` except tests that exercise its canonical store seams (the documented data boundary).
 - Test runs that need the editor stores require the editor sources only (they are plain TypeScript; no editor `npm install` is needed for root tests).
 - Production builds for both projects run in every verification, so asset-serving packaging (ADR 0003) and editor-only dependency exclusion are continuously checked.

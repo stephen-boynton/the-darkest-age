@@ -46,14 +46,14 @@ That is sufficient for an internal playable vertical slice, but not for a game t
 
 The coherent pieces of work that will each need their own spec. List in roughly the order they would be implemented.
 
-| # | Name | Description | Size |
-|---|------|-------------|------|
-| 1 | Identity and session contract | Define the minimal player identity, session ownership, lifecycle, and protocol contracts that extend the current reconnect model without pretending to be a complete account system. | medium |
-| 2 | Matchmaking domain and queue lifecycle | Implement pure queueing/allocation decisions and server-owned lifecycle handling for mode compatibility, cancellation, expiry, deduplication, and capacity. | large |
-| 3 | Room handoff and ownership enforcement | Integrate successful allocations with Room creation, seat assignment, reconnect, disconnect, and authoritative update delivery. | large |
-| 4 | Lobby and battle-entry client flow | Add the browser states and protocol handling for identity/session setup, mode selection, queue status, match found, cancellation, and transition into the existing battle canvas. | medium |
-| 5 | Failure, race, and abuse hardening | Verify concurrent queue operations, stale messages, replayed requests, disconnect races, rate limits, and unauthorized room/seat access. | large |
-| 6 | Operational verification and documentation | Add metrics/logging, local development fixtures, end-to-end verification, and documentation for running and diagnosing the matchmaking flow. | medium |
+| #   | Name                                       | Description                                                                                                                                                                          | Size   |
+| --- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
+| 1   | Identity and session contract              | Define the minimal player identity, session ownership, lifecycle, and protocol contracts that extend the current reconnect model without pretending to be a complete account system. | medium |
+| 2   | Matchmaking domain and queue lifecycle     | Implement pure queueing/allocation decisions and server-owned lifecycle handling for mode compatibility, cancellation, expiry, deduplication, and capacity.                          | large  |
+| 3   | Room handoff and ownership enforcement     | Integrate successful allocations with Room creation, seat assignment, reconnect, disconnect, and authoritative update delivery.                                                      | large  |
+| 4   | Lobby and battle-entry client flow         | Add the browser states and protocol handling for identity/session setup, mode selection, queue status, match found, cancellation, and transition into the existing battle canvas.    | medium |
+| 5   | Failure, race, and abuse hardening         | Verify concurrent queue operations, stale messages, replayed requests, disconnect races, rate limits, and unauthorized room/seat access.                                             | large  |
+| 6   | Operational verification and documentation | Add metrics/logging, local development fixtures, end-to-end verification, and documentation for running and diagnosing the matchmaking flow.                                         | medium |
 
 ## Dependencies
 
@@ -61,7 +61,7 @@ The coherent pieces of work that will each need their own spec. List in roughly 
 
 - [Authoritative Multiplayer Runtime](../completed/authoritative-multiplayer-runtime/epic.md) — authoritative rooms, seats, reconnect semantics, protocol, timers, client update flow, and end-to-end verification.
 - [Core Rules Engine](../completed/core-rules-engine/epic.md) and [Combat Systems](../completed/combat-systems/epic.md) — stable mode contracts and deterministic battle behavior.
-- [Integrate Card Editor and Art Assets](../completed/integrate-card-editor-and-art/epic.md) — canonical content and client presentation boundaries.
+- [Integrate Card Editor and Art Assets](../completed/integrate-cms-and-art/epic.md) — canonical content and client presentation boundaries.
 - `ARCHITECTURE.md` and ADRs 0001–0004 — especially the downward import direction, server authority, and clean-checkout verification workflow.
 
 **Sequencing:** Identity/session ownership should be defined before queue allocation. Queue allocation should be proven independently before it is connected to Room creation. The client lobby can be developed against protocol fixtures, but battle entry should not be considered complete until it uses the existing Room and BattleClient path.

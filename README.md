@@ -1,7 +1,7 @@
 # The Darkest Age
 
 A multiplayer card-battle game. Authoritative server (`src/server/`), Vite
-web client (`src/client/`), and a standalone card editor (`src/card-editor/`).
+web client (`src/client/`), and a standalone card editor (`src/cms/`).
 This document covers **running and testing locally**.
 
 The client is presentation-only — it receives authoritative battle views from
@@ -97,14 +97,14 @@ non-guarantees) are in [`docs/lan-playtest.md`](docs/lan-playtest.md).
 The server resolves its bind and advertised URLs from environment variables
 (see `src/server/endpoint-config.ts` for the full precedence rules):
 
-| Env var | Effect |
-| --- | --- |
-| `TDA_PORT` (then `PORT`) | Server port (default **8787**) |
-| `TDA_BIND_HOST` | Explicit bind host (wins over the loopback flag) |
-| `TDA_LOOPBACK_ONLY=1` | Bind `127.0.0.1` only |
-| `TDA_CLIENT_ORIGIN` | Split-deployment browser origin override |
-| `TDA_WS_URL` | Explicit browser WebSocket endpoint override |
-| `TDA_CLIENT_PORT` | Client (Vite) port used in the auto-generated lobby URLs (default **5173**) |
+| Env var                  | Effect                                                                      |
+| ------------------------ | --------------------------------------------------------------------------- |
+| `TDA_PORT` (then `PORT`) | Server port (default **8787**)                                              |
+| `TDA_BIND_HOST`          | Explicit bind host (wins over the loopback flag)                            |
+| `TDA_LOOPBACK_ONLY=1`    | Bind `127.0.0.1` only                                                       |
+| `TDA_CLIENT_ORIGIN`      | Split-deployment browser origin override                                    |
+| `TDA_WS_URL`             | Explicit browser WebSocket endpoint override                                |
+| `TDA_CLIENT_PORT`        | Client (Vite) port used in the auto-generated lobby URLs (default **5173**) |
 
 The startup banner prints the effective bind, the advertised browser URL, the
 WebSocket endpoint (`/ws`), and a development-limitations notice. The server
@@ -128,16 +128,16 @@ This runs, across the game **and** the card editor: type checks, lint, unit
 tests, content validation, asset checks, and production builds. Run the
 individual pieces:
 
-| Script | Purpose |
-| --- | --- |
-| `pnpm test` | Game unit tests (`tsx --test test/**/*.test.ts`) |
-| `pnpm test -- <pattern>` | A subset of game tests by pattern |
-| `pnpm build` | Game type-check (`tsc --noEmit`) |
-| `pnpm lint` | ESLint over the repo |
-| `pnpm build:client` | Production client build (`vite build`) to `dist/` |
+| Script                   | Purpose                                           |
+| ------------------------ | ------------------------------------------------- |
+| `pnpm test`              | Game unit tests (`tsx --test test/**/*.test.ts`)  |
+| `pnpm test -- <pattern>` | A subset of game tests by pattern                 |
+| `pnpm build`             | Game type-check (`tsc --noEmit`)                  |
+| `pnpm lint`              | ESLint over the repo                              |
+| `pnpm build:client`      | Production client build (`vite build`) to `dist/` |
 
 The editor ships its own scripts — see
-[`src/card-editor/README.md`](src/card-editor/README.md) for `npm run dev`,
+[`src/cms/README.md`](src/cms/README.md) for `npm run dev`,
 `check`, `test`, and `build`.
 
 ### Testing quotes & rule engine in isolation
@@ -174,4 +174,4 @@ injected and tested without opening sockets.
 - [`CONTEXT.md`](CONTEXT.md) — ubiquitous language and ADR index
 - [`SPEC.md`](SPEC.md) — game and epic specs
 - [`docs/lan-playtest.md`](docs/lan-playtest.md) — two-device playtest guide
-- [`src/card-editor/README.md`](src/card-editor/README.md) — the card editor
+- [`src/cms/README.md`](src/cms/README.md) — the card editor

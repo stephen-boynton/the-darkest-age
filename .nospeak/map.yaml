@@ -36,7 +36,8 @@ domains:
       - session
   - id: client
     name: Client
-    purpose: "Browser UI: battle screen, lobby flow, connection, view models, Konva
+    purpose:
+      "Browser UI: battle screen, lobby flow, connection, view models, Konva
       rendering"
     pattern: src/client/**
     allowedDeps:
@@ -65,7 +66,7 @@ domains:
     name: Card Editor
     purpose: "Card/deck/class editor library: types, drafts, canonical stores,
       serialisation, API"
-    pattern: src/card-editor/**
+    pattern: src/cms/**
     allowedDeps:
       - rules
       - content

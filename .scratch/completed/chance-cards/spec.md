@@ -13,6 +13,7 @@ Every card in the game has a fixed result: play Attack and 6 damage lands. Nothi
 A **Chance card** is a card whose `action` effects include a **Roll**: one visible die of a stated size (d4–d20) against a **Hit number** ("d6, hits on 4+"). The Roll fires its success branch on a hit, and on a miss it fires either nothing (all-or-nothing) or a failure branch (weaker, or a backfire). Backfires use a new **HP loss** effect (`loseHp`), which harms its own source. The roll is drawn from the battle's seeded `rngState`, so replay stays deterministic. Energy is spent whatever the result. A Chance card is not a third kind of card: the `action` xor `synergy` contract stands.
 
 Around that mechanic:
+
 - **Turn planner.** It values a Roll as the probability-weighted average of the best plan after each outcome (expectimax, ADR 0007).
 - **Card editor.** It authors ordered Action effect lists with at most one Roll.
 - **Balance run.** It reports per-card roll outcomes and HP loss taken.
@@ -62,7 +63,7 @@ From [Roll effect schema and resolution](issues/01-roll-effect-schema.md) and [S
   - `success` empty, or `failure` present but empty: rejected (never normalised).
   - Branch effects are validated like any other effect.
   - Identical branches are not checked.
-- **Vocabulary.** The field and term is **Hit number** (`hitsOn`), never "target number"; *target* always means a combatant. CONTEXT.md already carries Chance card, Roll, Hit number and HP loss.
+- **Vocabulary.** The field and term is **Hit number** (`hitsOn`), never "target number"; _target_ always means a combatant. CONTEXT.md already carries Chance card, Roll, Hit number and HP loss.
 
 ### Rules resolution
 
@@ -101,7 +102,7 @@ From [The `rules` profile and Roll cards](issues/10-rules-profile-and-roll-cards
 
 ### Card editor
 
-From [Card-editor authoring for Roll](issues/06-editor-roll-authoring.md).
+From [cms authoring for Roll](issues/06-editor-roll-authoring.md).
 
 - **Draft shape (`card-draft.ts`).** The Action mode becomes an **ordered effect list**: add, remove and reorder. Each item is either a plain effect or a Roll draft: `sides`, `hitsOn`, `success` list, `failure` list and a `failureEnabled` flag. Branch items are plain effects only. The Synergy fallback and combo stay single-effect. An Action card with no effects is an error ("An Action card needs at least one effect").
 - **New effect types.** "Draw" (`draw`, `amount`) and "Lose HP" (`loseHp`, `amount` ≥ 1).
@@ -156,12 +157,14 @@ From [Balance-run roll metrics](issues/07-balance-roll-metrics.md).
   - `winRateAfterHit` and `winRateAfterMiss` (per roll, correlational).
 
   Nothing is flagged when the stated odds fall outside the interval.
+
 - **Cause split.** `foldMetrics` switches on `DamageDealt.cause` (replacing the `sourceIndex === targetIndex` poison test at `src/sim/balance.ts:307`):
   - `damage`: damage dealt and block absorbed, as now;
   - `poison`: poison taken;
   - `hpLoss`: a new `ClassTotals.hpLoss`, reported as `hpLossPerRound`. It never counts as damage dealt.
 
   There is no per-card HP-loss metric.
+
 - **Markdown.** A **Rolls** table after the card table (Card | Die | Rolls | Hit rate | Stated | 95% CI | Win rate after hit | Win rate after miss), with a correlational note. It is left out when the matchup made no rolls. The class table gains "HP loss taken / round" only when some class took HP loss. Existing preset summaries don't change.
 - Planner node use per decision stays out of the report (ADR 0007).
 
@@ -175,11 +178,11 @@ From [Starter Chance cards](issues/08-starter-chance-cards.md).
   - a Draw counts as roughly one card.
   - **Superseded in the build (ticket 21).** Measured play showed the rule overrates what the dice cost: at the amounts below, the Chance deck won 86% against the standard Warden. Chance cards ship retuned to Wild Swing Deal 8, Reckless Blow Deal 13 / Lose 5 HP and Gambit Guard Block 2 (dice and Hit numbers unchanged), which lands 50.6% (47.5–53.7%). A hit that clears a Defend's block is worth more than its expected damage says, so price new Chance cards by Balance run against the 45–55% band, using this rule only as a starting point.
 
-| id | name | colour | cost | exhaust | action (in list order) | EV | art |
-|---|---|---|---|---|---|---|---|
-| `wild_swing` | Wild Swing | red | 1 | no | Roll d6, 3+: Deal 10 (miss does nothing) | 6.67 dmg | Moon_Card 2 |
-| `reckless_blow` | Reckless Blow | red | 1 | no | Roll d6, 4+: Deal 15 / failure: Lose 3 HP | 7.5 dmg, 1.5 HP lost | Moon_Card 7 |
-| `gambit_guard` | Gambit Guard | blue | 1 | no | Block 3, then Roll d4, 3+: Block 4, Draw 1 (miss adds nothing) | 5 block + 0.5 draw | Moon_Card 4 |
+| id              | name          | colour | cost | exhaust | action (in list order)                                         | EV                   | art         |
+| --------------- | ------------- | ------ | ---- | ------- | -------------------------------------------------------------- | -------------------- | ----------- |
+| `wild_swing`    | Wild Swing    | red    | 1    | no      | Roll d6, 3+: Deal 10 (miss does nothing)                       | 6.67 dmg             | Moon_Card 2 |
+| `reckless_blow` | Reckless Blow | red    | 1    | no      | Roll d6, 4+: Deal 15 / failure: Lose 3 HP                      | 7.5 dmg, 1.5 HP lost | Moon_Card 7 |
+| `gambit_guard`  | Gambit Guard  | blue   | 1    | no      | Block 3, then Roll d4, 3+: Block 4, Draw 1 (miss adds nothing) | 5 block + 0.5 draw   | Moon_Card 4 |
 
 - **Deck `warden_chance`** ("Warden (Chance)"). It keeps the Warden's 9 cards and role split: Wild Swing ×2, Reckless Blow ×1, Gambit Guard ×2, Defend ×1, Bulwark, Shield the Fallen ×2. No shipped deck or class changes.
 - **Preset `chance-warden`** (`src/sim/presets.ts`). Warden (`deckId: warden_chance`) vs Warden (standard deck), under both profiles, with the shared seeds and turn cap: a clean A/B against `pvp-warden-mirror`. It joins the `verify` smoke run.
@@ -201,7 +204,7 @@ Tests check external behaviour at each seam (events out of `resolve`, draft ↔ 
 - **Turn planner.** Expectimax values, strict `PlanScore` expectation, 2-unit budget cost with all-or-nothing skip, and memo sharing across outcomes. Decisions without Rolls are identical to today.
 - **`rules` profile** (`test/enemy-policy.test.ts`). One pass-order test: it plays a Chance card from the action row at its first valid target, including at low HP where the backfire could kill it.
 - **Repository round trip** (`test/integration-round-trip.test.ts`). The editor stores save a Reckless Blow-shaped card and a deck. They load through `validateContent` and play once through `resolve()` on the real rng. The test asserts `CardPlayed` → `DieRolled` → the events of the branch that `success` names, and none from the other branch.
-- **Editor canonical round trip** (`test/card-editor-canonical-round-trip.test.ts`). A Gambit Guard shape `[block, roll{d4, 3+, [block, draw]}]` and a Reckless Blow shape load deep-equal to what was saved.
+- **Editor canonical round trip** (`test/cms-canonical-round-trip.test.ts`). A Gambit Guard shape `[block, roll{d4, 3+, [block, draw]}]` and a Reckless Blow shape load deep-equal to what was saved.
 - **Editor draft tests (Vitest).** Ordered list add/remove/reorder, no silent drops on load, an unticked failure branch keeping its contents, no clamping, menu filtering, and every field error at its path.
 - **Replay** (`test/replay.test.ts`).
   - The coverage game reaches `DieRolled` with both a hit and a miss.
@@ -231,6 +234,7 @@ Tests check external behaviour at each seam (events out of `resolve`, draft ↔ 
   - `prototype/chance-card-face`: `src/client/chance-cards.PROTOTYPE.ts`, run with `pnpm proto:chance-cards` and `?variant=B`.
 
   Build tickets should reuse their findings, not their code.
+
 - **Prototype results** (1,000 games per cell). Expectimax beat the current planner by about 5 points in 1v1 (e.g. Gambler vs Warden 78.3% → 83.5%), and agreed with a 50k-node oracle on 99.3% of Roll decisions. It used about 30 nodes per decision in 1v1 and about 360 in coop stress (2.2 ms mean, 75 ms worst).
 - **Suggested slicing order.**
   1. Rules and content (Roll, HP loss, `cause`, stop rules, validation).

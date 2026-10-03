@@ -79,9 +79,9 @@ A good test here exercises externally observable behavior — socket messages se
 
 ## Out of Scope
 
-- Findings #4 (the `battle.ts` empty-starting-hand aside) and #5 (`card-editor` — no smells found) from the source review. Both are explicitly non-findings or unrelated to this remediation.
+- Findings #4 (the `battle.ts` empty-starting-hand aside) and #5 (`cms` — no smells found) from the source review. Both are explicitly non-findings or unrelated to this remediation.
 - Any change to the wire contract's actual field set for `join`/`intent`/session messages — finding #3's fix is enforcement-only, not a schema change.
-- Any change to the server's reconnect-grace-window duration, session lifecycle, or ownership-signal behavior (`src/server/player-sessions.ts`) — this spec only changes how the *client* reacts to a socket close, not any server-side session/room logic.
+- Any change to the server's reconnect-grace-window duration, session lifecycle, or ownership-signal behavior (`src/server/player-sessions.ts`) — this spec only changes how the _client_ reacts to a socket close, not any server-side session/room logic.
 - A lobby, matchmaking, or other future socket-driven client — story #7 notes the new seam should make one easier to add later, but building one is not part of this spec.
 - Persisting the `PlayerSessionClient` credential to web storage — it remains in-memory only for the current client lifetime, unchanged from today.
 

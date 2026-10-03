@@ -48,14 +48,14 @@ This epic creates a bounded local-network release slice. It treats the existing 
 
 ## Sub-features / Phases
 
-| # | Name | Description | Size |
-|---|------|-------------|------|
-| 1 | LAN endpoint and startup contract | Define bind host, port, client origin/server URL configuration, LAN address discovery, and startup diagnostics without making production deployment promises. | medium |
-| 2 | Direct room entry and playtest bootstrap | Provide a clear host/join flow for room ID, mode, session establishment, waiting state, and transition into the existing battle client. | medium |
-| 3 | Connection and ownership hardening | Exercise and refine reconnect, session expiry, room-full behavior, stale sockets, server restart, malformed input, and safe error recovery at the LAN boundary. | large |
-| 4 | Multi-device test harness | Add deterministic fake-socket/injected-clock integration coverage that models multiple clients, plus a repeatable manual acceptance path for real LAN devices. | large |
-| 5 | Playtest diagnostics and fixtures | Add safe operational logs, representative PvP/co-op fixtures, health/startup checks, and enough state visibility to diagnose a failed playtest without exposing secrets. | medium |
-| 6 | LAN playtest packaging and documentation | Document prerequisites, commands, firewall/browser assumptions, URL formats, known limitations, troubleshooting, and the handoff criteria for a future production-networking epic. | medium |
+| #   | Name                                     | Description                                                                                                                                                                        | Size   |
+| --- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| 1   | LAN endpoint and startup contract        | Define bind host, port, client origin/server URL configuration, LAN address discovery, and startup diagnostics without making production deployment promises.                      | medium |
+| 2   | Direct room entry and playtest bootstrap | Provide a clear host/join flow for room ID, mode, session establishment, waiting state, and transition into the existing battle client.                                            | medium |
+| 3   | Connection and ownership hardening       | Exercise and refine reconnect, session expiry, room-full behavior, stale sockets, server restart, malformed input, and safe error recovery at the LAN boundary.                    | large  |
+| 4   | Multi-device test harness                | Add deterministic fake-socket/injected-clock integration coverage that models multiple clients, plus a repeatable manual acceptance path for real LAN devices.                     | large  |
+| 5   | Playtest diagnostics and fixtures        | Add safe operational logs, representative PvP/co-op fixtures, health/startup checks, and enough state visibility to diagnose a failed playtest without exposing secrets.           | medium |
+| 6   | LAN playtest packaging and documentation | Document prerequisites, commands, firewall/browser assumptions, URL formats, known limitations, troubleshooting, and the handoff criteria for a future production-networking epic. | medium |
 
 ## Dependencies
 
@@ -63,7 +63,7 @@ This epic creates a bounded local-network release slice. It treats the existing 
 
 - [Authoritative Multiplayer Runtime](../completed/authoritative-multiplayer-runtime/epic.md) — rooms, seats, protocol, timers, authoritative updates, reconnect, and browser battle flow.
 - [Matchmaking and Player Identity](../completed/matchmaking-and-player-identity/epic.md) — the current server-owned session and ownership boundary. LAN play intentionally uses direct room entry rather than matchmaking.
-- [Core Rules Engine](../completed/core-rules-engine/epic.md), [Combat Systems](../completed/combat-systems/epic.md), and [Integrate Card Editor and Art Assets](../completed/integrate-card-editor-and-art/epic.md).
+- [Core Rules Engine](../completed/core-rules-engine/epic.md), [Combat Systems](../completed/combat-systems/epic.md), and [Integrate Card Editor and Art Assets](../completed/integrate-cms-and-art/epic.md).
 - `SPEC.md`, `CONTEXT.md`, `ARCHITECTURE.md`, and ADRs 0001–0004.
 
 **Sequencing:** Establish the endpoint/startup contract first, then verify direct room entry on one machine, then harden multi-client ownership and reconnect behavior, and finally run the real-device checklist. Diagnostics and automated multi-client tests should be developed alongside the runtime changes rather than deferred until the end.

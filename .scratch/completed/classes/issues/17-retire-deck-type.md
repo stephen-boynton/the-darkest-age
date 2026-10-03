@@ -14,7 +14,7 @@
 
 - [ ] Shipped `decks.json` has no `deckType`, and content validates
 - [ ] Content test: a deck with `deckType` fails with the migration message
-- [ ] Card-editor test: `loadCanonicalDecks` rejects a legacy `deckType` with the catalog's message
+- [ ] cms test: `loadCanonicalDecks` rejects a legacy `deckType` with the catalog's message
 - [ ] The deck editor has no Deck type field, and deck round-trip tests pass without it
 - [ ] The lobby deck gallery shows no Deck type chip
 - [ ] CONTEXT.md no longer defines Deck type

@@ -19,8 +19,8 @@ Demoable end to end: the editor's art picker shows the same correct choices on e
 
 Implemented as ADR 0002. The contract lives in `src/content/art.ts` (pure, no
 node/browser APIs) and is imported verbatim by the editor —
-`src/card-editor/src/lib/api.ts` (`scanArtFamilies` now delegates to
-`discoverArtCatalog().selectable`) and `src/card-editor/src/lib/art.ts`
+`src/cms/src/lib/api.ts` (`scanArtFamilies` now delegates to
+`discoverArtCatalog().selectable`) and `src/cms/src/lib/art.ts`
 (URL builders). Deterministic discovery, identifier round-trip, named roles
 (card face/emblem, hover/text panel, card back, other specials), and URL
 safety are covered by `test/art-catalog.test.ts` (node:test, 11 tests);

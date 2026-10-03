@@ -150,12 +150,12 @@ Canonical decks gain a required `name`, `description`, and `deckType`, and the c
 - `validateContent` enforces this, rejects duplicate names (case-insensitive, trimmed), and rejects a legacy bare array with an actionable error naming the deck. `catalog.decks` becomes a map from id to `{ name, description, deckType, cards }`. Mode-spec deck ids must still resolve.
 - The four decks are migrated once by hand, with no script and no legacy reader. Approved copy:
 
-  | id | name | deckType | description |
-  |---|---|---|---|
-  | `player_starter` | Starter | player | Basic attacks, defends, and one Ember. The default solo player deck. |
-  | `enemy_starter` | Enemy Starter | enemy | Basic attacks, defends, and one Ember. The default AI opponent deck. |
-  | `coop_skirmish` | Co-op Skirmish | player | Adds Mend and Fire Strike for team play. |
-  | `shared_skirmish` | Skirmish | both | Attack, defend, Ember, and Fire Strike. The default PvP deck. |
+  | id                | name           | deckType | description                                                          |
+  | ----------------- | -------------- | -------- | -------------------------------------------------------------------- |
+  | `player_starter`  | Starter        | player   | Basic attacks, defends, and one Ember. The default solo player deck. |
+  | `enemy_starter`   | Enemy Starter  | enemy    | Basic attacks, defends, and one Ember. The default AI opponent deck. |
+  | `coop_skirmish`   | Co-op Skirmish | player   | Adds Mend and Fire Strike for team play.                             |
+  | `shared_skirmish` | Skirmish       | both     | Attack, defend, Ember, and Fire Strike. The default PvP deck.        |
 
 - Deck type is a playtesting label only. Nothing filters or restricts by it.
 
@@ -252,7 +252,7 @@ Seams (confirmed with the human; see [ticket 07](issues/07-lobby-test-strategy.m
 - **Content and rules**: `validateContent` for the new deck shape, every rejection above, and the shipped `decks.json`; `createBattleSession(..., deckIds)` deals each combatant from its chosen deck and stays byte-identical for the same seed and decks. Prior art: `content.test.ts`, `battle.test.ts`.
 - **Client lobby-flow reducer (new seam)**: every transition and every projected view field listed above, with plain message fixtures and no DOM or Konva. Prior art in style: `battle-view-model.test.ts`, `event-batch-animator.test.ts`.
 - **Merged connection client**: establish vs resume from `sessionStorage`, credential replacement on identity failure and on name change, reconnect backoff, and lobby/battle message routing over fake sockets. Prior art: `battle-client.test.ts`, `player-session-client.test.ts`, `socket-channel.test.ts`.
-- **Card editor**: vitest deck-store and deck-draft tests for the canonical keys, required description, and unique name; the root editor → catalog → rules round-trip test with the new shape. Prior art: `canonical-deck-store.test.ts`, `deck-draft.test.ts`, `card-editor-canonical-round-trip.test.ts`, `integration-round-trip.test.ts`.
+- **Card editor**: vitest deck-store and deck-draft tests for the canonical keys, required description, and unique name; the root editor → catalog → rules round-trip test with the new shape. Prior art: `canonical-deck-store.test.ts`, `deck-draft.test.ts`, `cms-canonical-round-trip.test.ts`, `integration-round-trip.test.ts`.
 - **Integrated**: `integrated-runtime.test.ts` rewritten to walk create → join → pick decks → ready → start → win → return → rematch, plus one abandon, keeping its architectural-boundary and replay checks.
 - **Not unit-tested**: the Konva end banner and Leave button (ADR 0005), and DOM lobby rendering beyond the client bootstrap smoke test (`client-bootstrap.test.ts`, updated to boot into the lobby with no room URL).
 - **Deleted or rewritten**: tests of `join` / `joined` / `waiting`, reconnect tokens and `rejoin`, `ownership_conflict`, idle disposal (including its timer races with the reconnect window), `room_seats_released` handoffs, `readClientConfig` and the `?room=&mode=` config, and seat-token storage.

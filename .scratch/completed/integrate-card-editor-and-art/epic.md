@@ -6,7 +6,7 @@
 
 ## Problem / Opportunity
 
-The repository currently contains a substantial standalone Svelte card editor under `src/card-editor/` and a large collection of card art under `src/art/`, while the game architecture expects shared card content under `src/content/` and presentation under `src/client/`. The editor already supports card and deck drafts, validation, persistence, art-family discovery, previews, and optimistic-save protection, but its API, data paths, build boundary, and art URLs are not yet integrated with the game runtime.
+The repository currently contains a substantial standalone Svelte card editor under `src/cms/` and a large collection of card art under `src/art/`, while the game architecture expects shared card content under `src/content/` and presentation under `src/client/`. The editor already supports card and deck drafts, validation, persistence, art-family discovery, previews, and optimistic-save protection, but its API, data paths, build boundary, and art URLs are not yet integrated with the game runtime.
 
 Completing this milestone creates one dependable content path: authored card definitions and decks are stored in the format consumed by the authoritative rules engine, art assets are available through a deliberate serving/build contract, and the client can render card art using the same identifiers the editor uses.
 
@@ -40,21 +40,21 @@ Completing this milestone creates one dependable content path: authored card def
 - [ ] Canonical art assets are served through an explicit, path-safe interface; duplicate/copy artifacts and missing assets have deterministic behavior.
 - [ ] The game client can render a card with its selected art, including a defined fallback when art metadata is absent or unavailable.
 - [ ] The repository has one documented source of truth for card/deck data and one documented ownership boundary for editor-only versus runtime code.
-- [ ] Root-level checks and card-editor checks both pass, including unit, component, content-validation, asset-serving, and build/integration coverage.
+- [ ] Root-level checks and cms checks both pass, including unit, component, content-validation, asset-serving, and build/integration coverage.
 - [ ] A clean checkout can start the supported development workflow and exercise the editor, content API/catalog, and client asset paths without relying on ignored local files.
 
 ## Sub-features / Phases
 
 The coherent pieces of work that will each need their own spec. List in roughly the order they would be implemented.
 
-| # | Name | Description | Size |
-|---|------|-------------|------|
-| 1 | Content contract and source-of-truth alignment | Reconcile the editor's `CardDefinition`/`DeckDefinition` shapes and persistence paths with `src/content/data`, catalog validation, and the rules import boundary. | large |
-| 2 | Art catalog and asset pipeline | Normalize the flat `src/art/` catalog into a documented family/tier asset contract with safe serving, duplicate filtering, fallback behavior, and production packaging. | medium |
-| 3 | Editor runtime and build integration | Integrate the standalone Svelte editor's dev server/API/build lifecycle with the repository workflow while keeping editor-only dependencies out of the rules runtime. | large |
-| 4 | Runtime card-art presentation | Add the client-facing card rendering seam that consumes canonical card metadata and resolves the integrated art assets for hand, deck, or card-detail views. | medium |
-| 5 | Cross-boundary validation and synchronization | Add checks that catch stale, malformed, duplicate, missing, or incompatible card/deck/art content before it reaches a running game. | medium |
-| 6 | End-to-end integration hardening and documentation | Verify clean-checkout development and production flows, remove duplicate assumptions, and document ownership, commands, URLs, and extension points. | medium |
+| #   | Name                                               | Description                                                                                                                                                             | Size   |
+| --- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| 1   | Content contract and source-of-truth alignment     | Reconcile the editor's `CardDefinition`/`DeckDefinition` shapes and persistence paths with `src/content/data`, catalog validation, and the rules import boundary.       | large  |
+| 2   | Art catalog and asset pipeline                     | Normalize the flat `src/art/` catalog into a documented family/tier asset contract with safe serving, duplicate filtering, fallback behavior, and production packaging. | medium |
+| 3   | Editor runtime and build integration               | Integrate the standalone Svelte editor's dev server/API/build lifecycle with the repository workflow while keeping editor-only dependencies out of the rules runtime.   | large  |
+| 4   | Runtime card-art presentation                      | Add the client-facing card rendering seam that consumes canonical card metadata and resolves the integrated art assets for hand, deck, or card-detail views.            | medium |
+| 5   | Cross-boundary validation and synchronization      | Add checks that catch stale, malformed, duplicate, missing, or incompatible card/deck/art content before it reaches a running game.                                     | medium |
+| 6   | End-to-end integration hardening and documentation | Verify clean-checkout development and production flows, remove duplicate assumptions, and document ownership, commands, URLs, and extension points.                     | medium |
 
 ## Dependencies
 
@@ -73,6 +73,6 @@ Completing this epic unlocks reliable content authoring for future cards and dec
 
 ## Further Notes
 
-The current editor already provides useful seams to preserve: `src/card-editor/src/lib/api.ts` for testable persistence and art scanning, `card-draft.ts`/`deck-draft.ts` for pure conversions and validation, `art.ts` for URL resolution, and `EditorSession` for conflict-aware saves. The integration should deepen those seams rather than copy their logic into the game runtime.
+The current editor already provides useful seams to preserve: `src/cms/src/lib/api.ts` for testable persistence and art scanning, `card-draft.ts`/`deck-draft.ts` for pure conversions and validation, `art.ts` for URL resolution, and `EditorSession` for conflict-aware saves. The integration should deepen those seams rather than copy their logic into the game runtime.
 
 The game architecture states that content is loaded and validated once at startup, rules remain pure and deterministic, and the browser receives authoritative views from the server. The integrated design should respect those directions: the editor may write content, the server/catalog may load and validate it, the rules engine should receive an injected catalog, and the client should only use card metadata/art for presentation.

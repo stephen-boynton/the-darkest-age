@@ -317,7 +317,7 @@ Project commands:
 
 ```bash
 pnpm install                      # install root dependencies
-(cd src/card-editor && npm install)  # install editor dependencies
+(cd src/cms && npm install)  # install editor dependencies
 
 pnpm verify                       # the single supported check (ADR 0004):
                                   # root + editor type checks, lint, tests,
@@ -338,7 +338,7 @@ pnpm dev:lan                      # LAN playtest stack: server + LAN-exposed
                                   # client (see docs/lan-playtest.md)
 ```
 
-The card editor (see `src/card-editor/README.md`) is developed from its own
+The card editor (see `src/cms/README.md`) is developed from its own
 directory with `npm run dev` and verified as part of `pnpm verify`.
 
 Project configuration:
@@ -364,7 +364,7 @@ In particular:
 - Content must not import Rules or higher layers.
 - Client may import Net types and Content card data for rendering, but never invokes `resolve()`.
 - Server owns transport concerns and delegates battle behavior to Session.
-- Nothing in the game imports editor-only code (`src/card-editor/`), Svelte,
+- Nothing in the game imports editor-only code (`src/cms/`), Svelte,
   or Vite; the editor reaches the game only through the canonical data files
   and the shared contract modules it re-implements against (ADR 0001–0003).
   This boundary is pinned by `test/integration-round-trip.test.ts` (ADR 0004).

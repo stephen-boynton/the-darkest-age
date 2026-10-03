@@ -51,16 +51,16 @@ This milestone connects the existing layers without moving rules into the client
 
 ## Sub-features / Phases
 
-| # | Name | Description | Size |
-|---|------|-------------|------|
-| 1 | Session turn orchestration | Finish `BattleSession` auto-advance, AI execution, battle-over handling, valid-action refresh, and replay-compatible intent flow. | large |
-| 2 | Per-seat views and event redaction | Define and implement authoritative `BattleView` snapshots plus ownership-aware hand and `CardsDrawn` redaction. | medium |
-| 3 | Room and seat lifecycle | Implement room collection, mode initialization, human seat assignment, waiting/full behavior, socket replacement, reconnect tokens, and idle disposal. | large |
-| 4 | Protocol and intent delivery | Harden runtime message parsing, sequence/ack semantics, payload limits, private rejections, and full-update broadcasting. | medium |
-| 5 | Turn timer and server runtime | Add timer ownership keyed to the active turn, expiry-driven `END_TURN`, synchronous AI progression, and clean server shutdown behavior. | medium |
-| 6 | Browser transport client | Add WebSocket connection management, token persistence, exponential reconnect backoff, message handling, and intent submission. | medium |
-| 7 | Battle presentation and animation | Implement the canvas layout, panels, hand interactions, targeting, valid-action affordances, event log, floating numbers, and delayed authoritative view commits. | large |
-| 8 | Runtime integration hardening | Exercise pve/co-op/pvp flows end to end and document commands, protocol assumptions, failure behavior, and the authoritative client/server boundary. | medium |
+| #   | Name                               | Description                                                                                                                                                       | Size   |
+| --- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| 1   | Session turn orchestration         | Finish `BattleSession` auto-advance, AI execution, battle-over handling, valid-action refresh, and replay-compatible intent flow.                                 | large  |
+| 2   | Per-seat views and event redaction | Define and implement authoritative `BattleView` snapshots plus ownership-aware hand and `CardsDrawn` redaction.                                                   | medium |
+| 3   | Room and seat lifecycle            | Implement room collection, mode initialization, human seat assignment, waiting/full behavior, socket replacement, reconnect tokens, and idle disposal.            | large  |
+| 4   | Protocol and intent delivery       | Harden runtime message parsing, sequence/ack semantics, payload limits, private rejections, and full-update broadcasting.                                         | medium |
+| 5   | Turn timer and server runtime      | Add timer ownership keyed to the active turn, expiry-driven `END_TURN`, synchronous AI progression, and clean server shutdown behavior.                           | medium |
+| 6   | Browser transport client           | Add WebSocket connection management, token persistence, exponential reconnect backoff, message handling, and intent submission.                                   | medium |
+| 7   | Battle presentation and animation  | Implement the canvas layout, panels, hand interactions, targeting, valid-action affordances, event log, floating numbers, and delayed authoritative view commits. | large  |
+| 8   | Runtime integration hardening      | Exercise pve/co-op/pvp flows end to end and document commands, protocol assumptions, failure behavior, and the authoritative client/server boundary.              | medium |
 
 ## Dependencies
 
@@ -68,7 +68,7 @@ This milestone connects the existing layers without moving rules into the client
 
 - [Core Rules Engine](../completed/core-rules-engine/epic.md) — deterministic state transitions, mode construction, validation, and replay seam.
 - [Combat Systems](../completed/combat-systems/epic.md) — combo mechanics, AI policy, cooperative effects, and redaction-related event shapes.
-- [Integrate Card Editor and Art Assets](../completed/integrate-card-editor-and-art/epic.md) — canonical content, art contract, serving boundary, client card-art seam, and integrated verification workflow.
+- [Integrate Card Editor and Art Assets](../completed/integrate-cms-and-art/epic.md) — canonical content, art contract, serving boundary, client card-art seam, and integrated verification workflow.
 - ADRs 0001–0004 and the import-direction rules in `ARCHITECTURE.md`.
 
 **Sequencing:** Session and per-seat view contracts should be stabilized before Room and client work. Room/protocol behavior should be in place before the browser animator is finalized. Integration hardening follows the individual runtime seams but should be exercised throughout.

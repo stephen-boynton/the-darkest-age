@@ -30,7 +30,7 @@ packaging set from the card catalog plus the always-referenced card-back
 fallback.
 
 The card editor's dev middleware and production build both consume that shared
-module (`src/card-editor/src/lib/art-serving.ts` bridges it into the editor
+module (`src/cms/src/lib/art-serving.ts` bridges it into the editor
 root): dev serves through `serveArtFile`, and a `generateBundle` plugin
 validates every referenced asset exists — failing the build with the missing
 list otherwise — and emits them at the same public URLs. Missing art falls

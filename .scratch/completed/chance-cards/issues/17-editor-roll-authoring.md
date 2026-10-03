@@ -1,13 +1,14 @@
 # 17: Editor Roll and Lose HP authoring
 
 **What to build:** A designer can author a Chance card in the card editor without hand-editing JSON:
+
 - They add a Roll item to an Action card's effect list and pick its die size, Hit number, success list and an optional failure list.
 - The editor shows the odds next to the Hit number.
 - "Lose HP" is a new effect type.
 - Invalid Rolls show the same rules `validateContent` enforces, as field errors at the right place.
 - Unticking the failure branch or shrinking the die never throws away what the designer typed.
 
-Spec: [Chance cards](../spec.md), Card editor. Decision: [Card-editor authoring for Roll](06-editor-roll-authoring.md).
+Spec: [Chance cards](../spec.md), Card editor. Decision: [cms authoring for Roll](06-editor-roll-authoring.md).
 
 **Blocked by:** 14 (Roll effect in rules and content), 16 (Editor ordered Action effect list).
 
@@ -41,7 +42,7 @@ Spec: [Chance cards](../spec.md), Card editor. Decision: [Card-editor authoring 
 
 ## Comments
 
-- **Draft** (`src/card-editor/src/lib/card-draft.ts`): `ActionItemDraft` gains `RollDraft` (`{ kind: 'roll', sides, hitsOn, success: EffectDraft[], failure: EffectDraft[], failureEnabled }`). `newRoll()` is d6, 4+, success Deal 6, no failure branch. An unticked failure branch keeps its items and is omitted on save; `sides`/`hitsOn` keep whatever is set (never clamped).
+- **Draft** (`src/cms/src/lib/card-draft.ts`): `ActionItemDraft` gains `RollDraft` (`{ kind: 'roll', sides, hitsOn, success: EffectDraft[], failure: EffectDraft[], failureEnabled }`). `newRoll()` is d6, 4+, success Deal 6, no failure branch. An unticked failure branch keeps its items and is omitted on save; `sides`/`hitsOn` keep whatever is set (never clamped).
 - **Lose HP** is editor effect type `lose_hp` (param `amount`, integer ≥ 1) ↔ canonical `{ kind: 'loseHp', amount }`, added to `ACTION_EFFECT_TYPES` in `types.ts`.
 - **Editing helpers:** `addActionRoll`, `setActionItemType(draft, i, type | 'roll')`, `addBranchEffect` / `removeBranchEffect(roll, 'success' | 'failure', …)`, `defaultParams(type)`, `rollOddsHint(sides, hitsOn)` ("hits on 4+ · 50%", empty while invalid).
 - **Menus:** `actionItemTypeOptions(draft, i)` (plain types plus `'roll'` unless another item is a Roll), `canAddRoll(draft)` (gates the "+ Add Roll" button), `BRANCH_EFFECT_TYPES` (all plain types), `SYNERGY_EFFECT_TYPES` (all but `lose_hp`). CardForm's `EffectFields` snippet now takes the menu's option list (and an optional type-change handler); a loaded value the menu doesn't offer is still shown so its error makes sense.

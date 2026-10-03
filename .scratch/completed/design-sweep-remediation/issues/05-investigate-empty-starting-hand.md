@@ -22,12 +22,13 @@ Determine whether any other path (mode-spec setup, a session/server-side step, a
 **Hand size / dealing point decision:** `STARTING_HAND_SIZE = 4`, dealt once at battle start only (not re-dealt at `TURN_START`). Shipped decks (`src/content/data/decks.json`) run 6-7 cards; 4 is roughly half-to-two-thirds of a deck, leaving 2-3 cards in reserve so the deck isn't instantly emptied while giving every combatant an immediately playable hand from turn one. Considered also drawing at each `TURN_START` (energy already refills there, so it's the natural per-turn hook) but decided against it: the codebase already has one dedicated hand-refill mechanism (the `draw` card effect), and adding an automatic per-turn draw on top isn't needed just to close the "no playable card at all" defect this ticket targets — it would be new design surface the ticket didn't ask for. If per-turn drawing turns out to be the intended long-term design, that's a separate, explicit follow-up.
 
 **Test-file fallout fixed (all in `src/rules/` tests, no other src changes):**
+
 - `test/battle.test.ts`: added a new test asserting every combatant in every mode starts with a non-empty hand whose cards come from, and total with the remaining deck to, their own deck; updated the now-false `hand.length === 0` assertion and the deck-length/shuffle-order assertions to account for the dealt hand.
 - `test/coop-battle.test.ts`: `dealHand()` test helper now clears the pre-dealt starting hand and pulls its hand-picked cards from the combined hand+deck pool (previously assumed an empty starting hand).
 - `test/integration-round-trip.test.ts`: the "mode spec draws from the editor-saved deck" assertion now checks deck-or-hand membership, since with a real starting-hand deal a 2-card test deck can have its card dealt straight into the starting hand.
 - `test/replay.test.ts`: `initialBattle()` now reconstructs the pre-deal shuffled deck (`deck ++ reverse(hand)`) before overriding it with the scenario's hand-picked test hand, so the AI-driven playthroughs still draw through the full intended card pool instead of a starting hand permanently removed 4 cards from it.
 
-**Verification:** `pnpm exec tsc --noEmit` clean; `pnpm test` — 390/390 passing; `pnpm run verify` (build, lint, full test suite, client build, card-editor check/test/build) — all green.
+**Verification:** `pnpm exec tsc --noEmit` clean; `pnpm test` — 390/390 passing; `pnpm run verify` (build, lint, full test suite, client build, cms check/test/build) — all green.
 
 ## Comments
 

@@ -47,7 +47,7 @@ Define a single art-family/tier identifier contract shared by the editor, asset-
 29. As a game player, I want a missing asset in a packaged build to degrade consistently, so that the client does not expose a broken or unsafe URL.
 30. As a game player, I want the client to continue receiving authoritative card information from the server, so that visual art integration cannot change the rules or reveal data that the server did not provide.
 31. As a release engineer, I want a production build to package or explicitly serve every canonical asset referenced by valid content, so that a clean deployment does not depend on local source directories.
-32. As a release engineer, I want root-level checks and card-editor checks to run together, so that content, asset serving, editor behavior, and client integration are validated as one supported workflow.
+32. As a release engineer, I want root-level checks and cms checks to run together, so that content, asset serving, editor behavior, and client integration are validated as one supported workflow.
 33. As a release engineer, I want a clean checkout to start the documented development workflow without ignored local data, so that repository setup is reproducible for contributors and CI.
 34. As a maintainer, I want ownership boundaries between editor-only code, content, rules, server, and client documented, so that future contributors know where a change belongs.
 35. As a maintainer, I want compatibility behavior for the existing editor data and URL conventions to be explicit during migration, so that existing content and tests are not silently broken.

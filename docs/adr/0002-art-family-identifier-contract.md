@@ -17,7 +17,7 @@ one shared, deterministic contract.
 
 1. **One shared contract module.** `src/content/art.ts` is pure and
    dependency-free (no node or browser APIs) and is imported verbatim by the
-   editor (`src/card-editor/src/lib/api.ts`, `src/card-editor/src/lib/art.ts`),
+   editor (`src/cms/src/lib/api.ts`, `src/cms/src/lib/art.ts`),
    the asset-serving boundary, and the client. A selected family/tier
    therefore resolves to the same identifier and URL everywhere.
 2. **Filename grammar.** Canonical filenames are:
@@ -33,7 +33,7 @@ one shared, deterministic contract.
    or variant suffixes.
 4. **Named roles.** Variants are addressed by role: `emblem` (card
    face/emblem) and `hover` (hover/text panel) via `variantUrl(family, tier,
-   role)`. The card back (`Back_Card_*`) is exposed only through the explicit
+role)`. The card back (`Back_Card_*`) is exposed only through the explicit
    `cardBackUrl()` / `CARD_BACK_FAMILY` role; other untiered files
    (e.g. `Card_Level_*`) are reported as `specialFamilies` and are never
    selectable card art.
@@ -56,7 +56,7 @@ one shared, deterministic contract.
   an identifier resolves to.
 - Tests: `test/art-catalog.test.ts` (parsing, sorting, dedupe, exclusions,
   special assets, malformed names, URL builders) and the editor's
-  `src/card-editor/src/lib/api.test.ts` (directory-backed discovery,
+  `src/cms/src/lib/api.test.ts` (directory-backed discovery,
   including missing directories).
 - Tickets 04 (asset serving) and 05 (client presentation) consume this
   module directly rather than re-implementing filename logic.

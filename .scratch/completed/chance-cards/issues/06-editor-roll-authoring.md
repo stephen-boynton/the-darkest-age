@@ -1,4 +1,4 @@
-# 06: Card-editor authoring for Roll
+# 06: cms authoring for Roll
 
 Type: grilling
 Status: resolved
@@ -23,13 +23,14 @@ How does the card editor author a Roll and the self-harm effect?
 
 Resolved by grilling on 2026-09-28.
 
-**Starting point (facts from `src/card-editor/src/lib/card-draft.ts`).** `ModeDraft` holds one effect per mode. `canonicalCardToDraft` reads only `action[0]` and `synergy.fallback[0]`, so extra effects are silently dropped on load, which breaks the Editor draft rule. `draw` has no editor representation. The Live Preview shows art only.
+**Starting point (facts from `src/cms/src/lib/card-draft.ts`).** `ModeDraft` holds one effect per mode. `canonicalCardToDraft` reads only `action[0]` and `synergy.fallback[0]`, so extra effects are silently dropped on load, which breaks the Editor draft rule. `draw` has no editor representation. The Live Preview shows art only.
 
 **Draft shape.** The Action mode becomes an **ordered effect list** that can be added to, removed from and reordered. Each item is either a plain effect or a Roll. A Roll draft holds `sides`, `hitsOn`, a `success` list, a `failure` list, and a `failureEnabled` flag. Branch items are plain effects only. The Synergy fallback and combo stay single-effect, as they are today. An Action card with no effects is an error ("An Action card needs at least one effect").
 
 **Expressible content.** `draw` becomes an editor effect type ("Draw", `amount`). `loseHp` is added as "Lose HP" (`amount` ≥ 1). Loading never silently drops an effect again. Anything the draft can't hold, such as a Synergy fallback with more than one effect, loads as an actionable field error.
 
 **Roll controls.**
+
 - **Die size:** a select with d4, d6, d8, d10, d12 and d20.
 - **Hit number:** an integer input.
 - **Failure branch:** a checkbox labelled "Failure branch (weaker effect or backfire)".
@@ -38,6 +39,7 @@ Resolved by grilling on 2026-09-28.
 - **Failure branch unticked:** its contents stay in the draft and are omitted on save, so ticking it again loses nothing.
 
 **Where effects are offered (menus are filtered, validation is the backstop).**
+
 - **Roll:** in the Action list only, and only while the card has none.
 - **Lose HP:** in the Action list and in Roll branches.
 - **Branch menus:** never offer Roll.
@@ -46,6 +48,7 @@ Resolved by grilling on 2026-09-28.
 Illegal content loaded from JSON still surfaces as field errors.
 
 **Validation.** The draft mirrors every `validateContent` Roll rule (ticket 01) as a field error pinned to its control. Paths use list indices, e.g. `action.effects[1].hitsOn` and `action.effects[1].success[0].params.damage`. Messages:
+
 - "A Roll needs at least one success effect"
 - "Hit number must be between 2 and {sides}"
 - "Die size must be d4, d6, d8, d10, d12 or d20"

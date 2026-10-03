@@ -2,7 +2,7 @@
 
 **What to build:** In the card editor, an Action card holds an **ordered list of effects** that the designer can add to, remove from and reorder, instead of one effect. "Draw" (`amount`) joins the effect types. Loading a card never silently drops an effect. Today only the first action effect and the first Synergy fallback effect are read. Anything the draft can't hold (e.g. a Synergy fallback with more than one effect) loads as an actionable field error. The Synergy fallback and combo stay single-effect. There is no Roll yet (ticket 17).
 
-Spec: [Chance cards](../spec.md), Card editor → Draft shape, New effect types, No silent drops. Decision: [Card-editor authoring for Roll](06-editor-roll-authoring.md).
+Spec: [Chance cards](../spec.md), Card editor → Draft shape, New effect types, No silent drops. Decision: [cms authoring for Roll](06-editor-roll-authoring.md).
 
 **Blocked by:** None (can start immediately).
 
@@ -21,7 +21,8 @@ Spec: [Chance cards](../spec.md), Card editor → Draft shape, New effect types,
 ## Comments
 
 **Implementation notes (for ticket 17).**
-- Draft shape (`src/card-editor/src/lib/card-draft.ts`): `CardDraft.action` is an `ActionModeDraft` with `effects: ActionItemDraft[]`. `ActionItemDraft` is a union discriminated by `kind`: `{ kind: 'effect', effectType, params }` (an `EffectDraft`) or `{ kind: 'unsupported', effect: CanonicalEffect }`. Add the Roll draft as a third member `{ kind: 'roll', sides, hitsOn, success: EffectDraft[], failure: EffectDraft[], failureEnabled }`, and handle it in `actionToCanonical`, `canonicalActionItem`, `validateActionMode` and CardForm's `ActionSection`. `EffectFields(effect, prefix, idPrefix, typeLabel)` in CardForm renders any plain effect (reuse it for branch items with prefixes like `action.effects[1].success[0]`).
+
+- Draft shape (`src/cms/src/lib/card-draft.ts`): `CardDraft.action` is an `ActionModeDraft` with `effects: ActionItemDraft[]`. `ActionItemDraft` is a union discriminated by `kind`: `{ kind: 'effect', effectType, params }` (an `EffectDraft`) or `{ kind: 'unsupported', effect: CanonicalEffect }`. Add the Roll draft as a third member `{ kind: 'roll', sides, hitsOn, success: EffectDraft[], failure: EffectDraft[], failureEnabled }`, and handle it in `actionToCanonical`, `canonicalActionItem`, `validateActionMode` and CardForm's `ActionSection`. `EffectFields(effect, prefix, idPrefix, typeLabel)` in CardForm renders any plain effect (reuse it for branch items with prefixes like `action.effects[1].success[0]`).
 - `CardDraft.synergy` is a `SynergyModeDraft` (the old single-effect `ModeDraft`, renamed); `ModeDraft` no longer exists.
 - List editing: `addActionEffect`, `removeActionEffect`, `moveActionEffect`, `newActionEffect` (Deal 1).
 - Effect item errors use `action.effects[i].effect_type` / `action.effects[i].params.<field>`; item-level errors use `action.effects[i]`; the empty-list error is on `action.effects`.

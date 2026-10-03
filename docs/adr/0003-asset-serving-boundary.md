@@ -29,7 +29,7 @@ not-found behaviour, and missing art needed a stable fallback.
    resolves to.
 3. **Dev/prod parity.** The card editor's dev middleware and its production
    build plugin both go through `src/server/art-serving.ts` (bridged into the
-   editor via `src/card-editor/src/lib/art-serving.ts`). The build validates
+   editor via `src/cms/src/lib/art-serving.ts`). The build validates
    that every canonical asset referenced by valid content — plus the
    card-back fallback asset — exists and packages them at the same public
    URLs the dev middleware serves; a missing referenced asset fails the build.

@@ -75,7 +75,7 @@ The server will bind according to an explicit development configuration suitable
 - Add one integration-level test that starts the boundary with injected dependencies, verifies the advertised endpoint contract, connects a socket-like client, and proves that the existing RoomRuntime still receives the normal session/join flow. This is the highest seam that proves the endpoint adapter is wired to the authoritative runtime.
 - Reuse the repository's prior art: socket-like fakes, injectable clocks, deterministic runtime fixtures, protocol round-trip tests, client bootstrap tests, and integrated runtime tests. No test should sleep, require real credentials, require multiple real machines, or depend on an ephemeral LAN address.
 - Keep the real-device check manual and small: from a clean checkout, start the documented command, open the advertised URL on two browsers/devices on one LAN, verify the health/readiness indication, and confirm that both devices can reach the same server boundary. Completing a representative battle and reconnect path belongs to the parent epic's later acceptance checklist.
-- Run `pnpm verify` as the repository-wide gate. The spec is complete only when the focused endpoint/client tests and the existing rules, session, room, client, and card-editor checks all pass.
+- Run `pnpm verify` as the repository-wide gate. The spec is complete only when the focused endpoint/client tests and the existing rules, session, room, client, and cms checks all pass.
 
 ## Out of Scope
 
