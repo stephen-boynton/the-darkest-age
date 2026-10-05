@@ -63,5 +63,22 @@
 		"defaultDeck": "warden",
 		"smallImage": "Bies.jpg",
 		"largeImage": "Bies.jpg"
+	},
+	"orc": {
+		"name": "Orc",
+		"description": "A mean green fighting machine.",
+		"classType": "enemy",
+		"maxHp": 80,
+		"energy": 4,
+		"energyName": "Rage",
+		"handDraw": 4,
+		"initiativeBonus": 3,
+		"trait": {
+			"kind": "startingBlock",
+			"amount": 10
+		},
+		"traitName": "Natural Armor",
+		"defaultDeck": "warden",
+		"smallImage": "ik2.jpg"
 	}
 }

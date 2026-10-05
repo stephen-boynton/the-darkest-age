@@ -3,9 +3,6 @@
 		"name": "Warden",
 		"description": "A protector against the dark.",
 		"cards": [
-			"attack",
-			"attack",
-			"attack",
 			"defend",
 			"defend",
 			"defend",
@@ -14,7 +11,16 @@
 			"shield_the_fallen",
 			"distract",
 			"disarm",
-			"disarm"
+			"disarm",
+			"wild_swing",
+			"wild_swing",
+			"impale",
+			"impale",
+			"slash",
+			"slash",
+			"slash",
+			"slash",
+			"slash"
 		]
 	},
 	"pyrotechnik": {
@@ -27,20 +33,22 @@
 			"fireball",
 			"aflame",
 			"aflame",
-			"aflame"
+			"aflame",
+			"reckless_blow",
+			"blister",
+			"blister"
 		]
 	},
 	"spider_queen": {
 		"name": "Spider Queen",
 		"description": "Queen of spiders....",
 		"cards": [
-			"attack",
-			"attack",
-			"attack",
-			"attack",
-			"attack",
-			"envenom",
-			"wild_swing"
+			"royal_bite",
+			"royal_bite",
+			"royal_bite",
+			"royal_bite",
+			"royal_bite",
+			"ensnare"
 		]
 	},
 	"baby_spider": {
@@ -60,6 +68,24 @@
 			"defend",
 			"defend",
 			"defend"
+		]
+	},
+	"orc": {
+		"name": "Orc",
+		"description": "For the meanest, greenest, smasher.",
+		"cards": [
+			"disarm",
+			"disarm",
+			"defend",
+			"defend",
+			"defend",
+			"attack",
+			"attack",
+			"attack",
+			"orc_smash",
+			"orc_smash",
+			"slash",
+			"slash"
 		]
 	}
 }

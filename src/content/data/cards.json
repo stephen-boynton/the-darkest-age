@@ -78,24 +78,19 @@
 		"colour": "red",
 		"actionCost": 1,
 		"synergyCost": 2,
+		"exhaust": true,
 		"art_family": "Fire_Card",
-		"art_tier": 1,
+		"art_tier": 5,
 		"synergy": {
-			"conditions": [
-				{
-					"type": "selfHpBelow",
-					"threshold": 0.9
-				}
-			],
 			"fallback": [
 				{
 					"kind": "damage",
-					"amount": 10
+					"amount": 8
 				}
 			],
 			"effect": {
 				"kind": "damageAll",
-				"amount": 10
+				"amount": 8
 			},
 			"expiresAfterTurn": 1
 		}
@@ -127,7 +122,7 @@
 		"action": [
 			{
 				"kind": "damage",
-				"amount": 3
+				"amount": 2
 			}
 		]
 	},
@@ -138,11 +133,11 @@
 		"actionCost": 1,
 		"synergyCost": 1,
 		"art_family": "Poison_Card",
-		"art_tier": 6,
+		"art_tier": 3,
 		"action": [
 			{
 				"kind": "poison",
-				"amount": 2,
+				"amount": 1,
 				"duration": 1
 			}
 		]
@@ -174,7 +169,7 @@
 		"action": [
 			{
 				"kind": "poison",
-				"amount": 5,
+				"amount": 3,
 				"duration": 3
 			}
 		]
@@ -185,6 +180,8 @@
 		"colour": "red",
 		"actionCost": 1,
 		"synergyCost": 1,
+		"art_family": "Moon_Card",
+		"art_tier": 2,
 		"action": [
 			{
 				"kind": "roll",
@@ -193,13 +190,11 @@
 				"success": [
 					{
 						"kind": "damage",
-						"amount": 8
+						"amount": 10
 					}
 				]
 			}
-		],
-		"art_family": "Moon_Card",
-		"art_tier": 2
+		]
 	},
 	{
 		"id": "reckless_blow",
@@ -297,5 +292,101 @@
 			},
 			"expiresAfterTurn": 1
 		}
+	},
+	{
+		"id": "royal_bite",
+		"name": "Royal Bite",
+		"colour": "red",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"art_family": "Demon_Card",
+		"art_tier": 1,
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 6
+			}
+		]
+	},
+	{
+		"id": "ensnare",
+		"name": "Ensnare",
+		"colour": "red",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"art_family": "Attack_Card",
+		"art_tier": 1,
+		"action": [
+			{
+				"kind": "poison",
+				"amount": 3,
+				"duration": 2
+			},
+			{
+				"kind": "damage",
+				"amount": 8
+			}
+		]
+	},
+	{
+		"id": "slash",
+		"name": "Slash",
+		"colour": "red",
+		"actionCost": 0,
+		"synergyCost": 1,
+		"exhaust": true,
+		"art_family": "Attack_Card",
+		"art_tier": 1,
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 2
+			}
+		]
+	},
+	{
+		"id": "impale",
+		"name": "Impale",
+		"colour": "red",
+		"actionCost": 1,
+		"synergyCost": 1,
+		"art_family": "Attack_Card",
+		"art_tier": 1,
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 8
+			}
+		]
+	},
+	{
+		"id": "blister",
+		"name": "Blister",
+		"colour": "red",
+		"actionCost": 2,
+		"synergyCost": 1,
+		"art_family": "Attack_Card",
+		"art_tier": 5,
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 8
+			}
+		]
+	},
+	{
+		"id": "orc_smash",
+		"name": "Orc Smash",
+		"colour": "red",
+		"actionCost": 2,
+		"synergyCost": 1,
+		"art_family": "Attack_Card",
+		"art_tier": 1,
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 10
+			}
+		]
 	}
 ]
