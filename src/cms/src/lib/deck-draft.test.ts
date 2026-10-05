@@ -6,6 +6,7 @@ import {
 	deckDefinitionToDraft,
 	deckDraftToDefinition,
 	deckSummary,
+	handChance,
 	emptyDeckDraft,
 	validateDeckDraft,
 	type DeckDraft,
@@ -80,5 +81,25 @@ describe('round-trip', () => {
 		const def = canonicalDeckToDefinition('starter', { name: 'Starter', description: 'Basic.', cards: ['attack', 'attack'] });
 		expect(def).toEqual({ id: 'starter', name: 'Starter', description: 'Basic.', cards: ['attack', 'attack'] });
 		expect(deckDefinitionToDraft(def)).toMatchObject({ id: 'starter', name: 'Starter', description: 'Basic.', entries: [{ cardId: 'attack', count: 2 }] });
+	});
+});
+
+describe('handChance', () => {
+	it('is the chance of at least one copy in a hand', () => {
+		expect(handChance(1, 10)).toBeCloseTo(0.4);
+		expect(handChance(2, 10)).toBeCloseTo(2 / 3, 3);
+	});
+
+	it('is certain when the hand takes the whole deck', () => {
+		expect(handChance(3, 4)).toBe(1);
+		expect(handChance(1, 2)).toBe(1);
+	});
+
+	it('is zero with no copies', () => {
+		expect(handChance(0, 10)).toBe(0);
+	});
+
+	it('is certain when every card in the deck is a copy', () => {
+		expect(handChance(10, 10)).toBe(1);
 	});
 });

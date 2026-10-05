@@ -3,7 +3,6 @@
 	import { blankCard, canonicalCardToDraft, draftToCanonicalCard, validateDraft, type CardDraft } from './lib/card-draft';
 	import type { CanonicalCard } from './lib/canonical-card';
 	import { slugify } from './lib/slug';
-	import { cardThumbUrl } from './lib/art';
 	import { emptyDeckDraft, deckDraftToDefinition, deckDefinitionToDraft, canonicalDeckToDefinition, validateDeckDraft, type DeckDraft } from './lib/deck-draft';
 	import DeckBuilder from './lib/components/DeckBuilder.svelte';
 	import ErrorBanner from './lib/components/ErrorBanner.svelte';
@@ -12,6 +11,10 @@
 	import { EditorSession } from './lib/editor-session.svelte';
 	import type { CanonicalClassEntry, CanonicalDeckEntry, ClassDefinition, DeckDefinition, FieldError } from './lib/types';
 	import { emptyClassDraft, classDraftToDefinition, classDefinitionToDraft, canonicalClassToDefinition, validateClassDraft, type ClassDraft } from './lib/class-draft';
+	import CardTable from './lib/components/CardTable.svelte';
+	import ClassTable from './lib/components/ClassTable.svelte';
+	import DeckTable from './lib/components/DeckTable.svelte';
+	import { readUrlState, writeUrlState, type HomeTab } from './lib/url-state';
 	import ClassForm from './lib/components/ClassForm.svelte';
 	import ClassPreview from './lib/components/ClassPreview.svelte';
 	import CardForm from './lib/components/CardForm.svelte';
@@ -20,6 +23,12 @@
 	import BalanceLab from './lib/components/BalanceLab.svelte';
 	import { DEFAULT_SETTINGS, type Settings } from '../../content/settings';
 	import { draftToSettings, settingsToDraft, validateSettingsDraft, type SettingsDraft } from './lib/settings-draft';
+
+	// The place to restore on load: `?tab=` picks the home tab, `?card=` opens a card editor once the catalogs are in.
+	const initialUrl = readUrlState();
+	let tab = $state<HomeTab>(initialUrl.tab);
+	// Held back until the initial `?card=` has been read, so syncing the URL can't erase it.
+	let urlReady = $state(false);
 
 	let cardFile = $state<{ cards: CanonicalCard[]; hash: string }>({ cards: [], hash: '' });
 	// Canonical deck catalog: { deckId: { name, description, cards } } plus the file content hash.
@@ -89,7 +98,34 @@
 
 	onMount(async () => {
 		await reload();
+		if (initialUrl.card) {
+			const card = cardFile.cards.find((c) => c.id === initialUrl.card);
+			if (card) openCard(card);
+			else listStatus = `Card '${initialUrl.card}' not found`;
+		}
+		urlReady = true;
 	});
+
+	// Keep ?tab= and ?card= in step with what's on screen, so a refresh lands in the same place.
+	$effect(() => {
+		if (!urlReady) return;
+		writeUrlState({ tab, card: cardSession.active && !cardSession.isNew ? cardSession.originalId : null });
+	});
+
+	function openCard(card: CanonicalCard) {
+		settingsActive = false;
+		balanceActive = false;
+		cardSession.edit(card, cardFile.hash);
+	}
+
+	function openClass(classId: string) {
+		classSession.edit(canonicalClassToDefinition(classId, classes.classes[classId]), classes.hash);
+	}
+
+	function openDeck(deckId: string) {
+		deckSession.edit(canonicalDeckToDefinition(deckId, decks.decks[deckId]), decks.hash);
+		deckBuilderVersion++;
+	}
 
 	async function reload() {
 		const [cardsRes, decksRes, classesRes, artRes, portraitsRes, settingsRes] = await Promise.all([
@@ -329,7 +365,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKeyDown} onbeforeunload={(e) => { if (cardSession.dirty || deckSession.dirty || classSession.dirty || settingsDirty) e.preventDefault(); }} />
+<svelte:window onfocus={() => void reload().catch(() => {})} onkeydown={onKeyDown} onbeforeunload={(e) => { if (cardSession.dirty || deckSession.dirty || classSession.dirty || settingsDirty) e.preventDefault(); }} />
 
 <main class="mx-auto max-w-7xl p-6">
 	<header class="mb-6 flex items-center justify-between">
@@ -344,9 +380,6 @@
 			</button>
 			<button class="rounded bg-gray-700 px-4 py-2 text-sm font-semibold hover:bg-gray-600" data-testid="deck-builder-nav" onclick={() => { settingsActive = false; balanceActive = false; cardSession.active = false; classSession.active = false; deckSession.active = true; }}>
 				Deck Builder
-			</button>
-			<button class="rounded bg-indigo-600 px-4 py-2 text-sm font-semibold hover:bg-indigo-500" onclick={() => { settingsActive = false; balanceActive = false; cardSession.create(); }}>
-				+ New Card
 			</button>
 		</div>
 	</header>
@@ -373,60 +406,23 @@
 			<SettingsForm bind:draft={settingsDraft} errors={settingsErrors} />
 		</div>
 	{:else if !cardSession.active && !deckSession.active && !classSession.active}
-		<section class="mb-8">
-			<h2 class="mb-3 text-lg font-semibold">Cards ({cardFile.cards.length})</h2>
-			<div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-				{#each cardFile.cards as card, i (i)}
-					<div class="group relative flex flex-col items-center rounded-lg border border-gray-700 bg-gray-800/40 p-3 hover:border-indigo-500">
-						<button class="flex flex-col items-center" onclick={() => cardSession.edit(card, cardFile.hash)}>
-							<img src={cardThumbUrl(card)} alt={card.name} class="h-32 w-auto rounded" />
-							<span class="mt-2 text-sm font-medium">{card.name}</span>
-							<span class="text-xs text-gray-500">action cost {card.actionCost}</span>
-						</button>
-						<button
-							class="absolute right-1.5 top-1.5 rounded px-1.5 py-0.5 text-xs opacity-0 transition-opacity group-hover:opacity-100 hover:bg-red-500/20 text-red-400"
-							title="Delete card"
-							data-testid="delete-card-{card.id}"
-							onclick={() => void deleteCard(card)}
-						>
-							🗑
-						</button>
-					</div>
-				{/each}
-			</div>
-		</section>
-
-		<section class="mb-8">
-			<h2 class="mb-3 flex items-center gap-3 text-lg font-semibold">
-				Classes ({Object.keys(classes.classes).length})
-				<button class="rounded bg-indigo-600 px-3 py-1 text-sm font-semibold hover:bg-indigo-500" data-testid="new-class" onclick={() => classSession.create()}>+ New Class</button>
-			</h2>
-			<ul class="list-inside list-disc text-sm text-gray-400">
-				{#each Object.entries(classes.classes) as [classId, klass] (classId)}
-					<li class="flex items-center gap-2">
-						<span>{klass.name} <span class="text-gray-600">({classId} · {klass.classType} · {klass.maxHp}/{klass.energy}/{klass.handDraw} · {decks.decks[klass.defaultDeck]?.name ?? klass.defaultDeck})</span></span>
-						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-class-{classId}" onclick={() => classSession.edit(canonicalClassToDefinition(classId, klass), classes.hash)}>Edit</button>
-						<button class="rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/20 hover:text-red-300" title="Delete class {classId}" data-testid="delete-class-{classId}" onclick={() => void deleteClassEntry(classId)}>🗑</button>
-					</li>
-				{/each}
-			</ul>
-		</section>
-
-		<section>
-			<h2 class="mb-3 flex items-center gap-3 text-lg font-semibold">
-				Decks ({Object.keys(decks.decks).length})
-				<button class="rounded bg-indigo-600 px-3 py-1 text-sm font-semibold hover:bg-indigo-500" onclick={() => { deckSession.create(); deckBuilderVersion++; }}>+ New Deck</button>
-			</h2>
-			<ul class="list-inside list-disc text-sm text-gray-400">
-				{#each Object.entries(decks.decks) as [deckId, deck], i (deckId)}
-					<li class="flex items-center gap-2">
-						<span>{deck.name} <span class="text-gray-600">({deckId} · {deck.cards.length} cards{defaultFor[deckId] ? ` · default for: ${defaultFor[deckId].join(', ')}` : ''})</span></span>
-						<button class="rounded bg-gray-700 px-2 py-0.5 text-xs hover:bg-gray-600" data-testid="edit-deck-{deckId}" onclick={() => { deckSession.edit(canonicalDeckToDefinition(deckId, deck), decks.hash); deckBuilderVersion++; }}>Edit</button>
-					<button class="rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/20 hover:text-red-300" title="Delete deck {deckId}" data-testid="delete-deck-{deckId}" onclick={() => void deleteDeckEntry(deckId)}>🗑</button>
-					</li>
-				{/each}
-			</ul>
-		</section>
+		<nav class="mb-4 flex gap-1 border-b border-gray-700" aria-label="Catalog">
+			{#each [['cards', 'Cards', cardFile.cards.length], ['classes', 'Classes', Object.keys(classes.classes).length], ['decks', 'Decks', Object.keys(decks.decks).length]] as const as [id, label, count] (id)}
+				<button
+					class="-mb-px border-b-2 px-4 py-2 text-sm font-semibold {tab === id ? 'border-indigo-500 text-gray-100' : 'border-transparent text-gray-400 hover:text-gray-200'}"
+					data-testid="tab-{id}"
+					aria-current={tab === id ? 'page' : undefined}
+					onclick={() => (tab = id)}>{label} ({count})</button
+				>
+			{/each}
+		</nav>
+		{#if tab === 'cards'}
+			<CardTable cards={cardFile.cards} onedit={openCard} ondelete={(card) => void deleteCard(card)} oncreate={() => { settingsActive = false; balanceActive = false; cardSession.create(); }} />
+		{:else if tab === 'classes'}
+			<ClassTable classes={classes.classes} decks={decks.decks} onedit={openClass} ondelete={(id) => void deleteClassEntry(id)} oncreate={() => classSession.create()} />
+		{:else}
+			<DeckTable decks={decks.decks} {defaultFor} onedit={openDeck} ondelete={(id) => void deleteDeckEntry(id)} oncreate={() => { deckSession.create(); deckBuilderVersion++; }} />
+		{/if}
 	{:else if classSession.active}
 		<section class="mb-4 flex items-center gap-3">
 			<button class="text-sm text-gray-400 underline" onclick={() => classSession.discard()}>← Back to list</button>

@@ -21,6 +21,11 @@ const CLASSES_RESPONSE = {
 	hash: 'classhash',
 };
 
+/** Switches the home page to a tab once the catalogs have loaded. */
+async function openTab(tab: 'cards' | 'classes' | 'decks') {
+	await fireEvent.click(await screen.findByTestId(`tab-${tab}`));
+}
+
 const respond = (status: number, body: unknown) =>
 	new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -47,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	history.replaceState(null, '', '/');
 	vi.unstubAllGlobals();
 });
 
@@ -76,6 +82,7 @@ describe('deck deletion (ticket 02)', () => {
 	it('confirming deletes via /api/delete-deck and refreshes', async () => {
 		vi.stubGlobal('confirm', vi.fn(() => true));
 		render(App);
+		await openTab('decks');
 		fireEvent.click(await screen.findByTestId('delete-deck-starter'));
 		expect(confirm).toHaveBeenCalledWith("Delete deck 'starter'? This removes it from decks.json and cannot be undone.");
 		expect(fetchCalls.some((c) => c.url.includes('delete-deck'))).toBe(true);
@@ -85,6 +92,7 @@ describe('deck deletion (ticket 02)', () => {
 	it('cancelling makes no delete request', async () => {
 		vi.stubGlobal('confirm', vi.fn(() => false));
 		render(App);
+		await openTab('decks');
 		fireEvent.click(await screen.findByTestId('delete-deck-starter'));
 		expect(fetchCalls.some((c) => c.url.includes('delete-deck'))).toBe(false);
 	});
@@ -100,11 +108,7 @@ describe('card list reachability (view-state routing)', () => {	it('renders the 
 describe('View diff link (ticket 05)', () => {
 	it('shows a diff panel when a card is edited and the link is toggled', async () => {
 		render(App);
-		fireEvent.click(await screen.findByTestId('delete-card-holy_wrath').then((el) => {
-			// open the card editor via the card thumbnail (first button inside the tile)
-			const tile = el.closest('div.group')!;
-			return tile.querySelector('button') as HTMLElement;
-		}));
+		fireEvent.click(await screen.findByTestId('edit-card-holy_wrath'));
 		await waitFor(() => expect(screen.getByLabelText(/Name/i)).toBeTruthy());
 		expect(screen.queryByTestId('view-diff')).toBeNull(); // not dirty yet
 		fireEvent.input(screen.getByLabelText(/Name/i), { target: { value: 'Holy Wrath!' } });
@@ -116,16 +120,16 @@ describe('View diff link (ticket 05)', () => {
 });
 
 describe('class authoring (Classes ticket 18)', () => {
-	it('lists classes above decks with their type, stats and default deck name', async () => {
+	it('lists classes with their type, stats and default deck name', async () => {
 		render(App);
-		const heading = await screen.findByText(/Classes \(1\)/);
-		const decksHeading = screen.getByText(/Decks \(1\)/);
-		expect(heading.compareDocumentPosition(decksHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(screen.getByText('(warden · player · 40/3/4 · Starter)')).toBeTruthy();
+		await openTab('classes');
+		const row = (await screen.findByTestId('class-row-warden')).textContent!.replace(/\s+/g, ' ');
+		for (const part of ['Warden', 'warden', 'player', '40 / 3 / 4', 'Starter']) expect(row).toContain(part);
 	});
 
 	it('a new class auto-slugs its id, previews live, and saves with Ctrl+S through /api/save-class', async () => {
 		render(App);
+		await openTab('classes');
 		await fireEvent.click(await screen.findByTestId('new-class'));
 		expect(screen.getByTestId('class-error-banner').textContent).toContain('Default deck is required');
 		const name = screen.getByLabelText('Name');
@@ -156,6 +160,7 @@ describe('class authoring (Classes ticket 18)', () => {
 
 	it('class images are picked from the portraits and preview them; an existing class locks its id', async () => {
 		render(App);
+		await openTab('classes');
 		await fireEvent.click(await screen.findByTestId('edit-class-warden'));
 		expect((screen.getByLabelText(/^ID/) as HTMLInputElement).disabled).toBe(true);
 		const preview = () => screen.getByTestId('class-smallImage-preview');
@@ -177,13 +182,15 @@ describe('class authoring (Classes ticket 18)', () => {
 describe('class and deck delete guards (Classes ticket 19)', () => {
 	it('a deck row shows which classes use it as their default deck', async () => {
 		render(App);
-		const row = await screen.findByTestId('edit-deck-starter');
-		await waitFor(() => expect(row.parentElement!.textContent).toContain('(starter · 1 cards · default for: Warden)'));
+		await openTab('decks');
+		await waitFor(() => expect(screen.getByTestId('default-for-starter').textContent).toBe('Warden'));
+		expect(screen.getByTestId('deck-row-starter').textContent).toContain('starter');
 	});
 
 	it('a refused class delete shows the server\'s reason in the status line', async () => {
 		vi.stubGlobal('confirm', vi.fn(() => true));
 		render(App);
+		await openTab('classes');
 		await fireEvent.click(await screen.findByTestId('delete-class-warden'));
 		expect(confirm).toHaveBeenCalledWith("Delete class 'warden'? This removes it from classes.json and cannot be undone.");
 		expect((await screen.findByTestId('list-status')).textContent).toBe('Delete failed: Class "warden" is used by mode pve (seat player); change src/content/modes.ts first');
@@ -193,7 +200,7 @@ describe('class and deck delete guards (Classes ticket 19)', () => {
 describe('settings page', () => {
 	it('opens from the header, edits a value, and saves it through /api/save-settings with the file hash', async () => {
 		render(App);
-		await screen.findByTestId('edit-class-warden');
+		await screen.findByTestId('tab-classes');
 		// The settings response is the last of the initial loads; let it land so its hash is the one sent.
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		await fireEvent.click(await screen.findByTestId('settings-nav'));
@@ -229,5 +236,107 @@ describe('settings page', () => {
 		await fireEvent.input(screen.getByLabelText('ownHp'), { target: { value: '9' } });
 		await fireEvent.click(screen.getByTestId('reset-weight-ownHp'));
 		expect((screen.getByLabelText('ownHp') as HTMLInputElement).value).toBe('1');
+	});
+});
+
+describe('tabbed home (CMS convenience ticket 05)', () => {
+	it('shows counts on the tabs and switches the content', async () => {
+		render(App);
+		await waitFor(() => expect(screen.getByTestId('tab-cards').textContent).toBe('Cards (1)'));
+		await waitFor(() => expect(screen.getByTestId('tab-classes').textContent).toBe('Classes (1)'));
+		await waitFor(() => expect(screen.getByTestId('tab-decks').textContent).toBe('Decks (1)'));
+		expect(await screen.findByTestId('delete-card-holy_wrath')).toBeTruthy();
+		expect(screen.queryByTestId('edit-class-warden')).toBeNull();
+		await openTab('classes');
+		expect(screen.getByTestId('edit-class-warden')).toBeTruthy();
+		expect(screen.queryByTestId('delete-card-holy_wrath')).toBeNull();
+	});
+
+	it('?tab= selects the tab on load and switching tabs updates the URL', async () => {
+		history.replaceState(null, '', '/?tab=decks');
+		render(App);
+		expect(await screen.findByTestId('edit-deck-starter')).toBeTruthy();
+		await openTab('classes');
+		await waitFor(() => expect(window.location.search).toBe('?tab=classes'));
+		await openTab('cards');
+		await waitFor(() => expect(window.location.search).toBe(''));
+	});
+
+	it('searches by name or id', async () => {
+		render(App);
+		await openTab('classes');
+		const search = await screen.findByLabelText('Search classes');
+		await fireEvent.input(search, { target: { value: 'nobody' } });
+		expect(screen.queryByTestId('edit-class-warden')).toBeNull();
+		await fireEvent.input(search, { target: { value: 'WARD' } });
+		expect(screen.getByTestId('edit-class-warden')).toBeTruthy();
+	});
+
+	it('clicking a row opens its editor', async () => {
+		render(App);
+		await openTab('decks');
+		await fireEvent.click(await screen.findByTestId('deck-row-starter'));
+		expect(await screen.findByText('Editing: starter')).toBeTruthy();
+	});
+});
+
+describe('card deep link and refresh on focus (CMS convenience ticket 03)', () => {
+	it('?card=<id> opens that card\'s editor', async () => {
+		history.replaceState(null, '', '/?card=holy_wrath');
+		render(App);
+		expect(await screen.findByText('Editing: holy_wrath')).toBeTruthy();
+		expect(window.location.search).toBe('?card=holy_wrath');
+	});
+
+	it('?card=missing stays on the home page with a not-found status', async () => {
+		history.replaceState(null, '', '/?card=missing');
+		render(App);
+		expect((await screen.findByTestId('list-status')).textContent).toBe("Card 'missing' not found");
+		expect(window.location.search).toBe('');
+	});
+
+	it('opening a card sets card in the URL and closing it clears it', async () => {
+		render(App);
+		await fireEvent.click(await screen.findByTestId('edit-card-holy_wrath'));
+		await waitFor(() => expect(window.location.search).toBe('?card=holy_wrath'));
+		await fireEvent.click(screen.getByText('← Back to list'));
+		await waitFor(() => expect(window.location.search).toBe(''));
+	});
+
+	it('regaining window focus reloads the catalogs without touching an open editor draft', async () => {
+		render(App);
+		await fireEvent.click(await screen.findByTestId('edit-card-holy_wrath'));
+		await fireEvent.input(await screen.findByLabelText(/Name/i), { target: { value: 'Holy Wrath!' } });
+		const before = fetchCalls.filter((c) => String(c.url).includes('/api/cards')).length;
+		await fireEvent.focus(window);
+		await waitFor(() => expect(fetchCalls.filter((c) => String(c.url).includes('/api/cards')).length).toBe(before + 1));
+		expect((screen.getByLabelText(/Name/i) as HTMLInputElement).value).toBe('Holy Wrath!');
+	});
+});
+
+describe('cards tab table (CMS convenience ticket 06)', () => {
+	it('shows a row per card with its effect summary and no header New Card button', async () => {
+		render(App);
+		const row = (await screen.findByTestId('delete-card-holy_wrath')).closest('tr')!;
+		expect(row.textContent).toContain('Holy Wrath');
+		expect(row.textContent).toContain('red');
+		expect(screen.getByTestId('new-card')).toBeTruthy();
+		expect(screen.getByTestId('new-card').closest('header')).toBeNull();
+	});
+
+	it('hovering a row shows the card stat panel', async () => {
+		render(App);
+		const row = (await screen.findByTestId('delete-card-holy_wrath')).closest('tr')!;
+		await fireEvent.pointerEnter(row);
+		expect(screen.getByTestId('card-hover').textContent).toContain('red · action 1 · synergy 1');
+	});
+
+	it('clicking a row opens the editor and Delete does not', async () => {
+		vi.stubGlobal('confirm', vi.fn(() => false));
+		render(App);
+		await fireEvent.click(await screen.findByTestId('delete-card-holy_wrath'));
+		expect(screen.queryByText('Editing: holy_wrath')).toBeNull();
+		await fireEvent.click(screen.getByText('Holy Wrath'));
+		expect(await screen.findByText('Editing: holy_wrath')).toBeTruthy();
 	});
 });

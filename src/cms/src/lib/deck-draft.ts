@@ -25,6 +25,21 @@ export interface DeckSummary {
 	avgCost: number;
 }
 
+/** Cards in the hand the odds assume: a visual heuristic, not a Class's own hand draw amount. */
+export const HAND_SIZE = 4;
+
+/**
+ * Chance that at least one of `copies` is in a hand drawn from a freshly
+ * shuffled deck of `deckSize`: 1 − C(N−k, h) / C(N, h), as a running product.
+ */
+export function handChance(copies: number, deckSize: number, handSize = HAND_SIZE): number {
+	if (copies <= 0) return 0;
+	if (deckSize <= handSize || deckSize - copies < handSize) return 1;
+	let missAll = 1;
+	for (let i = 0; i < handSize; i++) missAll *= (deckSize - copies - i) / (deckSize - i);
+	return 1 - missAll;
+}
+
 export function emptyDeckDraft(): DeckDraft {
 	return { id: '', idEdited: false, name: '', description: '', entries: [] };
 }
