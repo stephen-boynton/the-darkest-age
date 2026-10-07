@@ -32,6 +32,11 @@ export const BALANCE_PRESETS: Readonly<Record<string, BalanceRequest>> = {
     matchups: underBothProfiles('Disarm Warden vs Warden', [{ team: 0, classId: 'warden', deckId: 'warden_disarm' }, { team: 1, classId: 'warden' }]),
     seeds: SEEDS, turnCap: TURN_CAP
   },
+  /** Taunt against the standard Warden: one Disarm swapped for Taunt, an A/B against the mirror. */
+  'taunt-warden': {
+    matchups: underBothProfiles('Taunt Warden vs Warden', [{ team: 0, classId: 'warden', deckId: 'warden_taunt' }, { team: 1, classId: 'warden' }]),
+    seeds: SEEDS, turnCap: TURN_CAP
+  },
   'pve-warden-vs-queen': {
     matchups: underBothProfiles('pve Warden vs Spider Queen', [{ team: 0, classId: 'warden' }, { team: 1, classId: 'spider_queen' }], MODE_OPENINGS.pve),
     seeds: SEEDS, turnCap: TURN_CAP

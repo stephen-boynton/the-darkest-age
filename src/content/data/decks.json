@@ -1,4 +1,28 @@
 {
+	"warden_taunt": {
+		"name": "Warden (Taunt)",
+		"description": "The Warden with one Disarm swapped for Taunt, for balance runs.",
+		"cards": [
+			"defend",
+			"defend",
+			"defend",
+			"bulwark",
+			"shield_the_fallen",
+			"shield_the_fallen",
+			"distract",
+			"disarm",
+			"taunt",
+			"wild_swing",
+			"wild_swing",
+			"impale",
+			"impale",
+			"slash",
+			"slash",
+			"slash",
+			"slash",
+			"slash"
+		]
+	},
 	"warden": {
 		"name": "Warden",
 		"description": "A protector against the dark.",
