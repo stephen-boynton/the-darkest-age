@@ -171,6 +171,17 @@ test('combatant panels carry name, hp, block, energy, statuses, and deck/discard
 	assert.deepEqual(goblin!.statuses, []);
 });
 
+test('a taunt status on a panel names its taunter; other statuses carry no taunter', () => {
+	const view = makeView(1, {
+		combatants: [
+			combatant({ id: 'hero', name: 'Hero' }),
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, statuses: { taunt: { amount: 0, duration: 2, source: 0 }, poison: { amount: 1, duration: 1 } } })
+		]
+	});
+	const goblin = computeCombatantPanels(view, 0, classes)[1]!;
+	assert.deepEqual(goblin.statuses, [{ name: 'taunt', amount: 0, taunter: 'Hero' }, { name: 'poison', amount: 1 }]);
+});
+
 test('a panel resolves its class by classId: name, energy name, small image URL, and placeholder', () => {
 	const flavoured = new Map<string, CanonicalClass>([
 		['brute', { name: 'Brute', description: 'd', classType: 'enemy', maxHp: 60, energy: 2, energyName: 'Rage', handDraw: 3, initiativeBonus: 0, defaultDeck: 'x', smallImage: 'ork1.jpg' }],
@@ -638,6 +649,17 @@ test('each status a card uses gets one glossary line, in the order it first appe
 	]);
 	const strengthAction = comboCard({ key: 'strike', effect: { kind: 'damage', amount: 10 }, expiresAfterTurn: 1 }, { action: [{ kind: 'strength', amount: 5, duration: 2 }] });
 	assert.equal(describeCardDetails(strengthAction).split('\n').at(-1), 'Strength: a combatant with strength deals that much extra damage with each hit.');
+});
+
+const TAUNT_GLOSSARY = 'Taunt: a taunted combatant\'s enemy-aimed effects must target whoever taunted it, and it can\'t play cards that damage all enemies, until it wears off at the end of its own turns. It ends early if the taunter dies.';
+
+test('Taunt and Taunt all both end a card with the one Taunt glossary line', () => {
+	const single = actionCard([{ kind: 'taunt', duration: 2 }], { actionCost: 1 });
+	assert.equal(describeCardDetails(single), `Action (1 energy): Taunt an enemy for 2 turns.\n${TAUNT_GLOSSARY}`);
+	const both = actionCard([{ kind: 'taunt', duration: 1 }, { kind: 'tauntAll', duration: 1 }], { actionCost: 1 });
+	assert.equal(describeCardDetails(both).split('\n').filter(line => line.startsWith('Taunt:')).length, 1);
+	const all = actionCard([{ kind: 'tauntAll', duration: 3 }], { actionCost: 1 });
+	assert.equal(describeCardDetails(all), `Action (1 energy): Taunt all enemies for 3 turns.\n${TAUNT_GLOSSARY}`);
 });
 
 // --- Chance card face ---
