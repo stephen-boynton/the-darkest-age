@@ -372,5 +372,97 @@
 				"amount": 10
 			}
 		]
+	},
+	{
+		"id": "master_strike",
+		"name": "Master Strike",
+		"colour": "red",
+		"actionCost": 1,
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 7
+			}
+		],
+		"art_family": "Attack_Card",
+		"art_tier": 1,
+		"combo": {
+			"key": "strike",
+			"effect": {
+				"kind": "damageAll",
+				"amount": 10
+			},
+			"expiresAfterTurn": 1
+		}
+	},
+	{
+		"id": "relentless",
+		"name": "Relentless",
+		"colour": "red",
+		"actionCost": 2,
+		"action": [
+			{
+				"kind": "strength",
+				"amount": 5,
+				"duration": 2
+			}
+		],
+		"art_family": "Attack_Card",
+		"art_tier": 1,
+		"combo": {
+			"key": "strike",
+			"effect": {
+				"kind": "strength",
+				"amount": 10,
+				"duration": 2
+			},
+			"expiresAfterTurn": 1
+		}
+	},
+	{
+		"id": "intimidate",
+		"name": "Intimidate",
+		"colour": "red",
+		"actionCost": 1,
+		"action": [
+			{
+				"kind": "disarm",
+				"duration": 1
+			}
+		],
+		"art_family": "Attack_Card",
+		"art_tier": 1,
+		"combo": {
+			"key": "strike",
+			"effect": {
+				"kind": "frail",
+				"amount": 5,
+				"duration": 2
+			},
+			"expiresAfterTurn": 1
+		}
+	},
+	{
+		"id": "mortal_blow",
+		"name": "Mortal Blow",
+		"colour": "red",
+		"actionCost": 3,
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 20
+			}
+		],
+		"exhaust": true,
+		"art_family": "Attack_Card",
+		"art_tier": 1,
+		"combo": {
+			"key": "strike",
+			"effect": {
+				"kind": "damageAll",
+				"amount": 20
+			},
+			"expiresAfterTurn": 1
+		}
 	}
 ]

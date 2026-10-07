@@ -9,18 +9,12 @@
 			"bulwark",
 			"shield_the_fallen",
 			"shield_the_fallen",
-			"distract",
-			"disarm",
-			"disarm",
-			"wild_swing",
-			"wild_swing",
-			"impale",
-			"impale",
-			"slash",
-			"slash",
-			"slash",
-			"slash",
-			"slash"
+			"mortal_blow",
+			"intimidate",
+			"relentless",
+			"master_strike",
+			"master_strike",
+			"master_strike"
 		]
 	},
 	"pyrotechnik": {
