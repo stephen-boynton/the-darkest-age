@@ -1,9 +1,9 @@
-import { playGate, resolve } from '../rules/resolve.js';
+import { aimOf, playGate, resolve, stageEffects } from '../rules/resolve.js';
 import { createBattleFromSpecs } from '../rules/battle.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
 import { defaultComboScope } from '../rules/types.js';
 import { computeValidActions } from '../rules/valid-actions.js';
-import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, InitiativeEntry, Intent, Mode, Phase, RejectReason, RulesConfig, ComboSlot, ValidAction } from '../rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, InitiativeEntry, Intent, Mode, Phase, RejectReason, RulesConfig, ComboSlot, Status, ValidAction } from '../rules/types.js';
 import type { RecordedIntent } from './replay.js';
 import { combatantSpecFor, type CanonicalClass } from '../content/classes.js';
 import { MODE_OPENINGS, type ModeSeat } from '../content/modes.js';
@@ -16,7 +16,7 @@ export interface PublicCombatantView {
   hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
   hand: string[] | null; deckCount: number; handCount: number;
   discard: string[]; exhaust: string[];
-  statuses: Record<string, { amount: number; duration: number; /** Seat index of the combatant who applied it (Taunt only). */ source?: number }>;
+  statuses: Record<string, Status>;
   defended: boolean;
   defendedLastTurn: boolean;
   /** Whether its class's one-shot trait has fired; present exactly when it has a trait. The trait itself is class content. */
@@ -209,10 +209,15 @@ export class BattleSession {
     if (intent.targetIndex !== undefined) {
       const target = Number.isInteger(intent.targetIndex) ? state.combatants[intent.targetIndex] : undefined;
       if (!target || !target.alive) return 'invalid_target';
-      // An ally is a valid target only for a play that aims at an ally.
+      const isEnemy = target.team !== actor.team;
       const validTargets = computeValidActions(state, this.cards, defaultComboScope(this.config), index)[intent.cardIndex]!.targetIndices[intent.row];
-      // An enemy is valid only when the play aims at enemies and, under Taunt, only the taunter.
-      if (target.team === actor.team ? !validTargets.includes(intent.targetIndex) : validTargets.length > 0 && !validTargets.includes(intent.targetIndex)) return 'invalid_target';
+      // An ally is a valid target only for a play that aims at an ally.
+      if (!isEnemy && !validTargets.includes(intent.targetIndex)) return 'invalid_target';
+      // An enemy target is accepted for any play (a card with no enemy aim ignores it), except that a play aiming
+      // at enemies, while Taunt restricts it, may only name the taunter.
+      const card = this.cards.get(actor.hand[intent.cardIndex]!)!;
+      const aimsAtEnemies = aimOf(intent.row === 'action' ? card.action : stageEffects(card)) === 'enemy';
+      if (isEnemy && aimsAtEnemies && !validTargets.includes(intent.targetIndex)) return 'invalid_target';
     }
     return undefined;
   }

@@ -12,12 +12,14 @@ const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition
 const cards = new Map([
   card('attack', { action: [{ kind: 'damage', amount: 6 }] }),
   card('sweep', { action: [{ kind: 'damageAll', amount: 4 }] }),
+  card('mend', { action: [{ kind: 'defendOther', amount: 3 }] }),
   card('guard', { action: [{ kind: 'defend', amount: 5 }] }),
   card('vial', { action: [{ kind: 'poison', amount: 3, duration: 2 }] }),
   card('cripple', { action: [{ kind: 'disarm', duration: 1 }] }),
   card('taunt', { action: [{ kind: 'taunt', duration: 2 }] }),
   card('long_taunt', { action: [{ kind: 'taunt', duration: 3 }] }),
   card('taunt_all', { action: [{ kind: 'tauntAll', duration: 2 }] }),
+  card('sweep_combo', { action: [{ kind: 'damageAll', amount: 4 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
   card('ember', { action: [{ kind: 'damage', amount: 2 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
 ]);
 
@@ -141,4 +143,28 @@ test('the AI only chooses the taunter as target while taunted', () => {
   const intent = chooseEnemyIntent(s, cards);
   assert.equal(intent.kind, 'PLAY_CARD');
   if (intent.kind === 'PLAY_CARD') assert.equal(intent.targetIndex, 1);
+});
+
+test('the session still accepts an enemy target on an ally-aimed card while taunted', () => {
+  const s = state([combatant('a', 0, { hand: ['mend'], statuses: taunted(3) }), combatant('a2', 0), combatant('e1', 1), combatant('e2', 1)]);
+  const session = new BattleSession(s, cards);
+  assert.equal(session.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 }).rejection, undefined);
+});
+
+test('a staged attack-all that expires unpaired does not damage anyone while its owner is taunted', () => {
+  const build = (statuses: Combatant['statuses']) => pinSeatOrder({
+    phase: 'MAIN', turnNumber: 2, activeIndex: 3, rngState: 7, winnerTeam: null,
+    comboSlots: [{ cardId: 'sweep_combo', ownerIndex: 0, key: 'strike', stagedTurn: 1 }],
+    combatants: [combatant('a', 0, { statuses }), combatant('a2', 0), combatant('e1', 1), combatant('e2', 1)]
+  });
+  const run = (s: BattleState) => {
+    let cur = resolve(s, { kind: 'END_TURN' }, cards).state;
+    for (let i = 0; i < 3 && cur.comboSlots.length > 0; i++) cur = resolve(cur, null, cards).state;
+    return cur;
+  };
+  const taunt = run(build(taunted(3, 5)));
+  assert.equal(taunt.comboSlots.length, 0);
+  assert.deepEqual(taunt.combatants.map(c => c.hp), [20, 20, 20, 20]);
+  const free = run(build({}));
+  assert.deepEqual(free.combatants.map(c => c.hp), [20, 20, 16, 16], 'untaunted, the same expiry still hits every enemy');
 });

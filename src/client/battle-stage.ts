@@ -857,7 +857,7 @@ function handCardNode(card: HandCardState, draw: HandDraw): Konva.Group {
 	group.on('mouseenter', () => {
 		// After the hover input, which may redraw the hand and hide the tooltip.
 		draw.input.enter(card.cardIndex);
-		draw.tooltip.show(card.details, { x: group.x(), y: group.y(), width: rect.width, height: rect.height });
+		draw.tooltip.show(card.disabledNote ? `${card.details}\n${card.disabledNote}` : card.details, { x: group.x(), y: group.y(), width: rect.width, height: rect.height });
 	});
 	group.on('mouseleave', () => {
 		draw.input.leave(card.cardIndex);

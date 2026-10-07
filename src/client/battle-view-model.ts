@@ -214,6 +214,8 @@ export interface HandCardState {
 	summary: string;
 	/** Full rules text for the hover tooltip (`describeCardDetails`); empty for an unknown card. */
 	details: string;
+	/** A line explaining why the card can't be played for a reason the player can act on (Taunted, Disarmed); empty otherwise. */
+	disabledNote: string;
 	/** A Chance card's die badge; null for any other card, or an unknown one. */
 	badge: DieBadge | null;
 	rows: Record<CardRow, HandRowState>;
@@ -455,6 +457,7 @@ export function computeHandCards(input: HandCardsInput): HandCardState[] {
 				disabledReason: playable ? null : action?.unavailableReasons[row] ?? 'out_of_turn'
 			};
 		};
+		const rows = { action: rowState('action', card?.actionCost), stage: rowState('stage', card?.actionCost) };
 		return {
 			cardIndex,
 			cardId,
@@ -462,12 +465,26 @@ export function computeHandCards(input: HandCardsInput): HandCardState[] {
 			name: card?.name ?? cardId,
 			summary: card ? describeEffects(card) : '',
 			details: card ? describeCardDetails(card) : '',
+			disabledNote: card ? disabledNoteOf(card, rows) : '',
 			badge: badgeOf(card),
-			rows: { action: rowState('action', card?.actionCost), stage: rowState('stage', card?.actionCost) },
+			rows,
 			hovered: interaction.hoveredIndex === cardIndex,
 			selected: interaction.selectedIndex === cardIndex
 		};
 	});
+}
+
+/** The readable reason for a row's status-imposed block, shown under the card's rules text; empty for any other reason. */
+export function describeDisabledReason(reason: RejectReason | null): string {
+	switch (reason) {
+		case 'taunted': return 'Taunted: cannot play attack-all';
+		case 'disarmed': return 'Disarmed: cannot play damage cards';
+		default: return '';
+	}
+}
+
+function disabledNoteOf(_card: CardDefinition, rows: Record<CardRow, HandRowState>): string {
+	return describeDisabledReason(rows.action.disabledReason) || describeDisabledReason(rows.stage.disabledReason);
 }
 
 /**

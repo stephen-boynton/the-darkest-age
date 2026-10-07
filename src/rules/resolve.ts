@@ -213,7 +213,8 @@ function expireComboSlots(state: BattleState, cards: ReadonlyMap<string, CardDef
     emitComboExpired(slot, events);
     state.comboSlots = state.comboSlots.filter(other => other !== slot);
     const owner = state.combatants[slot.ownerIndex]!;
-    if (owner.alive) {
+    // An attack-all action stays illegal while its owner is taunted: the expired card fizzles instead of playing.
+    if (owner.alive && !(tauntedBy(state, owner) && containsAttackAll(card!.action))) {
       applyEffects(state, owner, card!.action, aimedTargetIndex(state, owner, stageEffects(card!), slot.targetIndex), behaviours, events, { cardId: card!.id, forcedRoll: undefined });
     }
   }

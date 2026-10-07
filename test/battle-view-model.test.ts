@@ -1038,3 +1038,14 @@ test('an event with no amount, or whose target has no panel, emits only its log 
 	const goblinDead = makeView(0, { combatants: [makeView(0).combatants[0]!, combatant({ id: 'goblin', name: 'Goblin', team: 1, alive: false })] });
 	assert.equal(effectsFor({ type: 'DamageDealt', sourceIndex: 0, targetIndex: 1, amount: 3, blocked: 0, cause: 'damage' }, goblinDead).length, 1);
 });
+
+test('a taunted card reads as unplayable with a readable reason', () => {
+	const [taunted, free, disarmed] = handCards(viewWithHand(['ember', 'ember', 'ember']), [
+		{ cardIndex: 0, availableRows: [], unavailableReasons: { action: 'taunted' }, targetIndices: { action: [], stage: [] } },
+		{ cardIndex: 1, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [], stage: [] } },
+		{ cardIndex: 2, availableRows: [], unavailableReasons: { action: 'disarmed' }, targetIndices: { action: [], stage: [] } }
+	]);
+	assert.equal(taunted!.disabledNote, 'Taunted: cannot play attack-all');
+	assert.equal(free!.disabledNote, '');
+	assert.equal(disarmed!.disabledNote, 'Disarmed: cannot play damage cards');
+});
