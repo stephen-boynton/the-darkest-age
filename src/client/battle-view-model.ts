@@ -78,6 +78,8 @@ export interface PanelRegion {
 export interface PanelStatus {
 	name: string;
 	amount: number;
+	/** The name of the combatant who applied it, for a status that has a source (Taunt). */
+	taunter?: string;
 }
 
 /** A class trait as a panel shows it: its authored name, its generated rules text, and whether it has fired. */
@@ -402,7 +404,10 @@ export function computeCombatantPanels(view: BattleView, seat: number, classes: 
 			block: combatant.block,
 			energy: combatant.energy,
 			maxEnergy: combatant.maxEnergy,
-			statuses: Object.entries(combatant.statuses).map(([name, value]) => ({ name, amount: value.amount })),
+			statuses: Object.entries(combatant.statuses).map(([name, value]) => {
+				const taunter = name === 'taunt' && value.source !== undefined ? view.combatants[value.source]?.name : undefined;
+				return taunter === undefined ? { name, amount: value.amount } : { name, amount: value.amount, taunter };
+			}),
 			trait: klass?.trait && klass.traitName !== undefined
 				? { name: klass.traitName, text: describeTrait(klass.trait), spent: combatant.traitSpent === true }
 				: null,
@@ -574,19 +579,20 @@ export function describeCardDetails(card: CardDefinition): string {
 	return sections.join('\n');
 }
 
-type StatusKind = Extract<Effect, { kind: 'poison' | 'strength' | 'frail' | 'disarm' }>['kind'];
+type StatusKind = Extract<Effect, { kind: 'poison' | 'strength' | 'frail' | 'disarm' | 'taunt' }>['kind'];
 
 /** What each status does, as the rules' status behaviours and play gate apply it. */
 const STATUS_GLOSSARY: Readonly<Record<StatusKind, string>> = {
 	poison: 'Poison: at the start of each of its turns, a poisoned combatant loses HP equal to its poison, ignoring block.',
 	strength: 'Strength: a combatant with strength deals that much extra damage with each hit.',
 	frail: 'Frail: a frail combatant gains that much less block from each block effect, and gives an ally that much less; team shields are unaffected.',
-	disarm: 'Disarm: a disarmed combatant can\'t play cards that deal damage, on either row, until it wears off at the end of its own turns.'
+	disarm: 'Disarm: a disarmed combatant can\'t play cards that deal damage, on either row, until it wears off at the end of its own turns.',
+	taunt: 'Taunt: a taunted combatant\'s enemy-aimed effects must target whoever taunted it, and it can\'t play cards that damage all enemies, until it wears off at the end of its own turns. It ends early if the taunter dies.'
 };
 
 /** Each status a card's effects apply, anywhere on the card, once, in the order it first appears. */
 function statusesOf(card: CardDefinition): StatusKind[] {
-	const statuses = allEffects(card).map(effect => effect.kind).filter((kind): kind is StatusKind => kind in STATUS_GLOSSARY);
+	const statuses = allEffects(card).map(effect => (effect.kind === 'tauntAll' ? 'taunt' : effect.kind)).filter((kind): kind is StatusKind => kind in STATUS_GLOSSARY);
 	return [...new Set(statuses)];
 }
 
