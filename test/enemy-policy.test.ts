@@ -165,3 +165,16 @@ test('replay re-drives the deterministic AI: empty human log still reproduces th
   // The replayed events are the session's opening events followed by exactly the live AI turn's events.
   assert.deepEqual(result.events, [...session.openingEvents, ...live.events]);
 });
+
+test('rules profile: taunted, it targets only the taunter even when another enemy comes first', () => {
+  const taunted = ai({ hand: ['attack'], statuses: { taunt: { amount: 0, duration: 2, source: 2 } } });
+  const s = state([human(), taunted, combatant('p2', 0, { controller: 'human' })], { activeIndex: 1 });
+  assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 });
+});
+
+test('rules profile: taunted, it never submits an attack-all card', () => {
+  const sweepCards = new Map([...cards, card('sweep', { action: [{ kind: 'damageAll', amount: 5 }] })]);
+  const taunted = ai({ hand: ['sweep', 'attack'], statuses: { taunt: { amount: 0, duration: 2, source: 2 } } });
+  const s = state([human(), taunted, combatant('p2', 0, { controller: 'human' })], { activeIndex: 1 });
+  assert.deepEqual(chooseEnemyIntent(s, sweepCards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 2 });
+});

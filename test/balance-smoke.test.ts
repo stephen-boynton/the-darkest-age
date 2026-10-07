@@ -67,6 +67,12 @@ test('the Chance deck rolls in the smoke run under both profiles', () => {
   }
 });
 
+test('the Taunt deck plays Taunt in the smoke run under both profiles', () => {
+  for (const matchup of reports['taunt-warden']!.matchups) {
+    assert.ok((matchup.totals.perCard.taunt?.playedAction ?? 0) > 0, `${matchup.name} never played Taunt`);
+  }
+});
+
 test('the Disarm deck plays Disarm in the smoke run under both profiles', () => {
   for (const matchup of reports['disarm-warden']!.matchups) {
     assert.ok((matchup.totals.perCard.disarm?.playedAction ?? 0) > 0, `${matchup.name} never played Disarm`);

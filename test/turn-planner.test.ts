@@ -387,3 +387,21 @@ test('with a Roll card in hand, the planner cannot see the roll coming: the real
     assert.deepEqual(chooseEnemyIntent({ ...structuredClone(s), rngState: seed }, rollCards), baseline, `seed ${seed}`);
   }
 });
+
+test('a taunted planner attacks only the taunter, even where another enemy is the better target', () => {
+  const s = battle([hero('h1', { hp: 4 }), hero('h2'), planner({ hand: ['attack'], energy: 1, statuses: { taunt: { amount: 0, duration: 2, source: 1 } } })]);
+  assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 });
+});
+
+test('a taunted planner never plays an attack-all card', () => {
+  const s = battle([hero('h1'), hero('h2'), planner({ hand: ['sweep', 'attack'], energy: 3, statuses: { taunt: { amount: 0, duration: 2, source: 1 } } })]);
+  const intent = chooseEnemyIntent(s, cards);
+  assert.equal(intent.kind, 'PLAY_CARD');
+  assert.notEqual((intent as { cardIndex: number }).cardIndex, 0);
+});
+
+test('the planner plays Taunt and Taunt all as legal plays', () => {
+  const taunting = new Map([...cards, card('taunt', { colour: 'blue', action: [{ kind: 'taunt', duration: 2 }] }), card('rally', { colour: 'blue', action: [{ kind: 'tauntAll', duration: 2 }] })]);
+  const s = battle([hero('h1'), planner({ hand: ['taunt', 'rally'], energy: 3 })]);
+  assert.equal(chooseEnemyIntent(s, taunting).kind, 'PLAY_CARD');
+});
