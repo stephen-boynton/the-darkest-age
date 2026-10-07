@@ -9,7 +9,7 @@ import type { BattleEvent, BattleState, CardDefinition } from '../src/rules/type
 import { withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
   card('scout', { action: [{ kind: 'draw', amount: 2 }] })
@@ -21,7 +21,7 @@ const combatant = (id: string, team: number, overrides: Partial<BattleState['com
 });
 
 const state = (overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
-  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, synergySlots: [null, null],
+  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, comboSlots: [],
   combatants: [combatant('a', 0), combatant('b', 1)], ...overrides
 });
 

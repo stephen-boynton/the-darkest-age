@@ -87,7 +87,7 @@ export const roomPattern = /^[\w-]{1,32}$/;
 /** Wire-level deck-id grammar; the runtime checks ids against the catalog. */
 const deckPattern = /^[\w-]{1,64}$/;
 export const validModes: readonly Mode[] = ['pve', 'coop', 'pvp'];
-const intentRows = new Set(['action', 'synergy']);
+const intentRows = new Set(['action', 'stage']);
 /** Opaque session-credential wire grammar; the single shared validator. */
 export const credentialPattern = /^[A-Za-z0-9_-]{16,128}$/;
 
@@ -130,7 +130,7 @@ function parseIntent(value: unknown): void {
   if (intent.kind === 'END_TURN') return;
   if (intent.kind !== 'PLAY_CARD') throw new Error('unknown intent kind');
   if (typeof intent.cardIndex !== 'number' || !Number.isInteger(intent.cardIndex)) throw new Error('cardIndex must be an integer');
-  if (typeof intent.row !== 'string' || !intentRows.has(intent.row)) throw new Error('row must be action or synergy');
+  if (typeof intent.row !== 'string' || !intentRows.has(intent.row)) throw new Error('row must be action or stage');
   if (intent.targetIndex !== undefined && (typeof intent.targetIndex !== 'number' || !Number.isInteger(intent.targetIndex))) {
     throw new Error('targetIndex must be an integer');
   }

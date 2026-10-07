@@ -26,7 +26,6 @@ const validCard: CanonicalCard = {
 	name: 'Fire Bolt',
 	colour: 'red',
 	actionCost: 1,
-	synergyCost: 1,
 	action: [{ kind: 'damage', amount: 6 }],
 };
 
@@ -35,14 +34,14 @@ describe('validateCanonicalCard', () => {
 		expect(validateCanonicalCard(validCard)).toEqual([]);
 	});
 
-	it('accepts a synergy-only canonical card', () => {
+	it('accepts a card with a combo version beside its action', () => {
 		const card: CanonicalCard = {
 			id: 'ember',
 			name: 'Ember',
 			colour: 'red',
 			actionCost: 1,
-			synergyCost: 1,
-			synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 },
+			action: [{ kind: 'damage', amount: 4 }],
+			combo: { key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 },
 		};
 		expect(validateCanonicalCard(card)).toEqual([]);
 	});
@@ -65,7 +64,6 @@ describe('validateCanonicalCard', () => {
 		expect(text).toMatch(/name/i);
 		expect(text).toMatch(/colour/i);
 		expect(text).toMatch(/actionCost/i);
-		expect(text).toMatch(/synergyCost/i);
 	});
 
 	it('rejects unsupported effect kinds naming the supported set', () => {
@@ -90,9 +88,14 @@ describe('validateCanonicalCard', () => {
 		expect(text).toMatch(/conditions/);
 	});
 
-	it('rejects a card with neither action nor synergy', () => {
+	it('rejects a card with no action: every card can be played', () => {
 		const errors = validateCanonicalCard({ ...validCard, action: undefined });
-		expect(errors.join(' ')).toMatch(/action|synergy/i);
+		expect(errors.join(' ')).toMatch(/needs an action/i);
+	});
+
+	it('rejects the retired synergy block and synergyCost, pointing at combo', () => {
+		const text = validateCanonicalCard({ ...validCard, synergyCost: 1, synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } } as unknown).join('\n');
+		expect(text).toMatch(/synergy.*retired.*combo/i);
 	});
 
 	it('rejects unsafe ids', () => {
@@ -107,13 +110,20 @@ describe('validateCanonicalCard', () => {
 	});
 });
 
-describe('validateCanonicalCard mirrors the content catalog for Synergy cards', () => {
-	const fireball = (synergy: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
-		({ id: 'fireball', name: 'Fireball', colour: 'red', actionCost: 1, synergyCost: 2, synergy, ...extra }) as unknown;
-	const gated = (conditions: unknown) => fireball({ conditions, fallback: [{ kind: 'damage', amount: 10 }], effect: { kind: 'damageAll', amount: 8 }, expiresAfterTurn: 1 });
+describe('validateCanonicalCard mirrors the content catalog for combo cards', () => {
+	const fireball = (combo: unknown, extra: Record<string, unknown> = {}) =>
+		({ id: 'fireball', name: 'Fireball', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 10 }], combo, ...extra }) as unknown;
+	const strike = (rest: Record<string, unknown>) => ({ key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1, ...rest });
+	const gated = (conditions: unknown) => fireball(strike({ conditions, effect: { kind: 'damageAll', amount: 8 } }));
 
-	it('accepts staging conditions, a fallback and a damageAll combo effect', () => {
+	it('accepts a combo key, staging conditions and a damageAll combo effect', () => {
 		expect(validateCanonicalCard(gated([{ type: 'selfHpBelow', threshold: 0.5 }, { type: 'didNotDefendLastTurn' }]))).toEqual([]);
+	});
+
+	it('rejects a combo key outside the closed list', () => {
+		for (const key of [undefined, '', 'red', 3]) {
+			expect(validateCanonicalCard(fireball(strike({ key }))).join('\n'), String(key)).toMatch(/combo\.key/);
+		}
 	});
 
 	it('rejects unknown, malformed or out-of-range conditions', () => {
@@ -130,19 +140,14 @@ describe('validateCanonicalCard mirrors the content catalog for Synergy cards', 
 		}
 	});
 
-	it('rejects a malformed fallback', () => {
-		for (const fallback of [{ kind: 'damage', amount: 10 }, [{ kind: 'explode', amount: 1 }], [{ kind: 'damage' }]]) {
-			expect(validateCanonicalCard(fireball({ fallback, effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), JSON.stringify(fallback)).not.toEqual([]);
+	it('rejects a malformed action on a combo card', () => {
+		for (const action of [{ kind: 'damage', amount: 10 }, [{ kind: 'explode', amount: 1 }], [{ kind: 'damage' }]]) {
+			expect(validateCanonicalCard(fireball(strike({}), { action })), JSON.stringify(action)).not.toEqual([]);
 		}
 	});
 
 	it('rejects a damageAll effect without a positive amount', () => {
-		expect(validateCanonicalCard(fireball({ effect: { kind: 'damageAll', amount: 0 }, expiresAfterTurn: 1 })).join('\n')).toMatch(/damageAll/);
-	});
-
-	it('rejects a card with both action and synergy', () => {
-		const both = fireball({ effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }, { action: [{ kind: 'damage', amount: 6 }] });
-		expect(validateCanonicalCard(both).join('\n')).toMatch(/both action and synergy/i);
+		expect(validateCanonicalCard(fireball(strike({ effect: { kind: 'damageAll', amount: 0 } }))).join('\n')).toMatch(/damageAll/);
 	});
 });
 
@@ -156,8 +161,8 @@ describe('saveCanonicalCard / loadCanonicalCards round trip', () => {
 			name: 'Mend',
 			colour: 'green',
 			actionCost: 1,
-			synergyCost: 2,
-			synergy: { effect: { kind: 'heal', amount: 5 }, expiresAfterTurn: 1 },
+			action: [{ kind: 'heal', amount: 2 }],
+			combo: { key: 'strike', effect: { kind: 'heal', amount: 5 }, expiresAfterTurn: 1 },
 			art_family: 'Heal_Card',
 			art_tier: 2,
 		};
@@ -286,12 +291,10 @@ describe('validateCanonicalCard with Rolls and Lose HP', () => {
 		expect(validateCanonicalCard({ ...chance, action: [{ ...roll, success: [roll] }] })).toEqual([expect.stringMatching(/can't be nested/)]);
 	});
 
-	it('rejects Lose HP below 1 and Roll or Lose HP in a synergy', () => {
+	it('rejects Lose HP below 1 and Roll or Lose HP in a combo effect, but allows both in the action', () => {
 		expect(validateCanonicalCard({ ...chance, action: [{ kind: 'loseHp', amount: 0 }] })).toEqual([expect.stringMatching(/at least 1 for loseHp/)]);
-		const synergyOnly = { ...validCard, action: undefined };
-		expect(validateCanonicalCard({ ...synergyOnly, synergy: { effect: roll, expiresAfterTurn: 1 } })).toEqual([expect.stringMatching(/synergy\.effect.*Action card/)]);
-		expect(
-			validateCanonicalCard({ ...synergyOnly, synergy: { fallback: [{ kind: 'loseHp', amount: 2 }], effect: { kind: 'damageAll', amount: 2 }, expiresAfterTurn: 1 } }),
-		).toEqual([expect.stringMatching(/synergy\.fallback\[0\].*Action card/)]);
+		expect(validateCanonicalCard({ ...validCard, combo: { key: 'strike', effect: roll, expiresAfterTurn: 1 } })).toEqual([expect.stringMatching(/combo\.effect.*action/)]);
+		expect(validateCanonicalCard({ ...validCard, combo: { key: 'strike', effect: { kind: 'loseHp', amount: 2 }, expiresAfterTurn: 1 } })).toEqual([expect.stringMatching(/combo\.effect.*loseHp.*action/)]);
+		expect(validateCanonicalCard({ ...chance, combo: { key: 'strike', effect: { kind: 'damageAll', amount: 2 }, expiresAfterTurn: 1 } })).toEqual([]);
 	});
 });

@@ -1,10 +1,10 @@
 // Pure battle view-model tests: turn state, combatant panels, last-played
-// cards, synergy strip, hand cards, targeting transitions, and visual-effect
+// cards, combo strip, hand cards, targeting transitions, and visual-effect
 // requests. Imports only the view-model (plus shared fixtures and content) —
 // never the battle screen — so this coverage survives any rendering change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPlayedEventToPanels, applyPlayedEventToTurnOrder, chooseTarget, computeBattleViewModel, computeTurnOrder, computeTurnTracker, describeInitiativeRoll, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeSynergySlots, computeTurnState, computeVisualEffects, describeCardDetails, describeEffectLines, describeEffects, dieBadge, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type LastPlayedCards, type LastRolls, type VisualEffectRequest } from '../src/client/battle-view-model.js';
+import { applyPlayedEventToPanels, applyPlayedEventToTurnOrder, chooseTarget, computeBattleViewModel, computeTurnOrder, computeTurnTracker, describeInitiativeRoll, computeCenterPlaySlots, computeCombatantPanels, computeHandCards, computeComboSlots, computeTurnState, computeVisualEffects, describeCardDetails, describeEffectLines, describeEffects, dieBadge, isDragEligible, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, selectCardToPlay, snapAimTarget, validDropTargets, startCardDrag, setHoveredCard, setSelectedCard, type DropTarget, type HandInteraction, type LastPlayedCards, type LastRolls, type VisualEffectRequest } from '../src/client/battle-view-model.js';
 import type { BattleView } from '../src/session/battle-session.js';
 import type { CardDefinition, ValidAction } from '../src/rules/types.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
@@ -484,36 +484,32 @@ test('the screen view-model carries the result die in the center play slots', ()
 	assert.deepEqual(model.centerPlay, computeCenterPlaySlots(makeView(0), lastPlayedCards, chanceCards, lastRolls));
 });
 
-// --- synergy strip ---
+// --- combo strip ---
 
-test('synergy strip shows each staged slot owner, card, colour, and expiry turn', () => {
+test('combo strip shows each staged slot owner, card, combo key, and expiry turn', () => {
 	const view = makeView(0, {
-		synergySlots: [
-			{ cardId: 'ember', ownerIndex: 0, colour: 'red', stagedTurn: 2 },
-			null
-		]
+		comboSlots: [{ cardId: 'ember', ownerIndex: 0, key: 'strike', stagedTurn: 2 }]
 	});
 	const ember = cards.get('ember')!;
-	assert.deepEqual(computeSynergySlots(view, cards), [
-		// ember's synergy expiresAfterTurn is added to stagedTurn for expiry.
-		{ kind: 'staged', ownerName: 'Hero', cardName: ember.name, colour: 'red', expiryTurn: 2 + ember.synergy!.expiresAfterTurn },
-		{ kind: 'empty' }
+	assert.deepEqual(computeComboSlots(view, cards), [
+		// ember's combo expiresAfterTurn is added to stagedTurn for expiry.
+		{ ownerName: 'Hero', cardName: ember.name, key: 'strike', expiryTurn: 2 + ember.combo!.expiresAfterTurn }
 	]);
 });
 
-test('a synergy slot with an unknown owner or card falls back to placeholders and no expiry offset', () => {
+test('a combo slot with an unknown owner or card falls back to placeholders and no expiry offset', () => {
 	const view = makeView(0, {
-		synergySlots: [{ cardId: 'no-such-card', ownerIndex: 9, colour: 'blue', stagedTurn: 3 }]
+		comboSlots: [{ cardId: 'no-such-card', ownerIndex: 9, key: 'strike', stagedTurn: 3 }]
 	});
-	assert.deepEqual(computeSynergySlots(view, cards), [
-		{ kind: 'staged', ownerName: '?', cardName: 'no-such-card', colour: 'blue', expiryTurn: 3 }
+	assert.deepEqual(computeComboSlots(view, cards), [
+		{ ownerName: '?', cardName: 'no-such-card', key: 'strike', expiryTurn: 3 }
 	]);
 });
 
-test('the screen view-model carries the synergy strip', () => {
-	const view = makeView(0, { synergySlots: [{ cardId: 'ember', ownerIndex: 1, colour: 'red', stagedTurn: 1 }, null] });
+test('the screen view-model carries the combo strip', () => {
+	const view = makeView(0, { comboSlots: [{ cardId: 'ember', ownerIndex: 1, key: 'strike', stagedTurn: 1 }] });
 	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, lastRolls: NO_LAST_ROLLS, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION });
-	assert.deepEqual(model.synergySlots, computeSynergySlots(view, cards));
+	assert.deepEqual(model.comboSlots, computeComboSlots(view, cards));
 });
 
 // --- hand ---
@@ -530,13 +526,13 @@ test('hand cards carry each own card in hand order with its definition and row c
 	assert.equal(first!.card, ember);
 	assert.equal(first!.name, ember.name);
 	assert.equal(first!.rows.action.cost, 1);
-	assert.equal(first!.rows.synergy.cost, 1);
-	// ember has no action row effects, only an 8-damage synergy.
-	assert.equal(first!.summary, 'Synergy: Deal 8');
+	assert.equal(first!.rows.stage.cost, 1, 'staging costs the card\u2019s actionCost');
+	// ember's action does nothing; it has an 8-damage combo version.
+	assert.equal(first!.summary, 'Combo: Deal 8');
 	// An unknown card shows by its id with unknown costs.
 	assert.deepEqual([second!.cardIndex, second!.cardId, second!.card, second!.name], [1, 'no-such-card', null, 'no-such-card']);
 	assert.equal(second!.rows.action.cost, null);
-	assert.equal(second!.rows.synergy.cost, null);
+	assert.equal(second!.rows.stage.cost, null);
 	assert.equal(second!.summary, '');
 });
 
@@ -548,19 +544,19 @@ test('hand cards carry their full card details for the hover tooltip, empty for 
 });
 
 test('effect summaries describe damage to all enemies', () => {
-	const sweep = { id: 'sweep', name: 'Sweep', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damageAll', amount: 8 }] } as CardDefinition;
+	const sweep = { id: 'sweep', name: 'Sweep', colour: 'red', actionCost: 1, action: [{ kind: 'damageAll', amount: 8 }] } as CardDefinition;
 	assert.equal(describeEffects(sweep), 'Deal 8 to all enemies');
 });
 
 test('effect summaries read HP loss as Lose N HP, in list order', () => {
-	const bloodPrice = { id: 'blood_price', name: 'Blood Price', colour: 'red', actionCost: 0, synergyCost: 0, action: [{ kind: 'loseHp', amount: 2 }, { kind: 'draw', amount: 3 }] } as CardDefinition;
+	const bloodPrice = { id: 'blood_price', name: 'Blood Price', colour: 'red', actionCost: 0, action: [{ kind: 'loseHp', amount: 2 }, { kind: 'draw', amount: 3 }] } as CardDefinition;
 	assert.equal(describeEffects(bloodPrice), 'Lose 2 HP, draw 3');
 });
 
 // --- card details (hover tooltip) ---
 
 function actionCard(action: CardDefinition['action'], extra: Partial<CardDefinition> = {}): CardDefinition {
-	return { id: 'test_card', name: 'Test Card', colour: 'red', actionCost: 2, synergyCost: 1, action, ...extra } as CardDefinition;
+	return { id: 'test_card', name: 'Test Card', colour: 'red', actionCost: 2, action, ...extra } as CardDefinition;
 }
 
 test('card details read an action card\'s cost and each effect as a full sentence, at the target it lands on', () => {
@@ -598,28 +594,28 @@ test('card details give a Roll with no failure branch no failure clause', () => 
 	assert.equal(describeCardDetails(card), 'Action (1 energy): Roll a d20 (5%): on 20, deal 20 damage to an enemy.');
 });
 
-function synergyOnly(synergy: NonNullable<CardDefinition['synergy']>, extra: Partial<CardDefinition> = {}): CardDefinition {
-	return { id: 'test_synergy', name: 'Test Synergy', colour: 'red', actionCost: 1, synergyCost: 2, synergy, ...extra } as CardDefinition;
+function comboCard(combo: NonNullable<CardDefinition['combo']>, extra: Partial<CardDefinition> = {}): CardDefinition {
+	return { id: 'test_combo', name: 'Test Combo', colour: 'red', actionCost: 2, action: [{ kind: 'damage', amount: 10 }], combo, ...extra } as CardDefinition;
 }
 
-test('card details explain a synergy card: staging, requirements, its combo effect, and its fallback on expiry', () => {
-	const card = synergyOnly({
+test('card details explain a combo card: its action, then staging, requirements, its combo version and what expiry plays', () => {
+	const card = comboCard({
+		key: 'strike',
 		conditions: [{ type: 'selfHpBelow', threshold: 0.5 }],
-		fallback: [{ kind: 'damage', amount: 10 }],
 		effect: { kind: 'damageAll', amount: 8 },
 		expiresAfterTurn: 1
 	});
-	assert.equal(describeCardDetails(card), 'Synergy (2 energy): Stage it in the synergy strip. Requires: below 50% HP. '
-		+ 'If it pairs with an ally\'s red synergy card: deal 8 damage to all enemies. '
-		+ 'If it expires unpaired at the end of next round: deal 10 damage to an enemy.');
+	assert.equal(describeCardDetails(card), 'Action (2 energy): Deal 10 damage to an enemy.\n'
+		+ 'Combo (stage for 2 energy): Stage it instead of playing it. Requires: below 50% HP. '
+		+ 'If it pairs with another strike card, an ally\'s or your own staged earlier this turn: deal 8 damage to all enemies. '
+		+ 'If it expires unpaired at the end of next round, it plays its action.');
 });
 
-test('a synergy card\'s expiry reads in rounds, and with no fallback it simply expires', () => {
-	const expiring = (expiresAfterTurn: number) => describeCardDetails(synergyOnly({ effect: { kind: 'defend', amount: 6 }, expiresAfterTurn }, { colour: 'blue' }));
-	assert.equal(expiring(0), 'Synergy (2 energy): Stage it in the synergy strip. If it pairs with an ally\'s blue synergy card: gain 6 block. '
-		+ 'Unpaired, it expires at the end of this round.');
-	assert.match(expiring(1), /Unpaired, it expires at the end of next round\.$/);
-	assert.match(expiring(3), /Unpaired, it expires at the end of the round 3 rounds from now\.$/);
+test('a combo card\'s expiry reads in rounds, and unpaired it plays its action', () => {
+	const expiring = (expiresAfterTurn: number) => describeCardDetails(comboCard({ key: 'strike', effect: { kind: 'defend', amount: 6 }, expiresAfterTurn }, { action: [{ kind: 'defend', amount: 3 }] }));
+	assert.match(expiring(0), /\nCombo \(stage for 2 energy\): Stage it instead of playing it\. If it pairs with another strike card, an ally's or your own staged earlier this turn: gain 6 block\. If it expires unpaired at the end of this round, it plays its action\.$/);
+	assert.match(expiring(1), /If it expires unpaired at the end of next round, it plays its action\.$/);
+	assert.match(expiring(3), /If it expires unpaired at the end of the round 3 rounds from now, it plays its action\.$/);
 });
 
 const POISON_GLOSSARY = 'Poison: at the start of each of its turns, a poisoned combatant loses HP equal to its poison, ignoring block.';
@@ -640,14 +636,14 @@ test('each status a card uses gets one glossary line, in the order it first appe
 		'Disarm: a disarmed combatant can\'t play cards that deal damage, on either row, until it wears off at the end of its own turns.',
 		'Frail: a frail combatant gains that much less block from each block effect, and gives an ally that much less; team shields are unaffected.'
 	]);
-	const fallbackStrength = synergyOnly({ fallback: [{ kind: 'strength', amount: 5, duration: 2 }], effect: { kind: 'damage', amount: 10 }, expiresAfterTurn: 1 });
-	assert.equal(describeCardDetails(fallbackStrength).split('\n').at(-1), 'Strength: a combatant with strength deals that much extra damage with each hit.');
+	const strengthAction = comboCard({ key: 'strike', effect: { kind: 'damage', amount: 10 }, expiresAfterTurn: 1 }, { action: [{ kind: 'strength', amount: 5, duration: 2 }] });
+	assert.equal(describeCardDetails(strengthAction).split('\n').at(-1), 'Strength: a combatant with strength deals that much extra damage with each hit.');
 });
 
 // --- Chance card face ---
 
 function chanceCard(action: CardDefinition['action']): CardDefinition {
-	return { id: 'gamble', name: 'Gamble', colour: 'red', actionCost: 1, synergyCost: 1, action } as CardDefinition;
+	return { id: 'gamble', name: 'Gamble', colour: 'red', actionCost: 1, action } as CardDefinition;
 }
 
 test('a Chance card lists unconditional effects, then the success face range, then the failure face range', () => {
@@ -699,21 +695,22 @@ test('the badge glyph matches the die: d4 triangle, d6 square, d8 diamond, large
 	assert.deepEqual([4, 6, 8, 10, 12, 20].map(sides => glyph(sides as 4)), ['triangle', 'square', 'diamond', 'hexagon', 'hexagon', 'hexagon']);
 });
 
-test('a Synergy card\'s summary reads condition, then fallback, then combo', () => {
-	const synergyCard = (synergy: NonNullable<CardDefinition['synergy']>): CardDefinition =>
-		({ id: 'x', name: 'X', colour: 'red', actionCost: 1, synergyCost: 1, synergy });
-	assert.equal(describeEffects(synergyCard({
+test('a combo card\'s summary reads its action, then condition and combo version', () => {
+	const withCombo = (combo: NonNullable<CardDefinition['combo']>, action: CardDefinition['action'] = []): CardDefinition =>
+		({ id: 'x', name: 'X', colour: 'red', actionCost: 1, action, combo });
+	assert.equal(describeEffects(withCombo({
+		key: 'strike',
 		conditions: [{ type: 'selfHpBelow', threshold: 0.5 }],
-		fallback: [{ kind: 'damage', amount: 10 }],
 		effect: { kind: 'damageAll', amount: 8 },
 		expiresAfterTurn: 1
-	})), 'Requires: below 50% HP · Fallback: Deal 10 · Synergy: Deal 8 to all enemies');
-	assert.equal(describeEffects(synergyCard({
+	}, [{ kind: 'damage', amount: 10 }])), 'Deal 10\nRequires: below 50% HP · Combo: Deal 8 to all enemies');
+	assert.equal(describeEffects(withCombo({
+		key: 'strike',
 		conditions: [{ type: 'didNotDefendLastTurn' }, { type: 'selfHpBelow', threshold: 0.25 }],
 		effect: { kind: 'damage', amount: 6 },
 		expiresAfterTurn: 1
-	})), 'Requires: did not defend last turn, below 25% HP · Synergy: Deal 6');
-	assert.equal(describeEffects(synergyCard({ conditions: [], fallback: [], effect: { kind: 'damage', amount: 6 }, expiresAfterTurn: 1 })), 'Synergy: Deal 6');
+	})), 'Requires: did not defend last turn, below 25% HP · Combo: Deal 6');
+	assert.equal(describeEffects(withCombo({ key: 'strike', conditions: [], effect: { kind: 'damage', amount: 6 }, expiresAfterTurn: 1 })), 'Combo: Deal 6');
 });
 
 test('a seat whose combatant carries no hand has no hand cards', () => {
@@ -722,37 +719,37 @@ test('a seat whose combatant carries no hand has no hand cards', () => {
 
 test('rows the server lists as available are playable with no disabled reason', () => {
 	const [card] = handCards(viewWithHand(['ember']), [
-		{ cardIndex: 0, availableRows: ['action', 'synergy'], unavailableReasons: {}, targetIndices: [] }
+		{ cardIndex: 0, availableRows: ['action', 'stage'], unavailableReasons: {}, targetIndices: { action: [], stage: [] } }
 	]);
 	assert.deepEqual(card!.rows.action, { cost: 1, playable: true, disabledReason: null });
-	assert.deepEqual(card!.rows.synergy, { cost: 1, playable: true, disabledReason: null });
+	assert.deepEqual(card!.rows.stage, { cost: 1, playable: true, disabledReason: null });
 });
 
 test('unavailable rows are disabled with their server-provided reason', () => {
 	const [card] = handCards(viewWithHand(['ember']), [
-		{ cardIndex: 0, availableRows: ['synergy'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: [] }
+		{ cardIndex: 0, availableRows: ['stage'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: { action: [], stage: [] } }
 	]);
 	assert.deepEqual(card!.rows.action, { cost: 1, playable: false, disabledReason: 'insufficient_resource' });
-	assert.equal(card!.rows.synergy.playable, true);
+	assert.equal(card!.rows.stage.playable, true);
 });
 
 test('every server rejection reason carries through as the row\'s disabled reason', () => {
 	const reasons = ['battle_over', 'out_of_turn', 'invalid_card_index', 'row_unavailable', 'insufficient_resource', 'invalid_target', 'condition_unmet', 'combo_blocked', 'disarmed'] as const;
 	for (const reason of reasons) {
 		const [card] = handCards(viewWithHand(['ember']), [
-			{ cardIndex: 0, availableRows: [], unavailableReasons: { action: reason, synergy: reason }, targetIndices: [] }
+			{ cardIndex: 0, availableRows: [], unavailableReasons: { action: reason, stage: reason }, targetIndices: { action: [], stage: [] } }
 		]);
 		assert.equal(card!.rows.action.disabledReason, reason);
-		assert.equal(card!.rows.synergy.disabledReason, reason);
+		assert.equal(card!.rows.stage.disabledReason, reason);
 	}
 });
 
 test('a card with no valid action, or an unavailable row with no reason, reads as out of turn', () => {
 	const [noAction, noReason] = handCards(viewWithHand(['ember', 'ember']), [
-		{ cardIndex: 1, availableRows: [], unavailableReasons: {}, targetIndices: [] }
+		{ cardIndex: 1, availableRows: [], unavailableReasons: {}, targetIndices: { action: [], stage: [] } }
 	]);
 	assert.deepEqual(noAction!.rows.action, { cost: 1, playable: false, disabledReason: 'out_of_turn' });
-	assert.equal(noReason!.rows.synergy.disabledReason, 'out_of_turn');
+	assert.equal(noReason!.rows.stage.disabledReason, 'out_of_turn');
 });
 
 function flags(interaction: HandInteraction): boolean[][] {
@@ -787,14 +784,14 @@ test('hover and selection transitions do not mutate the prior interaction state'
 
 test('the screen view-model carries the hand cards', () => {
 	const view = viewWithHand(['ember']);
-	const validActions: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] }];
+	const validActions: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [], stage: [] } }];
 	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, lastRolls: NO_LAST_ROLLS, cards, classes, validActions, handInteraction: NO_HAND_INTERACTION });
 	assert.deepEqual(model.hand, handCards(view, validActions));
 });
 
 // --- targeting ---
 
-const twoTargets: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1, 2] }];
+const twoTargets: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [1, 2], stage: [1, 2] } }];
 
 test('selecting a card with multiple valid targets enters targeting mode without submitting', () => {
 	const { state, intent } = selectCardToPlay(twoTargets, 0, 'action');
@@ -803,7 +800,7 @@ test('selecting a card with multiple valid targets enters targeting mode without
 });
 
 test('selecting a card with a single valid target submits against it without targeting', () => {
-	const oneTarget: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1] }];
+	const oneTarget: ValidAction[] = [{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [1], stage: [1] } }];
 	assert.deepEqual(selectCardToPlay(oneTarget, 0, 'action'), {
 		state: NOT_TARGETING,
 		intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }
@@ -811,10 +808,10 @@ test('selecting a card with a single valid target submits against it without tar
 });
 
 test('selecting an untargeted card submits with no target', () => {
-	const noTargets: ValidAction[] = [{ cardIndex: 1, availableRows: ['synergy'], unavailableReasons: {}, targetIndices: [] }];
-	assert.deepEqual(selectCardToPlay(noTargets, 1, 'synergy'), {
+	const noTargets: ValidAction[] = [{ cardIndex: 1, availableRows: ['stage'], unavailableReasons: {}, targetIndices: { action: [], stage: [] } }];
+	assert.deepEqual(selectCardToPlay(noTargets, 1, 'stage'), {
 		state: NOT_TARGETING,
-		intent: { kind: 'PLAY_CARD', cardIndex: 1, row: 'synergy' }
+		intent: { kind: 'PLAY_CARD', cardIndex: 1, row: 'stage' }
 	});
 });
 
@@ -838,24 +835,24 @@ test('choosing a target outside targeting mode does nothing', () => {
 // --- drag-to-play ---
 
 test('a hand card is drag-eligible exactly when its action row is playable', () => {
-	const [actionOnly, synergyOnly, none] = handCards(viewWithHand(['ember', 'ember', 'ember']), [
-		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] },
-		{ cardIndex: 1, availableRows: ['synergy'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: [] }
+	const [actionOnly, stageOnly, none] = handCards(viewWithHand(['ember', 'ember', 'ember']), [
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [], stage: [] } },
+		{ cardIndex: 1, availableRows: ['stage'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: { action: [], stage: [] } }
 	]);
 	assert.equal(isDragEligible(actionOnly!), true);
-	assert.equal(isDragEligible(synergyOnly!), false);
+	assert.equal(isDragEligible(stageOnly!), false);
 	assert.equal(isDragEligible(none!), false);
 });
 
 const dragActions: ValidAction[] = [
-	{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1, 2] },
-	{ cardIndex: 1, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] },
-	{ cardIndex: 2, availableRows: ['synergy'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: [1] },
-	{ cardIndex: 3, availableRows: ['action', 'synergy'], unavailableReasons: {}, targetIndices: [1] }
+	{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [1, 2], stage: [1, 2] } },
+	{ cardIndex: 1, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [], stage: [] } },
+	{ cardIndex: 2, availableRows: ['stage'], unavailableReasons: { action: 'insufficient_resource' }, targetIndices: { action: [1], stage: [1] } },
+	{ cardIndex: 3, availableRows: ['action', 'stage'], unavailableReasons: {}, targetIndices: { action: [1], stage: [1] } }
 ];
 
 const panel = (combatantIndex: number): DropTarget => ({ kind: 'panel', combatantIndex });
-const SYNERGY_STRIP: DropTarget = { kind: 'synergy-strip' };
+const COMBO_STRIP: DropTarget = { kind: 'combo-strip' };
 
 test('dropping a card on a legal target panel plays its action row against that target', () => {
 	assert.deepEqual(resolveCardDrop(dragActions, 0, panel(2), 0), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 });
@@ -877,13 +874,13 @@ test('a card whose action row is unavailable, or with no valid action, plays not
 	assert.equal(resolveCardDrop(dragActions, 5, panel(0), 0), null);
 });
 
-test('dropping a card on the synergy strip stages its synergy row with no target', () => {
-	assert.deepEqual(resolveCardDrop(dragActions, 3, SYNERGY_STRIP, 0), { kind: 'PLAY_CARD', cardIndex: 3, row: 'synergy' });
+test('dropping a card on the combo strip stages its stage row with no target', () => {
+	assert.deepEqual(resolveCardDrop(dragActions, 3, COMBO_STRIP, 0), { kind: 'PLAY_CARD', cardIndex: 3, row: 'stage' });
 });
 
-test('dropping a card whose synergy row is unplayable on the synergy strip plays nothing', () => {
-	assert.equal(resolveCardDrop(dragActions, 0, SYNERGY_STRIP, 0), null);
-	assert.equal(resolveCardDrop(dragActions, 5, SYNERGY_STRIP, 0), null);
+test('dropping a card whose stage row is unplayable on the combo strip plays nothing', () => {
+	assert.equal(resolveCardDrop(dragActions, 0, COMBO_STRIP, 0), null);
+	assert.equal(resolveCardDrop(dragActions, 5, COMBO_STRIP, 0), null);
 });
 
 test('starting a drag cancels click-then-click targeting without submitting', () => {
@@ -894,12 +891,12 @@ test('starting a drag cancels click-then-click targeting without submitting', ()
 
 test('the aim line snaps to a hovered valid target', () => {
 	assert.deepEqual(snapAimTarget([panel(1), panel(2)], panel(2)), panel(2));
-	assert.deepEqual(snapAimTarget([panel(0), SYNERGY_STRIP], SYNERGY_STRIP), SYNERGY_STRIP);
+	assert.deepEqual(snapAimTarget([panel(0), COMBO_STRIP], COMBO_STRIP), COMBO_STRIP);
 });
 
 test('the aim line falls back to the first valid target when hovering an invalid target or nothing', () => {
 	assert.deepEqual(snapAimTarget([panel(1), panel(2)], panel(0)), panel(1));
-	assert.deepEqual(snapAimTarget([panel(1), panel(2)], SYNERGY_STRIP), panel(1));
+	assert.deepEqual(snapAimTarget([panel(1), panel(2)], COMBO_STRIP), panel(1));
 	assert.deepEqual(snapAimTarget([panel(1), panel(2)], null), panel(1));
 });
 
@@ -908,11 +905,11 @@ test('there is no aim line without valid targets, as when not targeting', () => 
 	assert.equal(snapAimTarget([], null), null);
 });
 
-test('a dragged card\'s valid drops are its target panels, or the own panel when untargeted, plus the synergy strip when that row plays', () => {
+test('a dragged card\'s valid drops are its target panels, or the own panel when untargeted, plus the combo strip when that row plays', () => {
 	assert.deepEqual(validDropTargets(dragActions, 0, 0), [panel(1), panel(2)]);
 	assert.deepEqual(validDropTargets(dragActions, 1, 0), [panel(0)]);
-	assert.deepEqual(validDropTargets(dragActions, 2, 0), [SYNERGY_STRIP]);
-	assert.deepEqual(validDropTargets(dragActions, 3, 0), [panel(1), SYNERGY_STRIP]);
+	assert.deepEqual(validDropTargets(dragActions, 2, 0), [COMBO_STRIP]);
+	assert.deepEqual(validDropTargets(dragActions, 3, 0), [panel(1), COMBO_STRIP]);
 	assert.deepEqual(validDropTargets(dragActions, 5, 0), []);
 });
 

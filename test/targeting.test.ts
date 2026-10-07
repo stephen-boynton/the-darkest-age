@@ -7,7 +7,7 @@ import { withSeatOrder } from './initiative-fixture.js';
 import { combatantOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
   card('attack', { action: [{ kind: 'damage', amount: 6 }] }),
@@ -23,7 +23,7 @@ const combatant = (id: string, team: number, overrides: Partial<BattleState['com
 
 const state = (combatants: BattleState['combatants'], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
   phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
-  synergySlots: combatants.map(() => null), combatants, ...overrides
+  comboSlots: [], combatants, ...overrides
 });
 
 const play = (s: BattleState, cardIndex = 0, targetIndex?: number) =>
@@ -162,7 +162,7 @@ const sessionCards = new Map([
 function sessionState(): BattleState {
   return {
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
-    synergySlots: [null, null, null],
+    comboSlots: [],
     combatants: [
       combatant('a', 0, { hand: ['attack'], energy: 3 }),
       combatant('b', 1),
@@ -182,7 +182,7 @@ test('session validation rejects dead and allied targets', () => {
 test('getValidActions reports living enemies as targetIndices', () => {
   const session = new BattleSession(sessionState(), sessionCards);
   const actions = session.getValidActions(0);
-  assert.deepEqual(actions[0]!.targetIndices, [1]);
+  assert.deepEqual(actions[0]!.targetIndices.action, [1]);
 });
 
 test('a session-ending kill flows BattleEnded through submitIntent', () => {

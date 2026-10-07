@@ -183,18 +183,18 @@ function widthCapped(layer: readonly Position[], costs: readonly number[], budge
 }
 
 /**
- * Identifies a mid-turn position for merging: the actor's hand (as a multiset), energy and the synergy
+ * Identifies a mid-turn position for merging: the actor's hand (as a multiset), energy and the combo
  * slots, and every combatant's life, hp, block, expiring block, statuses and whether its trait is spent.
  */
 function positionKey(state: BattleState): string {
   const actor = state.combatants[state.activeIndex]!;
   return JSON.stringify([
-    [...actor.hand].sort(), actor.energy, state.synergySlots,
+    [...actor.hand].sort(), actor.energy, state.comboSlots,
     state.combatants.map(c => [c.alive, c.hp, c.block, c.expiringBlock, c.statuses, c.traitSpent ?? false])
   ]);
 }
 
-/** Stable order: END_TURN, then plays by lowest card index, action row before synergy, lowest target index. */
+/** Stable order: END_TURN, then plays by lowest card index, play before stage, lowest target index. */
 function compareIntents(a: Intent, b: Intent): number {
   const key = (intent: Intent): number[] => intent.kind === 'END_TURN'
     ? [-1, 0, 0]
@@ -209,8 +209,9 @@ function candidatePlays(state: BattleState, cards: ReadonlyMap<string, CardDefin
   const plays: Intent[] = [];
   for (const action of computeValidActions(state, cards, defaultComboScope(config), state.activeIndex)) {
     for (const row of action.availableRows) {
-      if (action.targetIndices.length === 0) plays.push({ kind: 'PLAY_CARD', cardIndex: action.cardIndex, row });
-      for (const targetIndex of action.targetIndices) plays.push({ kind: 'PLAY_CARD', cardIndex: action.cardIndex, row, targetIndex });
+      const targets = action.targetIndices[row];
+      if (targets.length === 0) plays.push({ kind: 'PLAY_CARD', cardIndex: action.cardIndex, row });
+      for (const targetIndex of targets) plays.push({ kind: 'PLAY_CARD', cardIndex: action.cardIndex, row, targetIndex });
     }
   }
   return plays;

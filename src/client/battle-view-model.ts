@@ -11,7 +11,7 @@
  * (`computeVisualEffects`) that the renderer plays back.
  */
 import type { BattleView } from '../session/battle-session.js';
-import type { CardDefinition, CardRow, Effect, InitiativeEntry, RollEffect, Intent, RejectReason, StagingCondition, ValidAction } from '../rules/types.js';
+import type { CardDefinition, CardRow, ComboKey, Effect, InitiativeEntry, RollEffect, Intent, RejectReason, StagingCondition, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { classImageUrl } from '../content/art.js';
 import { hitChance, rollOf } from '../rules/roll.js';
@@ -176,14 +176,17 @@ export type CenterPlaySlot =
 	};
 
 /**
- * One synergy slot as the strip shows it: empty, or the staged card with its
- * owner, colour, and the turn it expires (`stagedTurn + synergy.expiresAfterTurn`).
+ * One staged slot as the strip shows it: the staged card with its owner, combo
+ * key, and the turn it expires (`stagedTurn + combo.expiresAfterTurn`).
  */
-export type SynergySlotState =
-	| { kind: 'empty' }
-	| { kind: 'staged'; ownerName: string; cardName: string; colour: string; expiryTurn: number };
+export interface ComboSlotState {
+	ownerName: string;
+	cardName: string;
+	key: ComboKey;
+	expiryTurn: number;
+}
 
-/** One hand card row (action or synergy) as its play control shows it. */
+/** One hand card row (play or stage) as its control shows it. */
 export interface HandRowState {
 	/** The row's cost from the card definition; null for an unknown card. */
 	cost: number | null;
@@ -256,7 +259,7 @@ export interface BattleViewModelInput {
 	lastPlayedCards: LastPlayedCards;
 	/** Tracked via `recordLastRoll`. */
 	lastRolls: LastRolls;
-	/** Catalog for synergy and hand card names, costs, and expiry offsets. */
+	/** Catalog for staged and hand card names, costs, and expiry offsets. */
 	cards: ReadonlyMap<string, CardDefinition>;
 	/** Classes, for each panel's class name, energy name, and image. */
 	classes: ReadonlyMap<string, CanonicalClass>;
@@ -270,8 +273,8 @@ export interface BattleViewModel {
 	turn: TurnState;
 	/** One panel per living combatant, in seat order. */
 	panels: CombatantPanel[];
-	/** One entry per `BattleView.synergySlots` slot, in order. */
-	synergySlots: SynergySlotState[];
+	/** One entry per `BattleView.comboSlots` slot, in order; none when nothing is staged. */
+	comboSlots: ComboSlotState[];
 	/** This round's turn order, highest initiative first. */
 	turnTracker: TurnTracker;
 	lastPlayedCards: LastPlayedCards;
@@ -286,7 +289,7 @@ export function computeBattleViewModel(input: BattleViewModelInput): BattleViewM
 	return {
 		turn: computeTurnState(input.view, input.seat, input.turnMsRemaining),
 		panels: computeCombatantPanels(input.view, input.seat, input.classes),
-		synergySlots: computeSynergySlots(input.view, input.cards),
+		comboSlots: computeComboSlots(input.view, input.cards),
 		turnTracker: computeTurnTracker(input.view, input.classes),
 		lastPlayedCards: input.lastPlayedCards,
 		centerPlay: computeCenterPlaySlots(input.view, input.lastPlayedCards, input.cards, input.lastRolls),
@@ -412,19 +415,17 @@ export function computeCombatantPanels(view: BattleView, seat: number, classes: 
 }
 
 /**
- * The synergy strip, slot by slot. An unknown owner shows as '?', an unknown
+ * The combo strip, slot by slot. An unknown owner shows as '?', an unknown
  * card by its id with no expiry offset.
  */
-export function computeSynergySlots(view: BattleView, cards: ReadonlyMap<string, CardDefinition>): SynergySlotState[] {
-	return view.synergySlots.map(slot => {
-		if (!slot) return { kind: 'empty' };
+export function computeComboSlots(view: BattleView, cards: ReadonlyMap<string, CardDefinition>): ComboSlotState[] {
+	return view.comboSlots.map(slot => {
 		const card = cards.get(slot.cardId);
 		return {
-			kind: 'staged',
 			ownerName: view.combatants[slot.ownerIndex]?.name ?? '?',
 			cardName: card?.name ?? slot.cardId,
-			colour: slot.colour,
-			expiryTurn: slot.stagedTurn + (card?.synergy?.expiresAfterTurn ?? 0)
+			key: slot.key,
+			expiryTurn: slot.stagedTurn + (card?.combo?.expiresAfterTurn ?? 0)
 		};
 	});
 }
@@ -457,7 +458,7 @@ export function computeHandCards(input: HandCardsInput): HandCardState[] {
 			summary: card ? describeEffects(card) : '',
 			details: card ? describeCardDetails(card) : '',
 			badge: badgeOf(card),
-			rows: { action: rowState('action', card?.actionCost), synergy: rowState('synergy', card?.synergyCost) },
+			rows: { action: rowState('action', card?.actionCost), stage: rowState('stage', card?.actionCost) },
 			hovered: interaction.hoveredIndex === cardIndex,
 			selected: interaction.selectedIndex === cardIndex
 		};
@@ -477,26 +478,23 @@ export function describeEffects(card: CardDefinition): string {
  * unconditional effects first; a Chance card then reads its Roll by face
  * range, the success range ("4–6: Deal 12", or "6: Deal 20" when only the top
  * face hits) and then the failure range when it has a failure branch ("1–3:
- * Lose 3 HP"). A Synergy card reads condition, then fallback, then combo
- * effect, on one line. Each effect list reads in sentence case.
+ * Lose 3 HP"). A card with a combo version then reads condition and combo
+ * effect on one line. Each effect list reads in sentence case.
  */
 export function describeEffectLines(card: CardDefinition): string[] {
 	const lines: string[] = [];
-	if (card.action) {
-		const unconditional = card.action.filter(effect => effect.kind !== 'roll');
-		if (unconditional.length > 0) lines.push(describeEffectList(unconditional));
-		const roll = rollOf(card);
-		if (roll) {
-			lines.push(`${faceRange(roll.hitsOn, roll.sides)}: ${describeEffectList(roll.success)}`);
-			if (roll.failure) lines.push(`${faceRange(1, roll.hitsOn - 1)}: ${describeEffectList(roll.failure)}`);
-		}
+	const unconditional = card.action.filter(effect => effect.kind !== 'roll');
+	if (unconditional.length > 0) lines.push(describeEffectList(unconditional));
+	const roll = rollOf(card);
+	if (roll) {
+		lines.push(`${faceRange(roll.hitsOn, roll.sides)}: ${describeEffectList(roll.success)}`);
+		if (roll.failure) lines.push(`${faceRange(1, roll.hitsOn - 1)}: ${describeEffectList(roll.failure)}`);
 	}
-	if (card.synergy) {
+	if (card.combo) {
 		const parts: string[] = [];
-		const { conditions = [], fallback = [], effect } = card.synergy;
+		const { conditions = [], effect } = card.combo;
 		if (conditions.length > 0) parts.push(`Requires: ${conditions.map(describeCondition).join(', ')}`);
-		if (fallback.length > 0) parts.push(`Fallback: ${describeEffectList(fallback)}`);
-		parts.push(`Synergy: ${describeEffectList([effect])}`);
+		parts.push(`Combo: ${describeEffectList([effect])}`);
 		lines.push(parts.join(' · '));
 	}
 	return lines;
@@ -562,13 +560,13 @@ function describeEffect(effect: Effect): string {
  * A card's full rules text for its hover tooltip, one section per line, each
  * only when the card has it: its action row with each effect as a sentence
  * worded for the target the rules resolve it against (a Roll in place, by
- * face range), its synergy row, whether it exhausts, then a glossary line
+ * face range), its combo version, whether it exhausts, then a glossary line
  * for each status it uses.
  */
 export function describeCardDetails(card: CardDefinition): string {
 	const sections: string[] = [];
-	if (card.action) sections.push(`Action (${card.actionCost} energy): ${card.action.map(effectSentence).join(' ')}`);
-	if (card.synergy) sections.push(`Synergy (${card.synergyCost} energy): ${describeSynergyDetails(card.colour, card.synergy)}`);
+	sections.push(`Action (${card.actionCost} energy): ${card.action.map(effectSentence).join(' ')}`);
+	if (card.combo) sections.push(`Combo (stage for ${card.actionCost} energy): ${describeComboDetails(card.combo)}`);
 	if (card.exhaust) sections.push('Exhaust — removed for the rest of the battle once played.');
 	sections.push(...statusesOf(card).map(status => STATUS_GLOSSARY[status]));
 	return sections.join('\n');
@@ -591,19 +589,17 @@ function statusesOf(card: CardDefinition): StatusKind[] {
 }
 
 /**
- * A synergy row in full. Expiry follows the rules' slot expiry: a slot staged
+ * A combo version in full. Expiry follows the rules' slot expiry: a slot staged
  * with `expiresAfterTurn` E survives through E more rounds and expires as the
- * last of them ends, then fires its fallback.
+ * last of them ends, then plays the card's action at the staged target.
  */
-function describeSynergyDetails(colour: string, synergy: NonNullable<CardDefinition['synergy']>): string {
-	const { conditions = [], fallback = [], effect, expiresAfterTurn } = synergy;
-	const sentences = ['Stage it in the synergy strip.'];
+function describeComboDetails(combo: NonNullable<CardDefinition['combo']>): string {
+	const { key, conditions = [], effect, expiresAfterTurn } = combo;
+	const sentences = ['Stage it instead of playing it.'];
 	if (conditions.length > 0) sentences.push(`Requires: ${conditions.map(describeCondition).join(', ')}.`);
-	sentences.push(`If it pairs with an ally's ${colour} synergy card: ${effectPhrase(effect)}.`);
+	sentences.push(`If it pairs with another ${key} card, an ally's or your own staged earlier this turn: ${effectPhrase(effect)}.`);
 	const roundEnd = expiresAfterTurn === 0 ? 'this round' : expiresAfterTurn === 1 ? 'next round' : `the round ${expiresAfterTurn} rounds from now`;
-	sentences.push(fallback.length > 0
-		? `If it expires unpaired at the end of ${roundEnd}: ${phraseList(fallback)}.`
-		: `Unpaired, it expires at the end of ${roundEnd}.`);
+	sentences.push(`If it expires unpaired at the end of ${roundEnd}, it plays its action.`);
 	return sentences.join(' ');
 }
 
@@ -682,7 +678,7 @@ export interface TargetingTransition {
  * target when there is one.
  */
 export function selectCardToPlay(validActions: readonly ValidAction[], cardIndex: number, row: CardRow): TargetingTransition {
-	const targets = validActions.find(a => a.cardIndex === cardIndex)?.targetIndices ?? [];
+	const targets = validActions.find(a => a.cardIndex === cardIndex)?.targetIndices[row] ?? [];
 	if (targets.length > 1) return { state: { isTargeting: true, cardIndex, row, validTargets: targets }, intent: null };
 	const target = targets[0];
 	return {
@@ -716,15 +712,15 @@ export function startCardDrag(): TargetingTransition {
 	return { state: NOT_TARGETING, intent: null };
 }
 
-/** Where a dragged hand card is dropped: a combatant panel, or the synergy strip. */
+/** Where a dragged hand card is dropped: a combatant panel, or the combo strip. */
 export type DropTarget =
 	| { kind: 'panel'; combatantIndex: number }
-	| { kind: 'synergy-strip' };
+	| { kind: 'combo-strip' };
 
 /**
  * Where a dragged hand card can be dropped to play, in order: the panels of
  * its valid targets when its action row plays — or the seat's own panel when
- * that row has no targets — then the synergy strip when its synergy row plays.
+ * that row has no targets — then the combo strip when its stage row plays.
  */
 export function validDropTargets(validActions: readonly ValidAction[], cardIndex: number, seat: number): DropTarget[] {
 	const action = validActions.find(a => a.cardIndex === cardIndex);
@@ -734,10 +730,10 @@ export function validDropTargets(validActions: readonly ValidAction[], cardIndex
 function dropTargetsOf(action: ValidAction, seat: number): DropTarget[] {
 	const targets: DropTarget[] = [];
 	if (action.availableRows.includes('action')) {
-		const panels = action.targetIndices.length === 0 ? [seat] : action.targetIndices;
+		const panels = action.targetIndices.action.length === 0 ? [seat] : action.targetIndices.action;
 		for (const combatantIndex of panels) targets.push({ kind: 'panel', combatantIndex });
 	}
-	if (action.availableRows.includes('synergy')) targets.push({ kind: 'synergy-strip' });
+	if (action.availableRows.includes('stage')) targets.push({ kind: 'combo-strip' });
 	return targets;
 }
 
@@ -745,14 +741,14 @@ function dropTargetsOf(action: ValidAction, seat: number): DropTarget[] {
  * The play a dragged hand card's drop submits, or null for an invalid drop
  * (`target` null is anywhere without a destination). Valid drops are
  * `validDropTargets`; the drop location decides the row and target: the
- * synergy strip stages the synergy row, a target panel plays the action row
+ * combo strip stages the stage row, a target panel plays the action row
  * against it, and the own panel plays an untargeted action row.
  */
 export function resolveCardDrop(validActions: readonly ValidAction[], cardIndex: number, target: DropTarget | null, seat: number): PlayCardIntent | null {
 	const action = validActions.find(a => a.cardIndex === cardIndex);
 	if (!action || target === null || !dropTargetsOf(action, seat).some(valid => sameDropTarget(valid, target))) return null;
-	if (target.kind === 'synergy-strip') return { kind: 'PLAY_CARD', cardIndex, row: 'synergy' };
-	return action.targetIndices.length === 0 ? { kind: 'PLAY_CARD', cardIndex, row: 'action' } : { kind: 'PLAY_CARD', cardIndex, row: 'action', targetIndex: target.combatantIndex };
+	if (target.kind === 'combo-strip') return { kind: 'PLAY_CARD', cardIndex, row: 'stage' };
+	return action.targetIndices.action.length === 0 ? { kind: 'PLAY_CARD', cardIndex, row: 'action' } : { kind: 'PLAY_CARD', cardIndex, row: 'action', targetIndex: target.combatantIndex };
 }
 
 /** Whether two drop targets (or none) are the same place. */

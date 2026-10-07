@@ -21,7 +21,7 @@ export function combatant(overrides: Partial<PublicCombatantView> & { id: string
 export function makeView(seat: number, overrides: Partial<BattleView> = {}): BattleView {
 	return {
 		phase: 'MAIN', turnNumber: 2, activeIndex: seat, winnerTeam: null,
-		synergySlots: [null, null],
+		comboSlots: [],
 		initiative: [
 			{ combatantIndex: 0, roll: 12, bonus: 0, total: 12 },
 			{ combatantIndex: 1, roll: 7, bonus: 0, total: 7 }

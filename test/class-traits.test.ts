@@ -7,14 +7,14 @@ import { BattleSession } from '../src/session/index.js';
 import { withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
   card('strike', { action: [{ kind: 'damage', amount: 6 }] }),
   card('tap', { action: [{ kind: 'damage', amount: 1 }] }),
   card('sweep', { action: [{ kind: 'damageAll', amount: 5 }] }),
   card('backlash', { action: [{ kind: 'loseHp', amount: 3 }] }),
-  card('ember', { colour: 'red', synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
+  card('ember', { colour: 'red', combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
 ]);
 
 const immune: Trait = { kind: 'firstDamageImmunity' };
@@ -25,7 +25,7 @@ const combatant = (id: string, team: number, overrides: Partial<Combatant> = {})
 });
 
 const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
-  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, synergySlots: combatants.map(() => null), combatants, ...overrides
+  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, comboSlots: [], combatants, ...overrides
 });
 
 const play = (s: BattleState, cardId: string, targetIndex?: number) => {
@@ -96,10 +96,10 @@ test('firstDamageImmunity negates one damageAll hit on its owner only', () => {
 
 test('firstDamageImmunity covers combo-effect damage', () => {
   const s = state([combatant('a', 0, { hand: ['ember'] }), combatant('b', 0), combatant('p', 1, { trait: immune, traitSpent: false })], {
-    synergySlots: [null, { cardId: 'ember', ownerIndex: 1, colour: 'red', stagedTurn: 1, targetIndex: 2 }, null]
+    comboSlots: [{ cardId: 'ember', ownerIndex: 1, key: 'strike', stagedTurn: 1, targetIndex: 2 }]
   });
   const hand = s.combatants[0]!.hand;
-  const { state: after, events } = resolve(s, { kind: 'PLAY_CARD', cardIndex: hand.indexOf('ember'), row: 'synergy', targetIndex: 2 }, cards);
+  const { state: after, events } = resolve(s, { kind: 'PLAY_CARD', cardIndex: hand.indexOf('ember'), row: 'stage', targetIndex: 2 }, cards);
   assert.equal(ofType(events, 'ComboFired').length, 1);
   assert.equal(ofType(events, 'TraitTriggered').length, 1, 'the first combo hit is negated');
   assert.equal(after.combatants[2]!.hp, 12, 'the second combo hit lands');

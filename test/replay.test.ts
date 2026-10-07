@@ -5,7 +5,7 @@ import type { BattleEvent, BattleState, CardDefinition, CombatantSpec } from '..
 import { BattleSession, replay, type RecordedIntent, type ReplayResult } from '../src/session/index.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 
 const cards = new Map([
@@ -14,7 +14,7 @@ const cards = new Map([
   card('scout', { action: [{ kind: 'draw', amount: 3 }] }),
   card('venom', { action: [{ kind: 'poison', amount: 2, duration: 3 }] }),
   card('heavy', { actionCost: 2, action: [{ kind: 'damage', amount: 25 }] }),
-  card('ember', { synergyCost: 1, synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
+  card('ember', { combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
   card('ward', { action: [{ kind: 'shieldTeam', amount: 4 }] }),
   card('coin', { actionCost: 0, action: [{ kind: 'roll', sides: 4, hitsOn: 3, success: [{ kind: 'damage', amount: 2 }], failure: [{ kind: 'loseHp', amount: 1 }] }] })
 ]);
@@ -35,7 +35,7 @@ function drive(session: BattleSession): RecordedIntent[] {
     const playable = session.getValidActions(index).find(action => action.availableRows.length > 0);
     const intent = playable && playable.availableRows.length > 0
       ? { kind: 'PLAY_CARD' as const, cardIndex: playable.cardIndex, row: playable.availableRows[0]!,
-          ...(playable.targetIndices.length > 0 ? { targetIndex: playable.targetIndices[0] } : {}) }
+          ...(playable.targetIndices[playable.availableRows[0]!].length > 0 ? { targetIndex: playable.targetIndices[playable.availableRows[0]!][0] } : {}) }
       : { kind: 'END_TURN' as const };
     const { rejection } = session.submitIntent(index, intent);
     assert.equal(rejection, undefined, `driver intent rejected: ${rejection}`);
@@ -104,12 +104,12 @@ test('different seeds shuffle the decks differently while each seed replays iden
 
 // --- Replay coverage of the full feature surface ---
 
-test('replay coverage reaches deck reshuffle, effects, statuses, targeting, death, synergy expiry, rolls, and completion', () => {
-  // A slot pre-staged on turn 0 expires at the wrap to turn 2, so the driven game emits SynergyExpired. A free
+test('replay coverage reaches deck reshuffle, effects, statuses, targeting, death, combo expiry, rolls, and completion', () => {
+  // A slot pre-staged on turn 0 expires at the wrap to turn 2, so the driven game emits ComboExpired. A free
   // coin-flip Chance card in each opening hand rolls once per seat: on this seed, one hit and one miss.
   const withStagedSlot = (): BattleState => {
     const s = initialBattle();
-    s.synergySlots[0] = { cardId: 'ember', ownerIndex: 0, colour: 'red', stagedTurn: 0 };
+    s.comboSlots[0] = { cardId: 'ember', ownerIndex: 0, key: 'strike', stagedTurn: 0 };
     for (const combatant of s.combatants) combatant.hand.unshift('coin');
     return s;
   };
@@ -125,7 +125,7 @@ test('replay coverage reaches deck reshuffle, effects, statuses, targeting, deat
   assert.ok(state.combatants.some(c => Object.keys(c.statuses).length > 0), 'status changes exercised');
   assert.ok(intents.some(i => i.intent.kind === 'PLAY_CARD' && i.intent.targetIndex !== undefined), 'targeting exercised');
   assert.ok(types.has('ActorDied'), 'death exercised');
-  assert.ok(types.has('SynergyExpired'), 'synergy staging/expiry exercised');
+  assert.ok(types.has('ComboExpired'), 'combo staging/expiry exercised');
   assert.ok(types.has('BattleEnded'), 'battle completion exercised');
   assert.ok(events.some(e => e.type === 'DieRolled' && e.success) && events.some(e => e.type === 'DieRolled' && !e.success), 'a Roll hit and a Roll miss exercised');
   assert.ok(state.combatants[0]!.deck.length < 10 || state.combatants[0]!.discard.length > 0 || state.combatants[0]!.exhaust.length > 0, 'deck flow exercised');
@@ -159,7 +159,7 @@ test('resolve deep-clones at its boundary and never mutates caller-owned state',
   const callerState = structuredClone(state);
   const session = new BattleSession(state, cards);
   session.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 });
-  session.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 1 });
+  session.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage', targetIndex: 1 });
   // The caller-owned initial state (and the cloned copy taken before the session ran) are untouched.
   assert.equal(JSON.stringify(state), JSON.stringify(callerState));
 
@@ -210,7 +210,7 @@ function driveWithAi(session: BattleSession): { events: unknown[] } {
     const index = state.activeIndex;
     const playable = session.getValidActions(index).find(action => action.availableRows.length > 0);
     const intent = playable
-      ? { kind: 'PLAY_CARD' as const, cardIndex: playable.cardIndex, row: playable.availableRows[0]!, ...(playable.targetIndices.length > 0 ? { targetIndex: playable.targetIndices[0] } : {}) }
+      ? { kind: 'PLAY_CARD' as const, cardIndex: playable.cardIndex, row: playable.availableRows[0]!, ...(playable.targetIndices[playable.availableRows[0]!].length > 0 ? { targetIndex: playable.targetIndices[playable.availableRows[0]!][0] } : {}) }
       : { kind: 'END_TURN' as const };
     const result = session.submitIntent(index, intent);
     assert.equal(result.rejection, undefined);

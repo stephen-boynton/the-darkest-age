@@ -37,7 +37,7 @@ function matchupSection(matchup: MatchupReport): string[] {
     `Rounds: mean ${fixed(matchup.rounds.mean, 1)}, sd ${fixed(matchup.rounds.sd, 1)}.`,
     `AI health: ${matchup.health.rejections} rejections, ${matchup.health.stalls} stalls, ${matchup.health.turnCapHits} turn-cap hits.`,
     `Waste per turn: ${fixed(matchup.waste.energyUnspentPerTurn)} energy unspent, ${fixed(matchup.waste.cardsDiscardedPerTurn)} cards discarded unplayed.`,
-    `Synergy: ${matchup.synergy.staged} staged, ${matchup.synergy.combosFired} combos fired, ${matchup.synergy.expired} expired (${matchup.synergy.fallbacksFired} fallbacks fired), ${matchup.synergy.fizzled} fizzled.`,
+    `Combos: ${matchup.combo.staged} staged, ${matchup.combo.combosFired} fired (${matchup.combo.selfCombos} self-combos), ${matchup.combo.expired} expired (${matchup.combo.unpairedPlayed} unpaired actions played), ${matchup.combo.fizzled} fizzled.`,
     '',
     'Poison is counted against the class that took it: events do not record who applied it. In a 1v1, one class\'s poison taken is the other\'s poison dealt.',
     '',
@@ -47,11 +47,11 @@ function matchupSection(matchup: MatchupReport): string[] {
     '',
     'Played-win rate is correlational only: cards are played more in long games and by the side already ahead. Compare decks that differ by one card on the same seeds to measure a card.',
     '',
-    '| Card | Action plays / draw | Synergy plays / draw | Mean round played | Played-win rate (correlational) |',
+    '| Card | Action plays / draw | Stage plays / draw | Mean round played | Played-win rate (correlational) |',
     '| --- | --- | --- | --- | --- |'
   );
   for (const [cardId, perCard] of Object.entries(matchup.perCard)) {
-    lines.push(`| ${cardId} | ${fixed(perCard.playRate.action)} | ${fixed(perCard.playRate.synergy)} | ${fixed(perCard.meanTurnPlayed, 1)} | ${perCard.playedWinRate === null ? '–' : percent(perCard.playedWinRate)} |`);
+    lines.push(`| ${cardId} | ${fixed(perCard.playRate.action)} | ${fixed(perCard.playRate.stage)} | ${fixed(perCard.meanTurnPlayed, 1)} | ${perCard.playedWinRate === null ? '–' : percent(perCard.playedWinRate)} |`);
   }
   lines.push(...rollsTable(matchup));
   return lines;

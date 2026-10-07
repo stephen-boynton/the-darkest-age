@@ -4,7 +4,6 @@
     "name": "Attack",
     "colour": "red",
     "actionCost": 1,
-    "synergyCost": 1,
     "action": [
       {
         "kind": "damage",
@@ -19,7 +18,6 @@
     "name": "Defend",
     "colour": "blue",
     "actionCost": 1,
-    "synergyCost": 1,
     "action": [
       {
         "kind": "defend",
@@ -34,7 +32,6 @@
     "name": "Ward",
     "colour": "blue",
     "actionCost": 1,
-    "synergyCost": 1,
     "action": [
       {
         "kind": "shieldTeam",
@@ -49,39 +46,42 @@
     "name": "Ember",
     "colour": "red",
     "actionCost": 1,
-    "synergyCost": 1,
-    "synergy": {
+    "art_family": "Fire_Card",
+    "art_tier": 1,
+    "action": [],
+    "combo": {
+      "key": "strike",
       "effect": {
         "kind": "damage",
         "amount": 8
       },
       "expiresAfterTurn": 1
     },
-    "art_family": "Fire_Card",
-    "art_tier": 1
+    "exhaust": true
   },
   {
     "id": "mend",
     "name": "Mend",
     "colour": "green",
     "actionCost": 1,
-    "synergyCost": 1,
-    "synergy": {
+    "art_family": "Heal_Card",
+    "art_tier": 1,
+    "action": [],
+    "combo": {
+      "key": "strike",
       "effect": {
         "kind": "heal",
         "amount": 5
       },
       "expiresAfterTurn": 1
     },
-    "art_family": "Heal_Card",
-    "art_tier": 1
+    "exhaust": true
   },
   {
     "id": "fire_strike",
     "name": "Fire Strike",
     "colour": "red",
     "actionCost": 2,
-    "synergyCost": 2,
     "action": [
       {
         "kind": "damage",
@@ -96,7 +96,6 @@
     "name": "Second Wind",
     "colour": "green",
     "actionCost": 1,
-    "synergyCost": 1,
     "exhaust": true,
     "action": [
       {
@@ -112,17 +111,19 @@
     "name": "Sharpshot",
     "colour": "red",
     "actionCost": 1,
-    "synergyCost": 1,
-    "synergy": {
+    "art_family": "Attack_Card",
+    "art_tier": 4,
+    "action": [
+      {
+        "kind": "damage",
+        "amount": 9
+      }
+    ],
+    "combo": {
+      "key": "strike",
       "conditions": [
         {
           "type": "didNotDefendLastTurn"
-        }
-      ],
-      "fallback": [
-        {
-          "kind": "damage",
-          "amount": 9
         }
       ],
       "effect": {
@@ -131,26 +132,27 @@
       },
       "expiresAfterTurn": 1
     },
-    "art_family": "Attack_Card",
-    "art_tier": 4
+    "exhaust": true
   },
   {
     "id": "fireball",
     "name": "Fireball",
     "colour": "red",
     "actionCost": 1,
-    "synergyCost": 2,
-    "synergy": {
+    "art_family": "Fire_Card",
+    "art_tier": 4,
+    "action": [
+      {
+        "kind": "damage",
+        "amount": 10
+      }
+    ],
+    "combo": {
+      "key": "strike",
       "conditions": [
         {
           "type": "selfHpBelow",
           "threshold": 0.5
-        }
-      ],
-      "fallback": [
-        {
-          "kind": "damage",
-          "amount": 10
         }
       ],
       "effect": {
@@ -159,7 +161,6 @@
       },
       "expiresAfterTurn": 1
     },
-    "art_family": "Fire_Card",
-    "art_tier": 4
+    "exhaust": true
   }
 ]

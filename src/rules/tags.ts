@@ -6,7 +6,7 @@ export type CardTag = typeof CARD_TAGS[number];
 
 /**
  * Tags computed from a card's effects, never authored: a card deals damage when a `damage` or `damageAll`
- * effect appears anywhere on it (its action, either Roll branch, its combo effect or its fallback).
+ * effect appears anywhere on it (its action, either Roll branch or its combo effect).
  */
 export const DERIVED_TAGS: readonly CardTag[] = ['damage'];
 
@@ -23,6 +23,6 @@ export function hasTag(card: CardDefinition, tag: CardTag): boolean {
 
 /** Every effect on a card, Roll branches flattened in. */
 export function allEffects(card: CardDefinition): Effect[] {
-  const top = [...(card.action ?? []), ...(card.synergy ? [card.synergy.effect, ...(card.synergy.fallback ?? [])] : [])];
+  const top = [...card.action, ...(card.combo ? [card.combo.effect] : [])];
   return top.flatMap(effect => (effect.kind === 'roll' ? [...effect.success, ...(effect.failure ?? [])] : [effect]));
 }

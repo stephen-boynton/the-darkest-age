@@ -18,9 +18,9 @@ export function chooseEnemyIntent(state: BattleState, cards: ReadonlyMap<string,
 }
 
 /**
- * The `rules` profile's fixed pass order: close an existing pairable combo (play an affordable synergy card
- * whose colour matches a pairable held slot), stage a synergy slot if possible, play an affordable action
- * card with a valid target, end turn.
+ * The `rules` profile's fixed pass order: close an existing pairable combo (stage an affordable card whose
+ * combo key matches a pairable slot, an ally's or its own from earlier this turn), stage a combo-capable card
+ * if possible (so a second one this turn self-combos), play an affordable card with a valid target, end turn.
  */
 function passOrderIntent(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig): Intent {
   const comboScope = defaultComboScope(config);
@@ -28,18 +28,18 @@ function passOrderIntent(state: BattleState, cards: ReadonlyMap<string, CardDefi
   const actions = computeValidActions(state, cards, comboScope, state.activeIndex);
   for (const available of actions) {
     const card = cards.get(actor.hand[available.cardIndex]!)!;
-    if (available.availableRows.includes('synergy') && findPairableSlot(state, actor, card.colour, comboScope)) {
-      return { kind: 'PLAY_CARD', cardIndex: available.cardIndex, row: 'synergy' };
+    if (available.availableRows.includes('stage') && findPairableSlot(state, actor, card.combo!.key, comboScope)) {
+      return { kind: 'PLAY_CARD', cardIndex: available.cardIndex, row: 'stage' };
     }
   }
   for (const available of actions) {
-    if (available.availableRows.includes('synergy')) {
-      return { kind: 'PLAY_CARD', cardIndex: available.cardIndex, row: 'synergy' };
+    if (available.availableRows.includes('stage')) {
+      return { kind: 'PLAY_CARD', cardIndex: available.cardIndex, row: 'stage' };
     }
   }
   for (const available of actions) {
     if (available.availableRows.includes('action')) {
-      return { kind: 'PLAY_CARD', cardIndex: available.cardIndex, row: 'action', ...firstTarget(available.targetIndices) };
+      return { kind: 'PLAY_CARD', cardIndex: available.cardIndex, row: 'action', ...firstTarget(available.targetIndices.action) };
     }
   }
   return { kind: 'END_TURN' };

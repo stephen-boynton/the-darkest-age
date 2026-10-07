@@ -20,7 +20,7 @@
 		alliesLost: 'per ally dead, or expected dead once the enemies act',
 		blockStanding: 'per point of block still standing when the enemies act',
 		statusValue: "per point of statuses' expected remaining value",
-		stagedSynergy: "discount on the planner's staged synergy slot",
+		stagedSynergy: "discount on the planner's staged combo slot",
 		unspentEnergy: 'penalty per energy left unspent while a play was affordable'
 	};
 

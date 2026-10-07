@@ -8,7 +8,7 @@ import { combatantOrder } from './initiative-fixture.js';
 
 const cardMap = new Map(fixtureCatalog.cards.map(card => [card.id, card]));
 const state: BattleState = {
-  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: [null, null], initiative: combatantOrder(0, 1),
+  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, comboSlots: [], initiative: combatantOrder(0, 1),
   combatants: [
     { id: 'a', name: 'A', team: 0, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: ['attack'], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0 },
     { id: 'b', name: 'B', team: 1, controller: 'ai', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0 }

@@ -12,7 +12,7 @@ describe('DeckBuilder', () => {
 	it('clicking a pool card increments its deck count', async () => {
 		render(DeckBuilder, {
 			props: {
-				cards: [{ id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, art_family: 'Attack_Card', art_tier: 1 }],
+				cards: [{ id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 6 }], art_family: 'Attack_Card', art_tier: 1 }],
 				draft: {
 				id: '',
 				idEdited: false,
@@ -34,8 +34,8 @@ describe('DeckBuilder', () => {
 	})
 
 	const cards = [
-		{ id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage' as const, amount: 6 }] },
-		{ id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, synergyCost: 1, action: [{ kind: 'defend' as const, amount: 5 }] },
+		{ id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, action: [{ kind: 'damage' as const, amount: 6 }] },
+		{ id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, action: [{ kind: 'defend' as const, amount: 5 }] },
 	]
 	const draft = (entries: { cardId: string; count: number }[] = []) => ({ id: '', idEdited: false, name: '', description: '', entries })
 

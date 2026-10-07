@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBattleScreen, type AimLine, type BattleScreen, type BattleStage, type ChromeState, type EndBanner, type HandBlock, type HandInput, NO_HAND_INPUT } from '../src/client/battle-screen.js';
-import type { CenterPlaySlot, CombatantPanel, DropTarget, FloatEffect, HandCardState, SynergySlotState, TurnState, TurnTracker } from '../src/client/battle-view-model.js';
+import type { CenterPlaySlot, CombatantPanel, DropTarget, FloatEffect, HandCardState, ComboSlotState, TurnState, TurnTracker } from '../src/client/battle-view-model.js';
 import type { BattleView, OwnCombatantView } from '../src/session/battle-session.js';
 import type { PlayedEvent } from '../src/client/event-batch-animator.js';
 import type { CardRow, ValidAction, Intent } from '../src/rules/types.js';
@@ -29,7 +29,7 @@ interface FakeStage extends BattleStage {
 	tracker: TurnTracker | null;
 	panels: readonly CombatantPanel[];
 	floats: FloatEffect[];
-	synergySlots: readonly SynergySlotState[];
+	comboSlots: readonly ComboSlotState[];
 	centerPlay: readonly CenterPlaySlot[];
 	/** How many times the center play area was drawn. */
 	centerPlayDraws: number;
@@ -47,7 +47,7 @@ interface FakeStage extends BattleStage {
 	enter(cardIndex: number): void;
 	leave(cardIndex: number): void;
 	dragStart(cardIndex: number): void;
-	/** Drops a dragged card on a panel or the synergy strip, or elsewhere for null; true when the screen took it. */
+	/** Drops a dragged card on a panel or the combo strip, or elsewhere for null; true when the screen took it. */
 	drop(cardIndex: number, target: DropTarget | null): boolean;
 	endTurn(): void;
 	hover(target: DropTarget | null): void;
@@ -65,7 +65,7 @@ function fakeStage(): FakeStage {
 		tracker: null,
 		panels: [],
 		floats: [],
-		synergySlots: [],
+		comboSlots: [],
 		centerPlay: [],
 		centerPlayDraws: 0,
 		hand: [],
@@ -79,7 +79,7 @@ function fakeStage(): FakeStage {
 		// Rendering panels redraws them from scratch, dropping any floats.
 		renderPanels: panels => { stage.panels = panels; stage.floats = []; },
 		showFloat: float => { stage.floats.push(float); },
-		renderSynergyStrip: slots => { stage.synergySlots = slots; },
+		renderComboStrip: slots => { stage.comboSlots = slots; },
 		renderCenterPlay: slots => { stage.centerPlay = slots; stage.centerPlayDraws++; },
 		renderHand: (cards, block) => { stage.hand = cards; stage.handBlock = block; },
 		onClick: next => { handler = next; },
@@ -142,14 +142,13 @@ test('the turn header ticks on the stage between commits', () => {
 	assert.equal(stage.turn?.headerText, "Round 2 — Hero's turn (9s left)");
 });
 
-test('a commit draws the synergy strip on the stage, staged and empty slots alike', () => {
+test('a commit draws the combo strip on the stage, one entry per staged slot', () => {
 	const card = cards.get('ember')!;
 	const { stage } = makeScreen(makeView(0, {
-		synergySlots: [null, { cardId: card.id, ownerIndex: 1, colour: 'blue', stagedTurn: 2 }]
+		comboSlots: [{ cardId: card.id, ownerIndex: 1, key: 'strike', stagedTurn: 2 }]
 	}));
-	assert.deepEqual(stage.synergySlots, [
-		{ kind: 'empty' },
-		{ kind: 'staged', ownerName: 'Goblin', cardName: card.name, colour: 'blue', expiryTurn: 3 }
+	assert.deepEqual(stage.comboSlots, [
+		{ ownerName: 'Goblin', cardName: card.name, key: 'strike', expiryTurn: 3 }
 	]);
 });
 
@@ -255,19 +254,19 @@ test('a reconnecting client\'s first commit shows the current round\'s order as 
 test('a commit draws the hand on the stage in hand order with names, summaries, and row costs', () => {
 	const [first, second] = catalog.cards;
 	const { stage } = makeScreen(viewWithHand([second!.id, first!.id]), [
-		{ cardIndex: 1, availableRows: ['action'], unavailableReasons: { synergy: 'row_unavailable' }, targetIndices: [1] }
+		{ cardIndex: 1, availableRows: ['action'], unavailableReasons: { stage: 'row_unavailable' }, targetIndices: { action: [1], stage: [1] } }
 	]);
 	assert.deepEqual(stage.hand.map(card => [card.cardIndex, card.name]), [[0, second!.name], [1, first!.name]]);
 	assert.notEqual(stage.hand[1]!.summary, '');
 	assert.deepEqual(stage.hand[1]!.rows.action, { cost: first!.actionCost, playable: true, disabledReason: null });
-	assert.equal(stage.hand[1]!.rows.synergy.playable, false);
+	assert.equal(stage.hand[1]!.rows.stage.playable, false);
 	assert.equal(stage.hand[0]!.rows.action.playable, false);
 	assert.equal(stage.handBlock, 'open');
 });
 
 test('playing a single-target row on the stage submits the intent straight away', () => {
 	const { screen, stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
-		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1] }
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [1], stage: [1] } }
 	]);
 	stage.play(0, 'action');
 	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }]);
@@ -276,9 +275,9 @@ test('playing a single-target row on the stage submits the intent straight away'
 
 test('an unplayable row ignores clicks', () => {
 	const { screen, stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
-		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: { synergy: 'row_unavailable' }, targetIndices: [1] }
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: { stage: 'row_unavailable' }, targetIndices: { action: [1], stage: [1] } }
 	]);
-	stage.play(0, 'synergy');
+	stage.play(0, 'stage');
 	assert.deepEqual(intents, []);
 	assert.equal(screen.isTargeting(), false);
 });
@@ -321,7 +320,7 @@ function targetingSetup(): Harness {
 		]
 	});
 	const actions: ValidAction[] = [
-		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1, 2] }
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [1, 2], stage: [1, 2] } }
 	];
 	return makeScreen(view, actions);
 }
@@ -369,7 +368,7 @@ test('the screen cancels targeting when a non-target panel is clicked on the sta
 });
 
 const panel = (combatantIndex: number): DropTarget => ({ kind: 'panel', combatantIndex });
-const SYNERGY_STRIP: DropTarget = { kind: 'synergy-strip' };
+const COMBO_STRIP: DropTarget = { kind: 'combo-strip' };
 
 // --- aim line ---
 
@@ -427,14 +426,14 @@ test('dragging a card aims at its hovered valid drop, falls back like click targ
 
 test('dragging from click targeting re-aims from the dragged card', () => {
 	const { stage } = makeScreen(viewWithHand([catalog.cards[0]!.id, catalog.cards[0]!.id]), [
-		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1, 2] },
-		{ cardIndex: 1, availableRows: ['action', 'synergy'], unavailableReasons: {}, targetIndices: [] }
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [1, 2], stage: [1, 2] } },
+		{ cardIndex: 1, availableRows: ['action', 'stage'], unavailableReasons: {}, targetIndices: { action: [], stage: [] } }
 	]);
 	stage.play(0, 'action');
 	stage.dragStart(1);
 	assert.deepEqual(stage.aimLine, { cardIndex: 1, target: panel(0) });
-	stage.hover(SYNERGY_STRIP);
-	assert.deepEqual(stage.aimLine, { cardIndex: 1, target: SYNERGY_STRIP });
+	stage.hover(COMBO_STRIP);
+	assert.deepEqual(stage.aimLine, { cardIndex: 1, target: COMBO_STRIP });
 });
 
 // --- drag-to-play ---
@@ -448,7 +447,7 @@ test('dropping a dragged card on a target panel submits its action row against t
 
 test('an untargeted card dropped on the own panel submits with no target, and elsewhere returns to hand', () => {
 	const { stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
-		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [] }
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [], stage: [] } }
 	]);
 	stage.dragStart(0);
 	assert.equal(stage.drop(0, panel(1)), false);
@@ -467,17 +466,17 @@ test('a dragged card dropped on a non-target panel or empty space submits nothin
 	assert.deepEqual(intents, []);
 });
 
-test('dropping a dragged card on the synergy strip stages its synergy row, and returns it when that row is unplayable', () => {
+test('dropping a dragged card on the combo strip stages its stage row, and returns it when that row is unplayable', () => {
 	const { stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id, catalog.cards[0]!.id]), [
-		{ cardIndex: 0, availableRows: ['action', 'synergy'], unavailableReasons: {}, targetIndices: [1] },
-		{ cardIndex: 1, availableRows: ['action'], unavailableReasons: { synergy: 'insufficient_resource' }, targetIndices: [1] }
+		{ cardIndex: 0, availableRows: ['action', 'stage'], unavailableReasons: {}, targetIndices: { action: [1], stage: [1] } },
+		{ cardIndex: 1, availableRows: ['action'], unavailableReasons: { stage: 'insufficient_resource' }, targetIndices: { action: [1], stage: [1] } }
 	]);
 	stage.dragStart(1);
-	assert.equal(stage.drop(1, SYNERGY_STRIP), false);
+	assert.equal(stage.drop(1, COMBO_STRIP), false);
 	assert.deepEqual(intents, []);
 	stage.dragStart(0);
-	assert.equal(stage.drop(0, SYNERGY_STRIP), true);
-	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }]);
+	assert.equal(stage.drop(0, COMBO_STRIP), true);
+	assert.deepEqual(intents, [{ kind: 'PLAY_CARD', cardIndex: 0, row: 'stage' }]);
 });
 
 test('starting a drag cancels click-then-click targeting', () => {
@@ -622,7 +621,7 @@ test('the event log on the stage keeps only the 50 most recent entries', () => {
 
 test('the hand draws locked and every input is ignored while the presentation is animation-locked', () => {
 	const { screen, stage, intents } = makeScreen(viewWithHand([catalog.cards[0]!.id]), [
-		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: [1] }
+		{ cardIndex: 0, availableRows: ['action'], unavailableReasons: {}, targetIndices: { action: [1], stage: [1] } }
 	]);
 	screen.setLocked(true);
 	assert.equal(stage.handBlock, 'locked');

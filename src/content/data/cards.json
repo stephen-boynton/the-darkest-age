@@ -4,7 +4,6 @@
 		"name": "Attack",
 		"colour": "red",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"action": [
 			{
 				"kind": "damage",
@@ -19,7 +18,6 @@
 		"name": "Defend",
 		"colour": "blue",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"action": [
 			{
 				"kind": "defend",
@@ -34,7 +32,6 @@
 		"name": "Bulwark",
 		"colour": "red",
 		"actionCost": 3,
-		"synergyCost": 1,
 		"exhaust": true,
 		"art_family": "Defense_Card",
 		"art_tier": 5,
@@ -50,17 +47,19 @@
 		"name": "Sharpshot",
 		"colour": "red",
 		"actionCost": 1,
-		"synergyCost": 1,
-		"synergy": {
+		"art_family": "Attack_Card",
+		"art_tier": 4,
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 9
+			}
+		],
+		"combo": {
+			"key": "strike",
 			"conditions": [
 				{
 					"type": "didNotDefendLastTurn"
-				}
-			],
-			"fallback": [
-				{
-					"kind": "damage",
-					"amount": 9
 				}
 			],
 			"effect": {
@@ -69,25 +68,24 @@
 			},
 			"expiresAfterTurn": 1
 		},
-		"art_family": "Attack_Card",
-		"art_tier": 4
+		"exhaust": true
 	},
 	{
 		"id": "fireball",
 		"name": "Fireball",
 		"colour": "red",
 		"actionCost": 1,
-		"synergyCost": 2,
 		"exhaust": true,
 		"art_family": "Fire_Card",
 		"art_tier": 5,
-		"synergy": {
-			"fallback": [
-				{
-					"kind": "damage",
-					"amount": 8
-				}
-			],
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 8
+			}
+		],
+		"combo": {
+			"key": "strike",
 			"effect": {
 				"kind": "damageAll",
 				"amount": 8
@@ -100,7 +98,6 @@
 		"name": "Envenom",
 		"colour": "green",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"art_family": "Poison_Card",
 		"art_tier": 3,
 		"action": [
@@ -116,7 +113,6 @@
 		"name": "Bite",
 		"colour": "red",
 		"actionCost": 0,
-		"synergyCost": 1,
 		"art_family": "Attack_Card",
 		"art_tier": 6,
 		"action": [
@@ -131,7 +127,6 @@
 		"name": "Contaminate",
 		"colour": "green",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"art_family": "Poison_Card",
 		"art_tier": 3,
 		"action": [
@@ -147,7 +142,6 @@
 		"name": "Shield the Fallen",
 		"colour": "blue",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"art_family": "Earth_Card",
 		"art_tier": 4,
 		"action": [
@@ -162,7 +156,6 @@
 		"name": "Aflame",
 		"colour": "red",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"exhaust": true,
 		"art_family": "Fire_Card",
 		"art_tier": 5,
@@ -179,7 +172,6 @@
 		"name": "Wild Swing",
 		"colour": "red",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"art_family": "Moon_Card",
 		"art_tier": 2,
 		"action": [
@@ -201,7 +193,6 @@
 		"name": "Reckless Blow",
 		"colour": "red",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"action": [
 			{
 				"kind": "roll",
@@ -229,7 +220,6 @@
 		"name": "Gambit Guard",
 		"colour": "blue",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"action": [
 			{
 				"kind": "defend",
@@ -259,7 +249,6 @@
 		"name": "Disarm",
 		"colour": "blue",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"exhaust": true,
 		"art_family": "Sound_Card",
 		"art_tier": 4,
@@ -275,30 +264,30 @@
 		"name": "Opportunity Attack",
 		"colour": "red",
 		"actionCost": 1,
-		"synergyCost": 2,
 		"art_family": "Heal_Card",
 		"art_tier": 1,
-		"synergy": {
-			"fallback": [
-				{
-					"kind": "strength",
-					"amount": 5,
-					"duration": 2
-				}
-			],
+		"action": [
+			{
+				"kind": "strength",
+				"amount": 5,
+				"duration": 2
+			}
+		],
+		"combo": {
+			"key": "strike",
 			"effect": {
 				"kind": "damage",
 				"amount": 10
 			},
 			"expiresAfterTurn": 1
-		}
+		},
+		"exhaust": true
 	},
 	{
 		"id": "royal_bite",
 		"name": "Royal Bite",
 		"colour": "red",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"art_family": "Demon_Card",
 		"art_tier": 1,
 		"action": [
@@ -313,7 +302,6 @@
 		"name": "Ensnare",
 		"colour": "red",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"art_family": "Attack_Card",
 		"art_tier": 1,
 		"action": [
@@ -333,7 +321,6 @@
 		"name": "Slash",
 		"colour": "red",
 		"actionCost": 0,
-		"synergyCost": 1,
 		"exhaust": true,
 		"art_family": "Attack_Card",
 		"art_tier": 1,
@@ -349,7 +336,6 @@
 		"name": "Impale",
 		"colour": "red",
 		"actionCost": 1,
-		"synergyCost": 1,
 		"art_family": "Attack_Card",
 		"art_tier": 1,
 		"action": [
@@ -364,7 +350,6 @@
 		"name": "Blister",
 		"colour": "red",
 		"actionCost": 2,
-		"synergyCost": 1,
 		"art_family": "Attack_Card",
 		"art_tier": 5,
 		"action": [
@@ -379,7 +364,6 @@
 		"name": "Orc Smash",
 		"colour": "red",
 		"actionCost": 2,
-		"synergyCost": 1,
 		"art_family": "Attack_Card",
 		"art_tier": 1,
 		"action": [

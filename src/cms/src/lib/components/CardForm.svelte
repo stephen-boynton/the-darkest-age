@@ -14,12 +14,13 @@
 		removeBranchEffect,
 		rollOddsHint,
 		setActionItemType,
-		SYNERGY_EFFECT_TYPES,
+		COMBO_EFFECT_TYPES,
+		COMBO_KEY_OPTIONS,
 		type ActionItemType,
 		type CardDraft,
 		type EffectDraft,
 		type RollDraft,
-		type SynergyModeDraft,
+		type ComboModeDraft,
 		PARAM_FIELDS,
 	} from '../card-draft';
 	import { DIE_SIDES } from '../../../../rules/roll.js';
@@ -55,9 +56,6 @@
 		if (!draft.idEdited) draft.id = slugify(draft.name);
 	}
 
-	/** Synergy mode shows its fallback effect fields only when the fallback is enabled and none is held. */
-	const showsFallback = () => draft.synergyFallbackEnabled && !draft.synergy.heldFallback;
-
 	function effectParams(effect: EffectDraft, prefix: string) {
 		return PARAM_FIELDS[effect.effectType].map((field) => ({ field, errors: errorList(`${prefix}.params.${field}`) }));
 	}
@@ -76,11 +74,11 @@
 	/** Errors on a Roll's branch list or anything inside it (e.g. `action.effects[1].success[0].params.damage`). */
 	const errorsUnder = (prefix: string) => errors.filter((e) => e.field.startsWith(`${prefix}.`) || e.field.startsWith(`${prefix}[`)).map((e) => e.message);
 
-	function addCondition(mode: SynergyModeDraft) {
-		mode.conditions = [...mode.conditions, { type: 'self_hp_below', threshold: 0.5 }];
+	function addCondition(combo: ComboModeDraft) {
+		combo.conditions = [...combo.conditions, { type: 'self_hp_below', threshold: 0.5 }];
 	}
-	function removeCondition(mode: SynergyModeDraft, index: number) {
-		mode.conditions = mode.conditions.filter((_, i) => i !== index);
+	function removeCondition(combo: ComboModeDraft, index: number) {
+		combo.conditions = combo.conditions.filter((_, i) => i !== index);
 	}
 	function applyRawJson() {
 		rawJsonError = '';
@@ -100,12 +98,6 @@
 	<!-- invisible markers used by tests; visible errors render under fields -->
 	<span hidden data-error-field={error.field}>{error.message}</span>
 {/each}
-
-{#if errorList('modes').length > 0}
-	<div class="rounded border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-300" data-testid="modes-error">
-		{@html fieldErrors('modes')}
-	</div>
-{/if}
 
 <div class="space-y-4">
 	<!-- Identity -->
@@ -163,31 +155,31 @@
 			{/if}
 		</div>
 
+		<div>
+			<label class="block text-xs font-semibold uppercase tracking-wide text-gray-400" for="card-cost">Cost</label>
+			<input id="card-cost" type="number" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1.5 text-sm" bind:value={draft.cost} min="0" />
+			{#if errorList('cost').length}
+				<p class="mt-1 text-xs text-red-400" data-testid="cost-error">{errorList('cost').join('; ')}</p>
+			{/if}
+		</div>
+
 		<label class="flex items-center gap-2 text-sm">
 			<input type="checkbox" bind:checked={draft.exhaust} />
 			Exhaust (discard after play)
 		</label>
 	</fieldset>
 
-	<!-- Mode picker: two independent checkboxes -->
+	<!-- Every card has effects; a combo version is optional -->
 	<fieldset class="rounded-lg border border-gray-700 p-4">
-		<legend class="px-1 text-xs font-semibold uppercase tracking-wide text-gray-400">Modes</legend>
-		<div class="flex gap-6">
-			<label class="flex items-center gap-2 text-sm">
-				<input type="checkbox" bind:checked={draft.actionEnabled} />
-				Enable Action mode
-			</label>
-			<label class="flex items-center gap-2 text-sm">
-				<input type="checkbox" bind:checked={draft.synergyEnabled} />
-				Enable Synergy mode
-			</label>
-		</div>
+		<legend class="px-1 text-xs font-semibold uppercase tracking-wide text-gray-400">Play</legend>
+		{@render ActionSection()}
 
-		{#if draft.actionEnabled}
-			{@render ActionSection()}
-		{/if}
-		{#if draft.synergyEnabled}
-			{@render SynergySection(draft.synergy)}
+		<label class="mt-3 flex items-center gap-2 text-sm">
+			<input type="checkbox" bind:checked={draft.comboEnabled} />
+			Combo version (the card can also be staged and pair with a card sharing its key)
+		</label>
+		{#if draft.comboEnabled}
+			{@render ComboSection(draft.combo)}
 		{/if}
 	</fieldset>
 
@@ -209,16 +201,6 @@
 		{/if}
 	</div>
 </div>
-
-{#snippet CostField(prefix: string, mode: { cost: number })}
-	<div>
-		<label class="block text-xs text-gray-400" for={`${prefix}-cost`}>Cost</label>
-		<input id={`${prefix}-cost`} type="number" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={mode.cost} min="0" />
-		{#if errorList(`${prefix}.cost`).length}
-			<p class="mt-1 text-xs text-red-400">{errorList(`${prefix}.cost`).join('; ')}</p>
-		{/if}
-	</div>
-{/snippet}
 
 <!--
 	One plain effect's type select and params. `prefix` is its error path (e.g. action.effects[1]); `idPrefix` keeps element ids unique.
@@ -261,15 +243,12 @@
 
 {#snippet ActionSection()}
 	<div class="mt-3 rounded border border-gray-700/70 bg-gray-900/40 p-3" data-testid="action-section">
-		<h4 class="mb-2 text-sm font-semibold">Action mode</h4>
-		<div class="grid grid-cols-2 gap-3">
-			{@render CostField('action', draft.action)}
-		</div>
+		<h4 class="mb-2 text-sm font-semibold">Effects</h4>
 
 		<!-- Ordered effect list: effects fire top to bottom -->
 		<div class="mt-3">
 			<div class="flex items-center justify-between">
-				<span class="text-xs font-semibold uppercase tracking-wide text-gray-400">Effects (in order)</span>
+				<span class="text-xs font-semibold uppercase tracking-wide text-gray-400">In order; also played if a staged combo expires unpaired</span>
 				<div class="flex gap-1">
 					<button type="button" class="rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => addActionEffect(draft)}>+ Add effect</button>
 					{#if canAddRoll(draft)}
@@ -373,46 +352,40 @@
 	</div>
 {/snippet}
 
-{#snippet SynergySection(mode: SynergyModeDraft)}
-	<div class="mt-3 rounded border border-gray-700/70 bg-gray-900/40 p-3" data-testid="synergy-section">
-		<h4 class="mb-2 text-sm font-semibold">Synergy mode</h4>
-
-		{#if mode.heldFallback}
-			<div class="mb-2 rounded border border-red-500/50 bg-red-500/10 p-2" data-testid="held-fallback">
-				<pre class="overflow-x-auto font-mono text-xs text-gray-300">{JSON.stringify(mode.heldFallback)}</pre>
-				<p class="mt-1 text-xs text-red-400">{errorList('synergy.fallback').join('; ')}</p>
-				<button type="button" class="mt-1 rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => delete mode.heldFallback}>Discard loaded fallback</button>
-			</div>
-		{:else}
-			<label class="mb-2 flex items-center gap-2 text-sm">
-				<input type="checkbox" bind:checked={draft.synergyFallbackEnabled} />
-				Fallback effect (fires at the chosen target if the slot expires unpaired)
-			</label>
-		{/if}
+{#snippet ComboSection(combo: ComboModeDraft)}
+	<div class="mt-3 rounded border border-gray-700/70 bg-gray-900/40 p-3" data-testid="combo-section">
+		<h4 class="mb-2 text-sm font-semibold">Combo version</h4>
 
 		<div class="grid grid-cols-2 gap-3">
-			{@render CostField('synergy', mode)}
-		</div>
-
-		{#if showsFallback()}
-			<div class="mt-2">
-				{@render EffectFields(mode, 'synergy', 'synergy', 'Fallback effect type', SYNERGY_EFFECT_TYPES)}
+			<div>
+				<label class="block text-xs text-gray-400" for="combo-key">Combo key</label>
+				<select id="combo-key" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={combo.key}>
+					{#each withCurrent(COMBO_KEY_OPTIONS, combo.key) as key}
+						<option value={key}>{key}</option>
+					{/each}
+				</select>
+				{#if errorList('combo.key').length}
+					<p class="mt-1 text-xs text-red-400">{errorList('combo.key').join('; ')}</p>
+				{/if}
 			</div>
-		{/if}
-
-		<div class="mt-3">
-			<label class="block text-xs text-gray-400" for="synergy-expires">Expires after turn</label>
-			<input id="synergy-expires" type="number" class="mt-1 w-24 rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={draft.synergyExpires} min="0" />
+			<div>
+				<label class="block text-xs text-gray-400" for="combo-expires">Expires after turn</label>
+				<input id="combo-expires" type="number" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={combo.expires} min="0" />
+				{#if errorList('combo.expires').length}
+					<p class="mt-1 text-xs text-red-400">{errorList('combo.expires').join('; ')}</p>
+				{/if}
+			</div>
 		</div>
+		<p class="mt-1 text-xs text-gray-400">Staged unpaired, the card plays its effects when the slot expires.</p>
 
-		<!-- Conditions editor (synergy only) -->
+		<!-- Conditions editor: gate staging and pairing, never a normal play -->
 		<div class="mt-3">
 			<div class="flex items-center justify-between">
-				<span class="text-xs font-semibold uppercase tracking-wide text-gray-400">Conditions</span>
-				<button type="button" class="rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => addCondition(mode)}>+ Add condition</button>
+				<span class="text-xs font-semibold uppercase tracking-wide text-gray-400">Staging conditions</span>
+				<button type="button" class="rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => addCondition(combo)}>+ Add condition</button>
 			</div>
-			{#each mode.conditions as condition, i}
-				{@const condErrors = [...errorList(`synergy.conditions[${i}].type`), ...errorList(`synergy.conditions[${i}].params.threshold`)]}
+			{#each combo.conditions as condition, i}
+				{@const condErrors = [...errorList(`combo.conditions[${i}].type`), ...errorList(`combo.conditions[${i}].params.threshold`)]}
 				<div class="mt-2 flex flex-wrap items-end gap-2 rounded border border-gray-700 p-2" data-testid={`condition-${i}`}>
 					<select class="rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={condition.type}>
 						{#each CONDITION_TYPES as t}
@@ -427,12 +400,8 @@
 						<label class="text-xs text-gray-400">status
 							<input type="text" class="ml-1 w-28 rounded border border-gray-600 bg-gray-800 px-1 py-1 text-sm" bind:value={condition.status} />
 						</label>
-					{:else if condition.type === 'ally_has_synergy_staged'}
-						<label class="text-xs text-gray-400">color (optional)
-							<input type="text" class="ml-1 w-24 rounded border border-gray-600 bg-gray-800 px-1 py-1 text-sm" bind:value={condition.color} />
-						</label>
 					{/if}
-					<button type="button" class="ml-auto rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10" onclick={() => removeCondition(mode, i)}>Remove</button>
+					<button type="button" class="ml-auto rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10" onclick={() => removeCondition(combo, i)}>Remove</button>
 					{#if condErrors.length}
 						<p class="w-full text-xs text-red-400">{condErrors.join('; ')}</p>
 					{/if}
@@ -440,54 +409,20 @@
 			{/each}
 		</div>
 
-		<!-- Combo effect editor (synergy only) -->
+		<!-- Combo effect editor: what this card does, in place of its effects, when it pairs -->
 		<div class="mt-3">
-			{#if mode.heldCombo}
+			{#if combo.heldEffect}
 				<div class="rounded border border-red-500/50 bg-red-500/10 p-2" data-testid="held-combo">
-					<pre class="overflow-x-auto font-mono text-xs text-gray-300">{JSON.stringify(mode.heldCombo)}</pre>
-					<button type="button" class="mt-1 rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => delete mode.heldCombo}>Discard loaded combo effect</button>
+					<pre class="overflow-x-auto font-mono text-xs text-gray-300">{JSON.stringify(combo.heldEffect)}</pre>
+					<button type="button" class="mt-1 rounded bg-gray-700 px-2 py-0.5 text-xs" onclick={() => delete combo.heldEffect}>Discard loaded combo effect</button>
 				</div>
-			{:else}
-				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" bind:checked={mode.comboEnabled} />
-					Combo effect (required: fires when an ally pairs with this card)
-				</label>
 			{/if}
-			{#if errorList('synergy.combo').length}
-				<p class="mt-1 text-xs text-red-400">{errorList('synergy.combo').join('; ')}</p>
+			{#if errorList('combo.effect').length}
+				<p class="mt-1 text-xs text-red-400">{errorList('combo.effect').join('; ')}</p>
 			{/if}
-			{#if mode.comboEnabled && !mode.heldCombo}
-				<div class="mt-2 grid grid-cols-2 gap-3">
-					<div>
-						<label class="block text-xs text-gray-400" for="combo-effect-type">Combo effect type</label>
-						<select id="combo-effect-type" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={mode.comboEffectType} onchange={() => (mode.comboParams = {})}>
-							{#each withCurrent(SYNERGY_EFFECT_TYPES, mode.comboEffectType) as type}
-								<option value={type}>{type}</option>
-							{/each}
-						</select>
-						{#if errorList('synergy.combo.effect_type').length}
-							<p class="mt-1 text-xs text-red-400">{errorList('synergy.combo.effect_type').join('; ')}</p>
-						{/if}
-					</div>
-					{#each PARAM_FIELDS[mode.comboEffectType] as field (field)}
-						<div>
-							<label class="block text-xs text-gray-400" for={`combo-${field}`}>{field}</label>
-							{#if field === 'status_type'}
-								<input id={`combo-${field}`} type="text" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={mode.comboParams[field]} />
-							{:else if field === 'target'}
-								<select id={`combo-${field}`} class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={mode.comboParams[field]}>
-									<option value="">(default: self)</option>
-									<option value="self">self</option>
-									<option value="enemy">enemy</option>
-								</select>
-							{:else}
-								<input id={`combo-${field}`} type="number" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={mode.comboParams[field]} />
-							{/if}
-							{#if errorList(`synergy.combo.params.${field}`).length}
-								<p class="mt-1 text-xs text-red-400">{errorList(`synergy.combo.params.${field}`).join('; ')}</p>
-							{/if}
-						</div>
-					{/each}
+			{#if !combo.heldEffect}
+				<div class="mt-2">
+					{@render EffectFields(combo, 'combo', 'combo', 'Combo effect type', COMBO_EFFECT_TYPES)}
 				</div>
 			{/if}
 		</div>

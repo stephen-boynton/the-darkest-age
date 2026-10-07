@@ -1,5 +1,6 @@
 import type { ScoringWeights } from './ai-profiles.js';
-import type { BattleState, CardDefinition, Combatant, ComboScope, Effect, Status } from './types.js';
+import { hitChance } from './roll.js';
+import type { BattleState, CardDefinition, Combatant, ComboKey, ComboScope, ComboSlot, Effect, Status } from './types.js';
 import { computeValidActions } from './valid-actions.js';
 
 /** A plan's end-of-turn score: `outcome` orders first (2 won, 1 not lost, 0 lost), then the weighted `value`. */
@@ -43,13 +44,14 @@ export function scoreEndOfTurn(root: BattleState, leaf: BattleState, actorIndex:
     statusValue += statusesValue(after);
     if (after.hp - expectedLoss(after, threat) <= 0) alliesLost++;
   });
-  // This seat's own staged slot; an ally's slot it pairs with pays off as the combo's effects instead.
-  const ownSlot = leaf.synergySlots[actorIndex];
+  // This seat's own staged slots; an ally's slot it pairs with pays off as the combo's effects instead.
   const actor = leaf.combatants[actorIndex]!;
-  const stagedSynergy = ownSlot && actor.alive ? slotValue(leaf, actor, ownSlot.cardId, context) : 0;
+  const stagedValue = actor.alive
+    ? leaf.comboSlots.filter(slot => slot.ownerIndex === actorIndex).reduce((sum, slot) => sum + slotValue(leaf, actor, slot, context), 0)
+    : 0;
   const value = weights.enemyHpLost * enemyHpLost + weights.enemiesKilled * enemiesKilled
     + weights.ownHp * ownHp - weights.alliesLost * alliesLost + weights.blockStanding * blockStanding
-    + weights.statusValue * statusValue + weights.stagedSynergy * stagedSynergy
+    + weights.statusValue * statusValue + weights.stagedSynergy * stagedValue
     - weights.unspentEnergy * unspentEnergy(leaf, actorIndex, context);
   return { outcome, value };
 }
@@ -73,29 +75,31 @@ function statusesValue(combatant: Combatant): number {
 }
 
 /**
- * The expected value of the planner's staged synergy slot: its combo effect if an ally is
- * likely to draw a colour-matching synergy card to pair with it, else its fallback when it expires.
+ * The expected value of the planner's staged slot: its card's combo version if an ally is likely to draw a
+ * card sharing its combo key to pair with it, else its normal action when it expires. A slot staged this turn
+ * is stale by the owner's next turn, so only an ally can pair with it.
  */
-function slotValue(state: BattleState, owner: Combatant, cardId: string, context: ScoringContext): number {
-  const card = context.cards.get(cardId);
-  if (!card?.synergy) return 0;
-  const fallback = effectsValue(state, owner, card.synergy.fallback ?? [], context);
-  const combo = effectsValue(state, owner, [card.synergy.effect], context);
+function slotValue(state: BattleState, owner: Combatant, slot: ComboSlot, context: ScoringContext): number {
+  const card = context.cards.get(slot.cardId);
+  if (!card?.combo) return 0;
+  const action = effectsValue(state, owner, card.action, context);
+  const combo = effectsValue(state, owner, [card.combo.effect], context);
   const pairing = Math.min(1, state.combatants.reduce((chance, partner) =>
-    partner === owner || !partner.alive || partner.team !== owner.team ? chance : chance + drawChance(partner, card.colour, context.cards), 0));
-  return pairing * combo + (1 - pairing) * fallback;
+    partner === owner || !partner.alive || partner.team !== owner.team ? chance : chance + drawChance(partner, slot.key, context.cards), 0));
+  return pairing * combo + (1 - pairing) * action;
 }
 
-/** Roughly how likely `partner` is to draw a synergy card of `colour` next turn: its share of the pool times its draw. */
-function drawChance(partner: Combatant, colour: string, cards: ReadonlyMap<string, CardDefinition>): number {
+/** Roughly how likely `partner` is to draw a card with combo key `key` next turn: its share of the pool times its draw. */
+function drawChance(partner: Combatant, key: ComboKey, cards: ReadonlyMap<string, CardDefinition>): number {
   const pool = [...partner.deck, ...partner.discard, ...partner.hand];
   if (pool.length === 0) return 0;
-  const matching = pool.filter(cardId => { const card = cards.get(cardId); return card?.synergy && card.colour === colour; }).length;
+  const matching = pool.filter(cardId => cards.get(cardId)?.combo?.key === key).length;
   return Math.min(1, (partner.handDraw * matching) / pool.length);
 }
 
 /** What effects from `source` are worth, in the scoring's own terms, if they fire at their default targets. */
-function effectsValue(state: BattleState, source: Combatant, effects: readonly Effect[], { weights }: ScoringContext): number {
+function effectsValue(state: BattleState, source: Combatant, effects: readonly Effect[], context: ScoringContext): number {
+  const { weights } = context;
   const enemies = state.combatants.filter(c => c.alive && c.team !== source.team).length;
   let value = 0;
   for (const effect of effects) {
@@ -106,6 +110,13 @@ function effectsValue(state: BattleState, source: Combatant, effects: readonly E
       case 'heal': value += weights.ownHp * effect.amount; break;
       case 'poison': case 'strength': value += weights.statusValue * effect.amount * effect.duration; break;
       case 'frail': value -= weights.statusValue * effect.amount * effect.duration; break;
+      case 'loseHp': value -= weights.ownHp * effect.amount; break;
+      case 'roll': {
+        const chance = hitChance(effect.sides, effect.hitsOn);
+        value += chance * effectsValue(state, source, effect.success, context)
+          + (1 - chance) * effectsValue(state, source, effect.failure ?? [], context);
+        break;
+      }
       case 'draw': case 'disarm': break;
     }
   }
@@ -142,8 +153,8 @@ function expectedTurnDamage(enemy: Combatant, cards: ReadonlyMap<string, CardDef
   for (const cardId of pool) {
     const card = cards.get(cardId);
     if (!card) continue;
-    cost += card.action ? card.actionCost : card.synergyCost;
-    for (const effect of card.action ?? []) {
+    cost += card.actionCost;
+    for (const effect of card.action) {
       if (effect.kind === 'damage' || effect.kind === 'damageAll') damage += Math.max(effect.amount + strength, 0);
     }
   }

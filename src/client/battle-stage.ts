@@ -11,11 +11,11 @@
  * native canvas binding); the data it draws is covered by the view-model tests.
  */
 import Konva from 'konva';
-import type { CardRow } from '../rules/types.js';
+import type { CardRow, ComboKey } from '../rules/types.js';
 import { NO_HAND_INPUT, type AimLine, type BattleStage, type ChromeState, type EndBanner, type HandBlock, type HandInput } from './battle-screen.js';
-import { isDragEligible, type CenterPlaySlot, type DieBadge, type DieGlyph, type ResultDie, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type SynergySlotState, type TurnOrderEntry, type TurnState, type TurnTracker } from './battle-view-model.js';
+import { isDragEligible, type CenterPlaySlot, type DieBadge, type DieGlyph, type ResultDie, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type ComboSlotState, type TurnOrderEntry, type TurnState, type TurnTracker } from './battle-view-model.js';
 import { createCardArtNodes, type CardArtNodes } from './konva-card-art.js';
-import { centerPlaySlotRect, CHROME, END_BANNER, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, synergySlotRect, TRACKER, type Rect } from './stage-layout.js';
+import { centerPlaySlotRect, CHROME, END_BANNER, fitStage, HAND_CARD_WIDTH, handCardRect, LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_ENEMY_SLOTS, panelRect, REGIONS, comboSlotRect, TRACKER, type Rect } from './stage-layout.js';
 
 const FONT = 'sans-serif';
 const TEXT = '#eee';
@@ -31,11 +31,9 @@ const ROW_DISABLED_FILL = '#1c1c24';
 const ROW_HOVER_FILL = '#3c3c50';
 /** How faint a control draws while disabled. */
 const DISABLED_OPACITY = 0.4;
-/** Synergy slot tint per colour; an unknown colour falls back to the plain stroke. */
-const SYNERGY_COLOURS: Record<string, { stroke: string; fill: string }> = {
-	red: { stroke: '#c0392b', fill: 'rgba(192, 57, 43, 0.22)' },
-	blue: { stroke: '#2980b9', fill: 'rgba(41, 128, 185, 0.22)' },
-	green: { stroke: '#27ae60', fill: 'rgba(39, 174, 96, 0.22)' }
+/** Combo slot tint per combo key. */
+const COMBO_TINTS: Record<ComboKey, { stroke: string; fill: string }> = {
+	strike: { stroke: '#c0392b', fill: 'rgba(192, 57, 43, 0.22)' }
 };
 const FLOAT_TONES: Record<FloatEffect['tone'], string> = { damage: '#ff6b6b', effect: '#7ad97a' };
 /** A Chance card's die badge, and the result die its roll shows: green for a hit, red for a miss. */
@@ -117,7 +115,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	const enemyRow = new Konva.Layer();
 	// Listening only for its played cards' hover tooltips; it has no click handlers.
 	const centerPlay = new Konva.Layer();
-	const synergyStrip = new Konva.Layer({ listening: false });
+	const comboStrip = new Konva.Layer({ listening: false });
 	const ownCluster = new Konva.Layer();
 	const tracker = new Konva.Layer();
 	const hand = new Konva.Layer();
@@ -125,7 +123,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	const tooltipLayer = new Konva.Layer({ listening: false });
 	const dragLayer = new Konva.Layer();
 	const bannerLayer = new Konva.Layer({ visible: false });
-	stage.add(backdrop, enemyRow, centerPlay, synergyStrip, ownCluster, tracker, hand, chrome, tooltipLayer, dragLayer, bannerLayer);
+	stage.add(backdrop, enemyRow, centerPlay, comboStrip, ownCluster, tracker, hand, chrome, tooltipLayer, dragLayer, bannerLayer);
 	const cardTooltip = cardTooltipNode();
 	tooltipLayer.add(cardTooltip);
 	// Added first, so a card lifted onto the drag layer draws over it.
@@ -326,10 +324,10 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		centerPlay.batchDraw();
 	}
 
-	function renderSynergyStrip(slots: readonly SynergySlotState[]): void {
-		synergyStrip.destroyChildren();
-		slots.forEach((slot, slotIndex) => synergyStrip.add(synergySlotNode(slot, synergySlotRect(slotIndex, slots.length))));
-		synergyStrip.batchDraw();
+	function renderComboStrip(slots: readonly ComboSlotState[]): void {
+		comboStrip.destroyChildren();
+		slots.forEach((slot, slotIndex) => comboStrip.add(comboSlotNode(slot, comboSlotRect(slotIndex, slots.length))));
+		comboStrip.batchDraw();
 	}
 
 	function renderHand(cards: readonly HandCardState[], block: HandBlock): void {
@@ -434,7 +432,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	}
 
 	function aimTargetPoint(target: DropTarget): Point | null {
-		const rect = target.kind === 'synergy-strip' ? REGIONS.synergyStrip : panelRectOf(target.combatantIndex);
+		const rect = target.kind === 'combo-strip' ? REGIONS.comboStrip : panelRectOf(target.combatantIndex);
 		return rect ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
 	}
 
@@ -449,12 +447,12 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		pointerTargetHandler(pointer ? dropTargetAt(pointer) : null);
 	}
 
-	/** The drawn panel, or the synergy strip, under a stage-space point, if any. */
+	/** The drawn panel, or the combo strip, under a stage-space point, if any. */
 	function dropTargetAt(point: Point): DropTarget | null {
 		for (const combatantIndex of panelGroups.keys()) {
 			if (contains(panelRectOf(combatantIndex)!, point)) return { kind: 'panel', combatantIndex };
 		}
-		return contains(REGIONS.synergyStrip, point) ? { kind: 'synergy-strip' } : null;
+		return contains(REGIONS.comboStrip, point) ? { kind: 'combo-strip' } : null;
 	}
 
 	function renderChrome(state: ChromeState): void {
@@ -511,7 +509,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	// Nothing hovers once the pointer leaves or a finger lifts.
 	stage.on('mouseleave touchend', () => pointerTargetHandler(null));
 
-	return { renderTurn, renderTurnTracker, renderPanels, showFloat, renderCenterPlay, renderSynergyStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn, renderAimLine, onPointerTarget, renderEndBanner, onLeave, onReturnToLobby };
+	return { renderTurn, renderTurnTracker, renderPanels, showFloat, renderCenterPlay, renderComboStrip, renderHand, onClick, onHandInput, renderChrome, renderEventLog, onEndTurn, renderAimLine, onPointerTarget, renderEndBanner, onLeave, onReturnToLobby };
 }
 
 /** A stage-space point, in logical pixels. */
@@ -808,24 +806,17 @@ function centerPlaySlotNode(slot: CenterPlaySlot, rect: Rect, cardArt: CardArtNo
 	return group;
 }
 
-/** A staged slot tinted by its colour, or a dashed placeholder when empty. */
-function synergySlotNode(slot: SynergySlotState, rect: Rect): Konva.Group {
+/** A staged slot tinted by its combo key. */
+function comboSlotNode(slot: ComboSlotState, rect: Rect): Konva.Group {
 	const group = new Konva.Group({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
 	const text = (config: Konva.TextConfig): Konva.Text => new Konva.Text({
 		fontFamily: FONT, fill: TEXT, x: 10, width: rect.width - 20, align: 'center', wrap: 'none', ellipsis: true, ...config
 	});
-	if (slot.kind === 'empty') {
-		group.add(
-			new Konva.Rect({ width: rect.width, height: rect.height, cornerRadius: 6, stroke: STROKE, strokeWidth: 1, dash: [6, 4] }),
-			text({ y: 0, height: rect.height, text: '—', fontSize: 16, fill: MUTED, verticalAlign: 'middle' })
-		);
-		return group;
-	}
-	const tint = SYNERGY_COLOURS[slot.colour] ?? { stroke: STROKE, fill: PANEL_FILL };
+	const tint = COMBO_TINTS[slot.key];
 	group.add(
 		new Konva.Rect({ width: rect.width, height: rect.height, cornerRadius: 6, fill: tint.fill, stroke: tint.stroke, strokeWidth: 3 }),
 		text({ y: 8, text: `${slot.ownerName}: ${slot.cardName}`, fontSize: 15, fontStyle: 'bold' }),
-		text({ y: 30, text: `${slot.colour} · expires turn ${slot.expiryTurn}`, fontSize: 13, fill: MUTED })
+		text({ y: 30, text: `${slot.key} · expires turn ${slot.expiryTurn}`, fontSize: 13, fill: MUTED })
 	);
 	return group;
 }
@@ -858,9 +849,10 @@ function handCardNode(card: HandCardState, draw: HandDraw): Konva.Group {
 		text({ y: 6, text: card.name, fontSize: 13, fontStyle: 'bold', height: 16, ellipsis: true, wrap: 'none' }),
 		draw.cardArt(card.card, art),
 		text({ y: 128, text: card.summary, fontSize: 11, fill: MUTED, height: 40, ellipsis: true, wrap: 'word' }),
-		rowNode(card, 'action', 172, draw),
-		rowNode(card, 'synergy', 198, draw)
+		rowNode(card, 'action', 172, draw)
 	);
+	// Only a card with a combo version has a stage row to show.
+	if (card.card?.combo) group.add(rowNode(card, 'stage', 198, draw));
 	if (card.badge) group.add(dieBadgeNode(card.badge, art));
 	group.on('mouseenter', () => {
 		// After the hover input, which may redraw the hand and hide the tooltip.
@@ -879,7 +871,7 @@ function rowNode(card: HandCardState, row: CardRow, y: number, draw: HandDraw): 
 	const enabled = state.playable && !draw.inputBlocked;
 	const width = HAND_ROW_WIDTH;
 	const group = new Konva.Group({ x: 6, y, width, height: HAND_ROW_HEIGHT, opacity: enabled ? 1 : DISABLED_OPACITY });
-	const label = row === 'action' ? `Play action (${state.cost ?? '?'})` : `Stage synergy (${state.cost ?? '?'})`;
+	const label = row === 'action' ? `Play action (${state.cost ?? '?'})` : `Stage combo (${state.cost ?? '?'})`;
 	group.add(
 		new Konva.Rect({ width, height: HAND_ROW_HEIGHT, cornerRadius: 4, fill: enabled ? ROW_FILL : ROW_DISABLED_FILL, stroke: HOVER_STROKE, strokeWidth: 1 }),
 		new Konva.Text({ width, height: HAND_ROW_HEIGHT, text: label, fontFamily: FONT, fontSize: 11, fill: TEXT, align: 'center', verticalAlign: 'middle', listening: false })

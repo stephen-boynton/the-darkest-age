@@ -33,7 +33,7 @@
 			<th class="px-3 py-2"><button class="hover:text-gray-100 {sort === 'name' ? 'text-gray-100 underline' : ''}" data-testid="sort-name" onclick={() => (sort = 'name')}>Name</button></th>
 			<th class="px-3 py-2">ID</th>
 			<th class="px-3 py-2">Colour</th>
-			<th class="px-3 py-2"><button class="hover:text-gray-100 {sort === 'cost' ? 'text-gray-100 underline' : ''}" data-testid="sort-cost" onclick={() => (sort = 'cost')}>Action / synergy</button></th>
+			<th class="px-3 py-2"><button class="hover:text-gray-100 {sort === 'cost' ? 'text-gray-100 underline' : ''}" data-testid="sort-cost" onclick={() => (sort = 'cost')}>Cost</button></th>
 			<th class="px-3 py-2">Effect</th>
 			<th></th>
 		</tr>
@@ -45,7 +45,7 @@
 				<td class="px-3 py-2 font-medium">{card.name}</td>
 				<td class="px-3 py-2 font-mono text-sm text-gray-400">{card.id}</td>
 				<td class="px-3 py-2">{card.colour}</td>
-				<td class="px-3 py-2 font-mono">{card.actionCost} / {card.synergyCost}</td>
+				<td class="px-3 py-2 font-mono">{card.actionCost}</td>
 				<td class="px-3 py-2 text-sm text-gray-300">
 					{effectSummary(card)}
 					{#if card.exhaust}<span class="ml-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-xs text-amber-300">exhaust</span>{/if}

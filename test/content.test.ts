@@ -14,8 +14,8 @@ const ART_DIR = join(REPO_ROOT, 'src', 'art');
 
 const validContent = (): RawContent => ({
   cards: [
-    { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] },
-    { id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, synergyCost: 1, action: [{ kind: 'defend', amount: 5 }] }
+    { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 6 }] },
+    { id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, action: [{ kind: 'defend', amount: 5 }] }
   ],
   decks: { starter: { name: 'Starter', description: 'Attack and defend.', cards: ['attack', 'defend'] } },
   classes: {
@@ -69,23 +69,24 @@ test('shipped mode seats name classes: coop fields a Warden, a Pyrotechnik and a
   assert.equal(catalog.addedEnemyClass, 'baby_spider');
 });
 
-test('the shipped catalog carries the Sharpshot and Fireball reference Synergy cards', () => {
+test('the shipped catalog carries Sharpshot, Fireball and Opportunity Attack as strike combo cards', () => {
   const catalog = loadContentCatalog();
   const byId = new Map(catalog.cards.map(c => [c.id, c]));
-  assert.deepEqual(byId.get('sharpshot')?.synergy, {
+  const sharpshot = byId.get('sharpshot')!, fireball = byId.get('fireball')!, opportunity = byId.get('distract')!;
+  assert.deepEqual(sharpshot.combo, {
+    key: 'strike',
     conditions: [{ type: 'didNotDefendLastTurn' }],
-    fallback: [{ kind: 'damage', amount: 9 }],
     effect: { kind: 'damageAll', amount: 6 },
     expiresAfterTurn: 1
   });
-  assert.deepEqual(byId.get('fireball')?.synergy, {
-    conditions: [{ type: 'selfHpBelow', threshold: 0.5 }],
-    fallback: [{ kind: 'damage', amount: 10 }],
-    effect: { kind: 'damageAll', amount: 8 },
-    expiresAfterTurn: 1
-  });
-  assert.deepEqual([byId.get('sharpshot')?.colour, byId.get('sharpshot')?.synergyCost, byId.get('sharpshot')?.action], ['red', 1, undefined]);
-  assert.deepEqual([byId.get('fireball')?.colour, byId.get('fireball')?.synergyCost, byId.get('fireball')?.action], ['red', 2, undefined]);
+  assert.deepEqual(sharpshot.action, [{ kind: 'damage', amount: 9 }], 'the old fallback is the normal action');
+  assert.equal(fireball.combo?.key, 'strike');
+  assert.deepEqual(fireball.action, [{ kind: 'damage', amount: 8 }]);
+  assert.equal(opportunity.combo?.key, 'strike');
+  assert.deepEqual(opportunity.combo?.effect, { kind: 'damage', amount: 10 });
+  assert.deepEqual(opportunity.action, [{ kind: 'strength', amount: 5, duration: 2 }]);
+  assert.deepEqual([sharpshot.colour, sharpshot.actionCost, fireball.colour, fireball.actionCost], ['red', 1, 'red', 1]);
+  for (const card of catalog.cards) assert.ok(!('synergy' in card) && !('synergyCost' in card), `${card.id} carries no synergy fields`);
 });
 
 /** A card's action list with every amount dropped: its shape, which retuning within the balance band never changes. */
@@ -176,7 +177,7 @@ test('negative or non-integer costs fail', () => {
   content.cards[0]!.actionCost = -1;
   assert.throws(() => validateContent(content), /cost/i);
   const content2 = validContent();
-  content2.cards[0]!.synergyCost = 1.5;
+  content2.cards[0]!.actionCost = 1.5;
   assert.throws(() => validateContent(content2), /cost/i);
 });
 
@@ -188,7 +189,7 @@ test('missing required card fields fail', () => {
   }
   const noRow = validContent();
   delete noRow.cards[0]!.action;
-  assert.throws(() => validateContent(noRow), /neither action nor synergy/i);
+  assert.throws(() => validateContent(noRow), /no action.*can be played/i);
 });
 
 test('invalid effect definitions fail', () => {
@@ -203,36 +204,55 @@ test('invalid effect definitions fail', () => {
   assert.throws(() => validateContent(negativeAmount), /amount/i);
 });
 
-/** Valid content plus one Synergy card whose synergy block is `synergy` (and any extra card fields). */
-const withSynergyCard = (synergy: Record<string, unknown>, extra: Record<string, unknown> = {}): RawContent => {
+/** Valid content plus one card (fireball) whose combo version is `combo` (and any extra card fields). */
+const withComboCard = (combo: Record<string, unknown>, extra: Record<string, unknown> = {}): RawContent => {
   const content = validContent();
-  content.cards.push({ id: 'fireball', name: 'Fireball', colour: 'red', actionCost: 1, synergyCost: 2, synergy, ...extra } as RawContent['cards'][number]);
+  content.cards.push({ id: 'fireball', name: 'Fireball', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 10 }], combo, ...extra } as RawContent['cards'][number]);
   return content;
 };
 const gated = (conditions: unknown, rest: Record<string, unknown> = {}) =>
-  withSynergyCard({ conditions, effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1, ...rest });
+  withComboCard({ key: 'strike', conditions, effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1, ...rest });
 
-test('a Synergy card keeps its staging conditions, fallback and combo effect', () => {
-  const content = withSynergyCard({
+test('a card with a combo version keeps its action, combo key, staging conditions and combo effect', () => {
+  const content = withComboCard({
+    key: 'strike',
     conditions: [{ type: 'selfHpBelow', threshold: 0.5 }, { type: 'didNotDefendLastTurn' }],
-    fallback: [{ kind: 'damage', amount: 10 }],
     effect: { kind: 'damageAll', amount: 8 },
     expiresAfterTurn: 1
   });
   const card = validateContent(content).cards.find(c => c.id === 'fireball');
-  assert.deepEqual(card?.synergy, {
+  assert.deepEqual(card?.action, [{ kind: 'damage', amount: 10 }]);
+  assert.deepEqual(card?.combo, {
+    key: 'strike',
     conditions: [{ type: 'selfHpBelow', threshold: 0.5 }, { type: 'didNotDefendLastTurn' }],
-    fallback: [{ kind: 'damage', amount: 10 }],
     effect: { kind: 'damageAll', amount: 8 },
     expiresAfterTurn: 1
   });
 });
 
-test('absent or empty conditions and fallback are accepted', () => {
+test('absent or empty conditions are accepted', () => {
   assert.doesNotThrow(() => validateContent(gated([])));
-  assert.doesNotThrow(() => validateContent(withSynergyCard({ fallback: [], effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })));
-  const card = validateContent(withSynergyCard({ effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })).cards.find(c => c.id === 'fireball');
-  assert.deepEqual(card?.synergy, { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 });
+  const card = validateContent(withComboCard({ key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })).cards.find(c => c.id === 'fireball');
+  assert.deepEqual(card?.combo, { key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 });
+});
+
+test('a combo key must come from the closed list', () => {
+  for (const key of [undefined, '', 'red', 'Strike', 3]) {
+    assert.throws(() => validateContent(withComboCard({ key, effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), /fireball.*combo key/i, String(key));
+  }
+});
+
+test('a card without a combo version is an ordinary card, and a combo that is not an object fails', () => {
+  assert.equal(validateContent(validContent()).cards[0]!.combo, undefined);
+  const content = validContent();
+  (content.cards[0] as Record<string, unknown>).combo = 'strike';
+  assert.throws(() => validateContent(content), /attack.*combo/i);
+});
+
+test('a stray synergyCost is ignored and never carried onto the card', () => {
+  const content = validContent();
+  (content.cards[0] as Record<string, unknown>).synergyCost = 1;
+  assert.ok(!('synergyCost' in validateContent(content).cards[0]!));
 });
 
 test('malformed staging conditions fail with an error naming the card', () => {
@@ -255,15 +275,15 @@ test('malformed staging conditions fail with an error naming the card', () => {
   assert.doesNotThrow(() => validateContent(gated([{ type: 'selfHpBelow', threshold: 1 }])));
 });
 
-test('a malformed fallback fails with an error naming the card', () => {
-  for (const fallback of [{ kind: 'damage', amount: 10 }, [{ kind: 'explode', amount: 1 }], [{ kind: 'damage' }], [{ kind: 'poison', amount: 2 }]]) {
-    assert.throws(() => validateContent(withSynergyCard({ fallback, effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), /fireball/i, JSON.stringify(fallback));
+test('a malformed action on a combo card fails with an error naming the card', () => {
+  for (const action of [{ kind: 'damage', amount: 10 }, [{ kind: 'explode', amount: 1 }], [{ kind: 'damage' }], [{ kind: 'poison', amount: 2 }]]) {
+    assert.throws(() => validateContent(withComboCard({ key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }, { action })), /fireball/i, JSON.stringify(action));
   }
 });
 
 test('a malformed damageAll effect fails with an error naming the card', () => {
   for (const effect of [{ kind: 'damageAll' }, { kind: 'damageAll', amount: 0 }, { kind: 'damageAll', amount: -3 }, { kind: 'damageAll', amount: 2.5 }]) {
-    assert.throws(() => validateContent(withSynergyCard({ effect, expiresAfterTurn: 1 })), /fireball/i, JSON.stringify(effect));
+    assert.throws(() => validateContent(withComboCard({ key: 'strike', effect, expiresAfterTurn: 1 })), /fireball/i, JSON.stringify(effect));
   }
   const action = validContent();
   action.cards[0]!.action = [{ kind: 'damageAll', amount: 0 }];
@@ -284,16 +304,16 @@ test('HP loss with an amount that is not an integer of at least 1, or with a dur
   }
 });
 
-test('HP loss in a synergy combo effect or fallback fails, pointing at the action list', () => {
-  assert.throws(() => validateContent(withSynergyCard({ effect: { kind: 'loseHp', amount: 2 }, expiresAfterTurn: 1 })), /fireball.*loseHp.*only.*action/i);
-  assert.throws(() => validateContent(withSynergyCard({ fallback: [{ kind: 'loseHp', amount: 2 }], effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), /fireball.*loseHp.*only.*action/i);
+test('HP loss in a combo effect fails, pointing at the action list, while the card\u2019s own action may carry it', () => {
+  assert.throws(() => validateContent(withComboCard({ key: 'strike', effect: { kind: 'loseHp', amount: 2 }, expiresAfterTurn: 1 })), /fireball.*loseHp.*only.*action/i);
+  assert.doesNotThrow(() => validateContent(withComboCard({ key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }, { action: [{ kind: 'loseHp', amount: 2 }] })));
 });
 
-test('disarm with a duration of at least 1 is valid in an action, a combo effect and a fallback', () => {
+test('disarm with a duration of at least 1 is valid in an action and a combo effect', () => {
   const content = validContent();
   content.cards[0]!.action = [{ kind: 'disarm', duration: 1 }];
   assert.deepEqual(validateContent(content).cards[0]!.action, [{ kind: 'disarm', duration: 1 }]);
-  validateContent(withSynergyCard({ fallback: [{ kind: 'disarm', duration: 2 }], effect: { kind: 'disarm', duration: 1 }, expiresAfterTurn: 1 }));
+  validateContent(withComboCard({ key: 'strike', effect: { kind: 'disarm', duration: 1 }, expiresAfterTurn: 1 }, { action: [{ kind: 'disarm', duration: 2 }] }));
 });
 
 test('disarm with an amount, or a duration that is not an integer of at least 1, fails naming the card', () => {
@@ -335,9 +355,9 @@ test('an action may carry one Roll among unconditional effects, with an optional
   }
 });
 
-test('a Roll in a synergy combo effect or fallback fails, pointing at the action list', () => {
-  assert.throws(() => validateContent(withSynergyCard({ effect: roll(), expiresAfterTurn: 1 })), /fireball.*roll.*only.*action/i);
-  assert.throws(() => validateContent(withSynergyCard({ fallback: [roll()], effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 })), /fireball.*roll.*only.*action/i);
+test('a Roll in a combo effect fails, pointing at the action list, while the card\u2019s own action may roll', () => {
+  assert.throws(() => validateContent(withComboCard({ key: 'strike', effect: roll(), expiresAfterTurn: 1 })), /fireball.*roll.*only.*action/i);
+  assert.doesNotThrow(() => validateContent(withComboCard({ key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }, { action: [roll()] })));
 });
 
 test('a card with more than one Roll, or a nested Roll, fails naming the card', () => {
@@ -371,9 +391,9 @@ test('a Roll’s branch effects are validated like any other effect', () => {
   assert.throws(() => validateContent(withAction([roll({ success: [{ kind: 'poison', amount: 2 }] })])), /attack.*duration/i);
 });
 
-test('a card with both action and synergy fails with an error naming the card', () => {
-  const both = withSynergyCard({ effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }, { action: [{ kind: 'damage', amount: 6 }] });
-  assert.throws(() => validateContent(both), /fireball.*both action and synergy/i);
+test('a card still carrying the retired synergy block fails, pointing at combo', () => {
+  const content = withComboCard({ key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }, { synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } });
+  assert.throws(() => validateContent(content), /fireball.*synergy.*combo/i);
 });
 
 test('every shipped deck carries player-facing metadata', () => {
@@ -637,7 +657,7 @@ test('a mode seat or the added-enemy default naming an unknown AI profile fails'
 
 test('rules structures carry the multi-combatant contract', () => {
   const state: BattleState = {
-    phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: [null, null], initiative: [{ combatantIndex: 0, roll: 12, bonus: 1, total: 13 }],
+    phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, comboSlots: [], initiative: [{ combatantIndex: 0, roll: 12, bonus: 1, total: 13 }],
     combatants: [{ id: 'a', name: 'A', team: 0, controller: 'human', classId: 'test', handDraw: 4, initiativeBonus: 0, alive: true, hp: 20, maxHp: 20, energy: 3, maxEnergy: 3, block: 0, deck: [], hand: [], discard: [], exhaust: [], statuses: {}, defended: false, defendedLastTurn: false, expiringBlock: 0 }]
   };
   assert.equal(typeof state.rngState, 'number');
@@ -654,8 +674,8 @@ test('rules structures carry the multi-combatant contract', () => {
       case 'BlockGained': return `block ${event.targetId}`;
       case 'CardsDrawn': return event.combatantIndex >= 0 ? 'draw' : 'redacted';
       case 'HandDiscarded': return `discard ${event.cardIds.length}`;
-      case 'SynergyExpired': return event.cardId;
-      case 'SynergyFizzled': return event.cardId;
+      case 'ComboExpired': return event.cardId;
+      case 'ComboFizzled': return event.cardId;
       case 'ComboFired': return event.cardId;
       case 'DieRolled': return `d${event.sides} ${event.value}`;
       case 'TraitTriggered': return `${event.kind} ${event.amount}`;

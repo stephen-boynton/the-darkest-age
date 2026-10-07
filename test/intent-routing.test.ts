@@ -111,7 +111,7 @@ function lastUpdate(socket: FakeSocket): Extract<ServerMsg, { t: 'update' }> {
 /** A battle session with populated hands, injected through the test-only factory seam. */
 function sessionWithHands(hands: string[][], decks: string[][] = [], activeIndex = 0): BattleSession {
   const cardDef = (id: string, extra: Partial<CardDefinition> = {}): CardDefinition =>
-    ({ id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...extra }) as CardDefinition;
+    ({ id, name: id, colour: 'red', actionCost: 1, ...extra }) as CardDefinition;
   const cards: CardDefinition[] = [
     cardDef('attack', { action: [{ kind: 'damage', amount: 3 }] }),
     cardDef('scout', { action: [{ kind: 'draw', amount: 2 }] })
@@ -124,7 +124,7 @@ function sessionWithHands(hands: string[][], decks: string[][] = [], activeIndex
   // Seat order every round, so the tests can script whose turn it is.
   const state = pinSeatOrder({
     phase: 'MAIN', turnNumber: 1, activeIndex, rngState: 7, winnerTeam: null,
-    synergySlots: [null, null], combatants: [combatant(0, 0), combatant(1, 1)]
+    comboSlots: [], combatants: [combatant(0, 0), combatant(1, 1)]
   });
   return new BattleSession(state, new Map(cards.map(c => [c.id, c])));
 }
@@ -389,7 +389,7 @@ test('a double turn re-arms the timer: the same seat acting last in one round an
   });
   const state: BattleState = {
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
-    synergySlots: [null, null], combatants: [combatant(0, 0), combatant(1, 100)], initiative: combatantOrder(0, 1)
+    comboSlots: [], combatants: [combatant(0, 0), combatant(1, 100)], initiative: combatantOrder(0, 1)
   };
   const clock = new FakeClock();
   const runtime = runtimeWith(clock, () => new BattleSession(structuredClone(state), new Map()));

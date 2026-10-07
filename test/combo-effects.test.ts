@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { resolve } from '../src/rules/index.js';
-import type { BattleEvent, BattleState, CardDefinition, Combatant, SynergySlot } from '../src/rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, Combatant, ComboSlot } from '../src/rules/types.js';
 import { combatantOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 
 const cards = new Map([
-  card('ember', { synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
-  card('spark', { synergy: { fallback: [{ kind: 'damage', amount: 9 }], effect: { kind: 'damage', amount: 3 }, expiresAfterTurn: 1 } }),
-  card('blast', { synergy: { effect: { kind: 'damageAll', amount: 6 }, expiresAfterTurn: 1 } }),
-  card('mend', { synergy: { effect: { kind: 'heal', amount: 4 }, expiresAfterTurn: 1 } }),
+  card('ember', { combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
+  card('spark', { action: [{ kind: 'damage', amount: 9 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 3 }, expiresAfterTurn: 1 } }),
+  card('blast', { combo: { key: 'strike',  effect: { kind: 'damageAll', amount: 6 }, expiresAfterTurn: 1 } }),
+  card('mend', { combo: { key: 'strike',  effect: { kind: 'heal', amount: 4 }, expiresAfterTurn: 1 } }),
   card('sweep', { action: [{ kind: 'damageAll', amount: 5 }] })
 ]);
 
@@ -25,33 +25,33 @@ const combatant = (id: string, team: number, overrides: Partial<Combatant> = {})
  * a (0) holds a red slot with `held`; b (1, active) pairs with `pairing`; c (2), d (3) and e (4) are
  * enemies. `overrides` adjusts combatants by index.
  */
-const pairing = (held: Partial<SynergySlot> & { cardId: string }, pairingCard: string, overrides: Record<number, Partial<Combatant>> = {}): BattleState => {
+const pairing = (held: Partial<ComboSlot> & { cardId: string }, pairingCard: string, overrides: Record<number, Partial<Combatant>> = {}): BattleState => {
   const combatants = ['a', 'b', 'c', 'd', 'e'].map((id, i) => combatant(id, i < 2 ? 0 : 1, overrides[i]));
   combatants[1]!.hand = [pairingCard];
   return {
     phase: 'MAIN', turnNumber: 1, activeIndex: 1, rngState: 7, winnerTeam: null, combatants, initiative: combatantOrder(0, 1, 2, 3, 4),
-    synergySlots: [{ ownerIndex: 0, colour: 'red', stagedTurn: 1, ...held }, null, null, null, null]
+    comboSlots: [{ ownerIndex: 0, key: 'strike', stagedTurn: 1, ...held }]
   };
 };
 
 const play = (s: BattleState, targetIndex?: number) =>
-  resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', ...(targetIndex === undefined ? {} : { targetIndex }) }, cards);
+  resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage', ...(targetIndex === undefined ? {} : { targetIndex }) }, cards);
 
 const damage = (events: BattleEvent[]) => events.filter(e => e.type === 'DamageDealt').map(e => [e.sourceIndex, e.targetIndex, e.amount, e.blocked]);
 
 test('pairing fires both combo effects: the held card from its owner at the held target, then the pairing card from the actor at the intent target', () => {
   const result = play(pairing({ cardId: 'ember', targetIndex: 4 }, 'spark'), 3);
   assert.deepEqual(result.events, [
-    { type: 'CardPlayed', combatantIndex: 1, cardId: 'spark', row: 'synergy', destination: 'exhaust' },
+    { type: 'CardPlayed', combatantIndex: 1, cardId: 'spark', row: 'stage', destination: 'exhaust' },
     { type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'spark' },
     { type: 'DamageDealt', sourceIndex: 0, targetIndex: 4, amount: 8, blocked: 0, cause: 'damage' },
     { type: 'DamageDealt', sourceIndex: 1, targetIndex: 3, amount: 3, blocked: 0, cause: 'damage' }
   ]);
-  assert.deepEqual(result.state.synergySlots, [null, null, null, null, null], 'both slots clear');
+  assert.deepEqual(result.state.comboSlots, [], 'both slots clear');
   assert.deepEqual(result.state.combatants[1]!.exhaust, ['spark']);
 });
 
-test('pairing never fires either card’s fallback', () => {
+test('pairing plays neither card’s action', () => {
   const result = play(pairing({ cardId: 'spark', targetIndex: 2 }, 'ember'), 2);
   assert.deepEqual(damage(result.events), [[0, 2, 3, 0], [1, 2, 8, 0]]);
 });
@@ -90,7 +90,7 @@ test('damageAll hits every living enemy through block, adding the source’s str
 
 test('damageAll works as an action effect too', () => {
   const s = pairing({ cardId: 'ember' }, 'sweep');
-  s.synergySlots = [null, null, null, null, null];
+  s.comboSlots = [];
   const result = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, cards);
   assert.deepEqual(damage(result.events), [[1, 2, 5, 0], [1, 3, 5, 0], [1, 4, 5, 0]]);
 });

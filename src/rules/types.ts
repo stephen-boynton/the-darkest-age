@@ -7,7 +7,11 @@ export type { Trait, TraitKind } from './traits.js';
 
 export type Mode = 'pve' | 'coop' | 'pvp';
 export type Phase = 'TURN_START' | 'MAIN' | 'TURN_END' | 'BATTLE_OVER';
-export type CardRow = 'action' | 'synergy';
+/** How a card is used: played for its action, or staged (pairing with a key-matching slot when one is pairable). */
+export type CardRow = 'action' | 'stage';
+/** Every combo key: a closed list, so a card's key is always one the rules know (ADR 0014). Two cards match when they share one. */
+export const COMBO_KEYS = ['strike'] as const;
+export type ComboKey = typeof COMBO_KEYS[number];
 export type ComboScope = 'team' | 'any';
 export type Controller = 'human' | 'ai';
 
@@ -16,13 +20,14 @@ export interface CardDefinition {
   name: string;
   colour: string;
   actionCost: number;
-  synergyCost: number;
   /** When true, playing the card sends it to the exhaust pile instead of discard. */
   exhaust?: boolean;
   /** Authored tags; derived tags such as `damage` come from the effects and are never authored (tags.ts). */
   tags?: CardTag[];
-  action?: Effect[];
-  synergy?: SynergyDefinition;
+  /** The card's normal play; also what fires when a staged slot expires unpaired. */
+  action: Effect[];
+  /** The amplified form of this card, which lets it stage and pair with a card sharing its combo key. */
+  combo?: ComboDefinition;
   /** Authored art family/tier (see src/content/art.ts, ADR 0002); absent falls back to the card back. */
   art_family?: string;
   art_tier?: number;
@@ -57,12 +62,11 @@ export type StagingCondition =
   | { type: 'selfHpBelow'; threshold: number }
   /** Holds when the combatant did not apply a defend effect during their previous own turn. */
   | { type: 'didNotDefendLastTurn' };
-export interface SynergyDefinition {
-  /** Staging conditions; absent or empty means none. */
+export interface ComboDefinition {
+  key: ComboKey;
+  /** Staging conditions, gating staging and pairing but never a normal play; absent or empty means none. */
   conditions?: StagingCondition[];
-  /** The card's non-synergy powers: fire from the owner when the slot expires unpaired; absent means none. */
-  fallback?: Effect[];
-  /** The combo effect: fires when an ally pairs with this card. */
+  /** The combo version: fires in place of the card's action when the card pairs. */
   effect: Effect;
   expiresAfterTurn: number;
 }
@@ -93,8 +97,8 @@ export interface Combatant {
 }
 /** A status held by a combatant; what each kind does lives in the status behaviour table (statuses.ts). */
 export interface Status { amount: number; duration: number; }
-export interface SynergySlot {
-  cardId: string; ownerIndex: number; colour: string; stagedTurn: number;
+export interface ComboSlot {
+  cardId: string; ownerIndex: number; key: ComboKey; stagedTurn: number;
   /** The living enemy, or living ally other than the owner, targeted when staging; absent when none was named. */
   targetIndex?: number;
 }
@@ -102,7 +106,10 @@ export interface SynergySlot {
 export interface InitiativeEntry { combatantIndex: number; roll: number; bonus: number; total: number }
 export interface BattleState {
   phase: Phase; turnNumber: number; activeIndex: number; rngState: number;
-  combatants: Combatant[]; synergySlots: Array<SynergySlot | null>; winnerTeam: number | null;
+  combatants: Combatant[];
+  /** Staged slots, at most one per owner and combo key, ordered by owner index. */
+  comboSlots: ComboSlot[];
+  winnerTeam: number | null;
   /** This round's turn order, highest first: every combatant alive when the round's initiative was rolled. */
   initiative: InitiativeEntry[];
 }
@@ -127,7 +134,8 @@ export interface RulesConfig {
 export function defaultComboScope(config: RulesConfig | undefined): ComboScope {
   return config?.comboScope ?? 'team';
 }
-export interface ValidAction { cardIndex: number; availableRows: CardRow[]; unavailableReasons: Partial<Record<CardRow, RejectReason>>; targetIndices: number[]; }
+/** `targetIndices` lists, per row, the valid targets of playing the card that way: empty when the row takes none or is unavailable. */
+export interface ValidAction { cardIndex: number; availableRows: CardRow[]; unavailableReasons: Partial<Record<CardRow, RejectReason>>; targetIndices: Record<CardRow, number[]>; }
 
 export type DamageCause = 'damage' | 'poison' | 'hpLoss';
 
@@ -142,9 +150,9 @@ export type BattleEvent =
   | { type: 'CardsDrawn'; combatantIndex: number; cardIds: string[] | null; count: number }
   /** A combatant's unplayed hand going to discard at its turn end. Public: the discard pile is. */
   | { type: 'HandDiscarded'; combatantIndex: number; cardIds: string[] }
-  | { type: 'SynergyExpired'; ownerIndex: number; cardId: string }
-  | { type: 'SynergyFizzled'; ownerIndex: number; cardId: string }
-  /** A pairing: the held slot's owner and card, and the ally and card that paired with it. */
+  | { type: 'ComboExpired'; ownerIndex: number; cardId: string }
+  | { type: 'ComboFizzled'; ownerIndex: number; cardId: string }
+  /** A pairing: the held slot's owner and card, and the combatant (an ally, or the owner again for a self-combo) and card that paired with it. */
   | { type: 'ComboFired'; ownerIndex: number; cardId: string; pairedIndex: number; pairedCardId: string }
   /** A Roll: the face `value` rolled on a die of `sides` against the Hit number, and whether it hit. Public. */
   | { type: 'DieRolled'; combatantIndex: number; cardId: string; sides: number; hitsOn: number; value: number; success: boolean }

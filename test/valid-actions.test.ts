@@ -5,13 +5,13 @@ import type { BattleState, CardDefinition, Combatant } from '../src/rules/types.
 import { withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 
 const cards = new Map([
   card('attack', { action: [{ kind: 'damage', amount: 6 }] }),
-  card('twin', { action: [{ kind: 'damage', amount: 4 }], synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
-  card('focus', { synergy: { effect: { kind: 'heal', amount: 5 }, expiresAfterTurn: 1 } }),
+  card('twin', { action: [{ kind: 'damage', amount: 4 }], combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
+  card('focus', { action: [{ kind: 'heal', amount: 1 }], combo: { key: 'strike',  effect: { kind: 'heal', amount: 5 }, expiresAfterTurn: 1 } }),
   card('costly', { action: [{ kind: 'damage', amount: 9 }], actionCost: 5 })
 ]);
 
@@ -22,7 +22,7 @@ const combatant = (id: string, team: number, overrides: Partial<Combatant> = {})
 
 const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
   phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
-  synergySlots: combatants.map(() => null), combatants, ...overrides
+  comboSlots: [], combatants, ...overrides
 });
 
 const base = () => state([
@@ -36,30 +36,26 @@ test('getValidActions reports available rows and per-row reasons', () => {
   const session = new BattleSession(base(), cards);
   const actions = session.getValidActions(0);
   assert.equal(actions.length, 3);
-  // twin: both rows defined; energy 1 covers actionCost 1 and synergyCost 1, so both are available
-  assert.deepEqual(actions[0]!.availableRows.sort(), ['action', 'synergy']);
+  // twin: has a combo version; energy 1 covers its actionCost 1 on both rows, so both are available
+  assert.deepEqual(actions[0]!.availableRows, ['action', 'stage']);
   assert.deepEqual(actions[0]!.unavailableReasons, {});
-  assert.deepEqual(actions[0]!.targetIndices, [2]); // living enemies only
-  // focus: only synergy defined
-  assert.deepEqual(actions[1]!.availableRows, ['synergy']);
-  assert.deepEqual(actions[1]!.unavailableReasons, { action: 'row_unavailable' });
-  assert.deepEqual(actions[1]!.targetIndices, []);
-  // costly: actionCost 5 > energy 1
+  assert.deepEqual(actions[0]!.targetIndices, { action: [2], stage: [2] }); // living enemies only
+  // focus: an ordinary card with a combo version; its action aims at nothing and its combo effect heals
+  assert.deepEqual(actions[1]!.availableRows, ['action', 'stage']);
+  assert.deepEqual(actions[1]!.unavailableReasons, {});
+  assert.deepEqual(actions[1]!.targetIndices, { action: [], stage: [] });
+  // costly: actionCost 5 > energy 1, and no combo version to stage
   assert.deepEqual(actions[2]!.availableRows, []);
-  assert.deepEqual(actions[2]!.unavailableReasons, { action: 'insufficient_resource', synergy: 'row_unavailable' });
-  assert.deepEqual(actions[2]!.targetIndices, []);
+  assert.deepEqual(actions[2]!.unavailableReasons, { action: 'insufficient_resource', stage: 'row_unavailable' });
+  assert.deepEqual(actions[2]!.targetIndices, { action: [], stage: [] });
 });
 
-test('getValidActions gives synergy insufficiency its own reason', () => {
-  const s = state([combatant('a', 0, { hand: ['twin'], energy: 1 }), combatant('b', 1)]);
-  const def: [string, CardDefinition] = card('twin', {
-    action: [{ kind: 'damage', amount: 4 }], actionCost: 1, synergyCost: 2,
-    synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 }
-  });
-  const session = new BattleSession(s, new Map([def]));
+test('getValidActions gives an unaffordable combo card insufficiency on both rows', () => {
+  const s = state([combatant('a', 0, { hand: ['twin'], energy: 0 }), combatant('b', 1)]);
+  const session = new BattleSession(s, cards);
   const [action] = session.getValidActions(0);
-  assert.deepEqual(action!.availableRows, ['action']);
-  assert.deepEqual(action!.unavailableReasons, { synergy: 'insufficient_resource' });
+  assert.deepEqual(action!.availableRows, []);
+  assert.deepEqual(action!.unavailableReasons, { action: 'insufficient_resource', stage: 'insufficient_resource' });
 });
 
 test('non-human, dead, inactive, and non-MAIN combatants get no actions', () => {
@@ -101,7 +97,7 @@ test('every rejection reason fires for its governing condition', () => {
   assert.equal(s2.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: -1, row: 'action' }).rejection, 'invalid_card_index');
 
   // row_unavailable
-  assert.equal(s2.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' }).rejection, 'row_unavailable');
+  assert.equal(s2.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 2, row: 'stage' }).rejection, 'row_unavailable');
 
   // insufficient_resource
   assert.equal(s2.submitIntent(0, { kind: 'PLAY_CARD', cardIndex: 2, row: 'action', targetIndex: 2 }).rejection, 'insufficient_resource');
@@ -119,7 +115,7 @@ test('invalid intents never mutate state or append to the intent log', () => {
   for (const intent of [
     { kind: 'PLAY_CARD', cardIndex: 9, row: 'action' },
     { kind: 'PLAY_CARD', cardIndex: 2, row: 'action', targetIndex: 2 },
-    { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' },
+    { kind: 'PLAY_CARD', cardIndex: 2, row: 'stage' },
     { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 }
   ] as const) {
     const result = session.submitIntent(0, intent);

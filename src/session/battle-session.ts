@@ -3,7 +3,7 @@ import { createBattleFromSpecs } from '../rules/battle.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
 import { defaultComboScope } from '../rules/types.js';
 import { computeValidActions } from '../rules/valid-actions.js';
-import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, InitiativeEntry, Intent, Mode, Phase, RejectReason, RulesConfig, SynergySlot, ValidAction } from '../rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, CombatantSpec, InitiativeEntry, Intent, Mode, Phase, RejectReason, RulesConfig, ComboSlot, ValidAction } from '../rules/types.js';
 import type { RecordedIntent } from './replay.js';
 import { combatantSpecFor, type CanonicalClass } from '../content/classes.js';
 import { MODE_OPENINGS, type ModeSeat } from '../content/modes.js';
@@ -23,10 +23,10 @@ export interface PublicCombatantView {
   traitSpent?: boolean;
 }
 /** The viewer's own combatant: identical to public plus the hand card ids. */
-export interface OwnCombatantView extends PublicCombatantView { hand: string[] }/** Allow-list battle view: public combat state + synergy info; never deck order, seed, or rng state. */
+export interface OwnCombatantView extends PublicCombatantView { hand: string[] }/** Allow-list battle view: public combat state + combo slots; never deck order, seed, or rng state. */
 export interface BattleView {
   phase: Phase; turnNumber: number; activeIndex: number; winnerTeam: number | null;
-  synergySlots: Array<SynergySlot | null>;
+  comboSlots: ComboSlot[];
   /** This round's initiative order, highest first. Public: identical for every viewer. */
   initiative: InitiativeEntry[];
   combatants: Array<OwnCombatantView | PublicCombatantView>;
@@ -159,7 +159,7 @@ export class BattleSession {
   }
   /**
    * Per-seat allow-list view of the battle state (SPEC hidden-information table):
-   * public combat state and synergy slots for everyone, the viewer's own hand
+   * public combat state and combo slots for everyone, the viewer's own hand
    * card ids, other hands as handCount only, deck counts instead of deck order,
    * and never the seed or rngState. Spectator is viewerIndex -1.
    */
@@ -170,7 +170,7 @@ export class BattleSession {
       turnNumber: state.turnNumber,
       activeIndex: state.activeIndex,
       winnerTeam: state.winnerTeam,
-      synergySlots: structuredClone(state.synergySlots),
+      comboSlots: structuredClone(state.comboSlots),
       initiative: structuredClone(state.initiative),
       combatants: state.combatants.map((combatant, index): OwnCombatantView | PublicCombatantView => {
         const own = index === viewerIndex;
@@ -209,8 +209,8 @@ export class BattleSession {
     if (intent.targetIndex !== undefined) {
       const target = Number.isInteger(intent.targetIndex) ? state.combatants[intent.targetIndex] : undefined;
       if (!target || !target.alive) return 'invalid_target';
-      // An ally is a valid target only for a card that aims at an ally.
-      const validTargets = computeValidActions(state, this.cards, defaultComboScope(this.config), index)[intent.cardIndex]!.targetIndices;
+      // An ally is a valid target only for a play that aims at an ally.
+      const validTargets = computeValidActions(state, this.cards, defaultComboScope(this.config), index)[intent.cardIndex]!.targetIndices[intent.row];
       if (target.team === actor.team && !validTargets.includes(intent.targetIndex)) return 'invalid_target';
     }
     return undefined;

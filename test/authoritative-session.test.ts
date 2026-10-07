@@ -10,7 +10,7 @@ import type { BattleState, CardDefinition } from '../src/rules/types.js';
 import { withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
   card('scout', { action: [{ kind: 'draw', amount: 2 }] }),
@@ -24,7 +24,7 @@ const combatant = (id: string, team: number, overrides: Partial<BattleState['com
 });
 
 const state = (overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
-  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, synergySlots: [null, null],
+  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, comboSlots: [],
   combatants: [combatant('a', 0), combatant('b', 1)], ...overrides
 });
 
@@ -55,11 +55,11 @@ test('view exposes deck counts, never deck order or rng state', () => {
   }
 });
 
-test('view carries public combat state and synergy slots for every seat', () => {
-  const slot = { cardId: 'ember', ownerIndex: 1, colour: 'red', stagedTurn: 1 };
+test('view carries public combat state and combo slots for every seat', () => {
+  const slot = { cardId: 'ember', ownerIndex: 1, key: 'strike' as const, stagedTurn: 1 };
   const s = state({
     activeIndex: 1,
-    synergySlots: [null, slot],
+    comboSlots: [slot],
     combatants: [
       combatant('a', 0, { hp: 12, block: 3, statuses: { burn: { amount: 2, duration: 1 } } }),
       combatant('b', 1, { defended: true, defendedLastTurn: true, exhaust: ['shield'] })
@@ -71,7 +71,7 @@ test('view carries public combat state and synergy slots for every seat', () => 
   assert.equal(view.turnNumber, 1);
   assert.equal(view.activeIndex, 1);
   assert.equal(view.winnerTeam, null);
-  assert.deepEqual(view.synergySlots, [null, slot]);
+  assert.deepEqual(view.comboSlots, [slot]);
   const a = view.combatants[0]!;
   assert.deepEqual(a.statuses, { burn: { amount: 2, duration: 1 } });
   assert.equal(a.hp, 12);
@@ -88,10 +88,10 @@ test('the view is a detached copy: mutating it cannot touch session state', () =
   const view = session.viewForSeat(0);
   const own = view.combatants[0] as { hp: number; hand?: string[]; statuses: Record<string, unknown> };
   own.hp = -999; own.statuses.burn = { amount: 99, duration: 99 };
-  view.synergySlots[0] = { cardId: 'x', ownerIndex: 0, colour: 'red', stagedTurn: 1 };
+  view.comboSlots.push({ cardId: 'x', ownerIndex: 0, key: 'strike', stagedTurn: 1 });
   assert.equal(session.state.combatants[0]!.hp, 20);
   assert.equal(session.viewForSeat(0).combatants[0]!.statuses.burn, undefined);
-  assert.equal(session.viewForSeat(0).synergySlots[0], null);
+  assert.deepEqual(session.viewForSeat(0).comboSlots, []);
 });
 
 test('view reflects the viewer\'s own hand only, never other hands, even for the active AI seat', () => {

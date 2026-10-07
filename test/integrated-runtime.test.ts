@@ -24,6 +24,7 @@ import {
   redactEventsForViewer,
 } from "../src/session/index.js";
 import { createBattleFromSpecs } from "../src/rules/index.js";
+import type { CardRow } from "../src/rules/types.js";
 import type { BattleCatalog } from "../src/session/index.js";
 import {
   combatantSpecFor,
@@ -51,7 +52,6 @@ const focus: CardDefinition = {
   name: "Focus",
   colour: "red",
   actionCost: 1,
-  synergyCost: 1,
   action: [{ kind: "draw", amount: 3 }],
 };
 const cards = new Map<string, CardDefinition>(
@@ -325,8 +325,8 @@ function nextIntent(update: Update): Intent {
   const actions = (
     update.validActions as Array<{
       cardIndex: number;
-      availableRows: string[];
-      targetIndices: number[];
+      availableRows: CardRow[];
+      targetIndices: Record<CardRow, number[]>;
     }>
   ).filter((action) => action.availableRows.length > 0);
   const action = actions[0];
@@ -334,9 +334,9 @@ function nextIntent(update: Update): Intent {
   return {
     kind: "PLAY_CARD",
     cardIndex: action.cardIndex,
-    row: action.availableRows[0] as "action" | "synergy",
-    ...(action.targetIndices.length > 0
-      ? { targetIndex: action.targetIndices[0] }
+    row: action.availableRows[0]!,
+    ...(action.targetIndices[action.availableRows[0]!].length > 0
+      ? { targetIndex: action.targetIndices[action.availableRows[0]!][0] }
       : {}),
   };
 }

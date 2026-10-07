@@ -35,7 +35,7 @@ export function createBattleFromSpecs(specs: readonly CombatantSpec[], seed: num
   for (const combatant of combatants) applyBattleStartTrait(combatant);
   const state: BattleState = {
     phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState,
-    combatants, synergySlots: combatants.map(() => null), winnerTeam: null, initiative: []
+    combatants, comboSlots: [], winnerTeam: null, initiative: []
   };
   state.activeIndex = applyOpening(state, config.initiativeDie, config.opening)[0]!.combatantIndex;
   // There is no separate opening hand: round 1's first entry opens in MAIN, so it is dealt its turn-1

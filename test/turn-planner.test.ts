@@ -14,7 +14,7 @@ import { withSeatOrder } from './initiative-fixture.js';
 // Scenario tests drive the policy seam only: they assert the intent chosen, never search internals or weights.
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 
 const cards = new Map([
@@ -25,8 +25,8 @@ const cards = new Map([
   card('scout', { colour: 'blue', action: [{ kind: 'draw', amount: 2 }] }),
   card('mend', { colour: 'green', action: [{ kind: 'heal', amount: 4 }] }),
   card('guard', { colour: 'blue', action: [{ kind: 'defendOther', amount: 5 }] }),
-  card('ember', { synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
-  card('spark', { synergy: { fallback: [{ kind: 'damage', amount: 2 }], effect: { kind: 'damage', amount: 3 }, expiresAfterTurn: 1 } }),
+  card('ember', { action: [{ kind: 'damage', amount: 2 }], combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
+  card('spark', { action: [{ kind: 'damage', amount: 2 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 3 }, expiresAfterTurn: 1 } }),
   card('heavy', { actionCost: 2, action: [{ kind: 'damage', amount: 12 }] }),
   card('disarm', { colour: 'blue', action: [{ kind: 'disarm', duration: 1 }] })
 ]);
@@ -41,7 +41,7 @@ const hero = (id: string, overrides: Partial<Combatant> = {}) => combatant(id, 0
 /** The planner is always the last combatant and active. */
 const battle = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
   phase: 'MAIN', turnNumber: 1, activeIndex: combatants.length - 1, rngState: 7, winnerTeam: null,
-  synergySlots: combatants.map(() => null), combatants, ...overrides
+  comboSlots: [], combatants, ...overrides
 });
 
 test('the planner takes a lethal play over a bigger non-lethal one', () => {
@@ -99,7 +99,7 @@ function randomState(seed: number): BattleState {
   const combatants = [...heroes, ...allies, actor];
   const s = battle(combatants, { turnNumber: 1 + roll(5), rngState: roll(1000) });
   for (let i = 0; i < combatants.length - 1; i++) {
-    if (roll(4) === 0) s.synergySlots[i] = { cardId: roll(2) ? 'ember' : 'spark', ownerIndex: i, colour: 'red', stagedTurn: s.turnNumber };
+    if (roll(4) === 0) s.comboSlots.push({ cardId: roll(2) ? 'ember' : 'spark', ownerIndex: i, key: 'strike', stagedTurn: s.turnNumber });
   }
   return s;
 }
@@ -211,18 +211,30 @@ const striker = (id: string, overrides: Partial<Combatant> = {}) =>
 
 test('the planner closes a pairable combo when that scores best', () => {
   const s = battle([hero('a'), combatant('m', 1), planner({ hand: ['attack', 'ember'], energy: 1 })]);
-  s.synergySlots[1] = { cardId: 'ember', ownerIndex: 1, colour: 'red', stagedTurn: 1 };
-  assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'synergy', targetIndex: 0 });
+  s.comboSlots.push({ cardId: 'ember', ownerIndex: 1, key: 'strike', stagedTurn: 1 });
+  assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'stage', targetIndex: 0 });
 });
 
-test('the planner declines to stage a synergy card when staging is worse than the alternatives', () => {
+test('the planner declines to stage a combo card when staging is worse than the alternatives', () => {
   const s = battle([hero('a'), planner({ hand: ['spark', 'attack'], energy: 1 })]);
   assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 0 });
 });
 
-test('the planner stages a synergy card for its ally to close when it has nothing better to do', () => {
+test('the planner stages a combo card for its ally to close when it has nothing better to do', () => {
   const s = battle([hero('a'), combatant('m', 1, { deck: ['ember', 'ember'] }), planner({ hand: ['ember'], energy: 1 })]);
-  assert.deepEqual(playTurn(s)[0], { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 0 });
+  assert.deepEqual(playTurn(s)[0], { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage', targetIndex: 0 });
+});
+
+test('the planner plans a self-combo: staging two key-matching cards in one turn beats playing them apart', () => {
+  const s = battle([hero('a'), planner({ hand: ['ember', 'ember'], energy: 2 })]);
+  const first = chooseEnemyIntent(s, cards);
+  assert.deepEqual(first, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage', targetIndex: 0 });
+  const session = new BattleSession(s, cards);
+  session.submitIntent(1, first);
+  const second = chooseEnemyIntent(session.state, cards);
+  assert.deepEqual(second, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage', targetIndex: 0 }, 'the second card pairs with the first');
+  const { events } = session.submitIntent(1, second);
+  assert.ok(events.some(e => e.type === 'ComboFired' && e.ownerIndex === 1 && e.pairedIndex === 1));
 });
 
 test('the planner poisons rather than ending its turn with the energy unspent', () => {

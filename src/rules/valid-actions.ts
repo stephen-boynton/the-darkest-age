@@ -1,9 +1,9 @@
-import { aimOf, playGate, synergyEffects } from './resolve.js';
+import { aimOf, playGate, stageEffects } from './resolve.js';
 import type { BattleState, CardDefinition, CardRow, ComboScope, RejectReason, ValidAction } from './types.js';
 
 /**
  * Pure per-card action availability for `combatantIndex`: per-row availability, rejection reasons,
- * and valid target indices: living enemies for a card with a single-enemy effect, else living allies
+ * and per-row valid target indices: living enemies for a row with a single-enemy effect, else living allies
  * other than the actor for one with a single-ally effect. Shared by the human-facing getValidActions
  * gate, intent validation and the AI policy, so every validation path answers from one code path. No
  * turn/controller gating happens here.
@@ -19,8 +19,8 @@ export function computeValidActions(state: BattleState, cards: ReadonlyMap<strin
     const card = cards.get(cardId);
     const availableRows: CardRow[] = [];
     const unavailableReasons: Partial<Record<CardRow, RejectReason>> = {};
-    const targetIndices: number[] = [];
-    for (const row of ['action', 'synergy'] as const) {
+    const targetIndices: Record<CardRow, number[]> = { action: [], stage: [] };
+    for (const row of ['action', 'stage'] as const) {
       const rejection = playGate(state, actor, card, row, comboScope);
       if (rejection) {
         unavailableReasons[row] = rejection;
@@ -28,11 +28,9 @@ export function computeValidActions(state: BattleState, cards: ReadonlyMap<strin
         const playCard = card as CardDefinition;
         availableRows.push(row);
         // A card that aims at both enemies and an ally aims at enemies; its ally effect lands on the first other ally.
-        const aim = aimOf(row === 'action' ? playCard.action! : synergyEffects(playCard));
-        if (targetIndices.length === 0) {
-          if (aim === 'enemy') targetIndices.push(...enemyIndices);
-          else if (aim === 'ally') targetIndices.push(...otherAllyIndices);
-        }
+        const aim = aimOf(row === 'action' ? playCard.action : stageEffects(playCard));
+        if (aim === 'enemy') targetIndices[row] = [...enemyIndices];
+        else if (aim === 'ally') targetIndices[row] = [...otherAllyIndices];
       }
     }
     return { cardIndex, availableRows, unavailableReasons, targetIndices };

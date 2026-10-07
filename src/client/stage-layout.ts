@@ -44,7 +44,7 @@ export const REGIONS = {
 	header: { x: 0, y: 0, width: LOGICAL_WIDTH, height: 44 },
 	enemyRow: { x: 0, y: 48, width: LOGICAL_WIDTH, height: 150 },
 	centerPlay: { x: 0, y: 206, width: LOGICAL_WIDTH, height: 214 },
-	synergyStrip: { x: 0, y: 428, width: LOGICAL_WIDTH, height: 70 },
+	comboStrip: { x: 0, y: 428, width: LOGICAL_WIDTH, height: 70 },
 	ownCluster: { x: 0, y: 506, width: LOGICAL_WIDTH, height: 150 },
 	hand: { x: 0, y: 664, width: LOGICAL_WIDTH, height: 236 }
 } as const satisfies Record<string, Rect>;
@@ -64,11 +64,11 @@ export const CHROME = {
 
 /**
  * The turn tracker's column down the left edge, in space no region uses: from
- * just under the header to just above the synergy strip, and left of both the
+ * just under the header to just above the combo strip, and left of both the
  * widest enemy row (4 panels, from x 164) and the widest center play row
  * (8 slots, from x 116). It holds a caption and up to 8 rows.
  */
-export const TRACKER = { x: 16, y: REGIONS.enemyRow.y + 8, width: 84, height: REGIONS.synergyStrip.y - 8 - (REGIONS.enemyRow.y + 8) } as const satisfies Rect;
+export const TRACKER = { x: 16, y: REGIONS.enemyRow.y + 8, width: 84, height: REGIONS.comboStrip.y - 8 - (REGIONS.enemyRow.y + 8) } as const satisfies Rect;
 
 /** The end banner's panel, centered over the board, and its Return to lobby button. */
 export const END_BANNER = {
@@ -131,11 +131,11 @@ export function centerPlaySlotRect(slotIndex: number, slotCount: number): Rect {
 	return slotRowRect(REGIONS.centerPlay, CENTER_PLAY_ROW, slotIndex, slotCount);
 }
 
-const SYNERGY_ROW: SlotRow = { maxWidth: 260, gap: 16, margin: 24 };
+const COMBO_ROW: SlotRow = { maxWidth: 260, gap: 16, margin: 24 };
 
-/** Where one synergy slot sits, in slot order. */
-export function synergySlotRect(slotIndex: number, slotCount: number): Rect {
-	return slotRowRect(REGIONS.synergyStrip, SYNERGY_ROW, slotIndex, slotCount);
+/** Where one combo slot sits, in slot order. */
+export function comboSlotRect(slotIndex: number, slotCount: number): Rect {
+	return slotRowRect(REGIONS.comboStrip, COMBO_ROW, slotIndex, slotCount);
 }
 
 export const HAND_CARD_WIDTH = 150;

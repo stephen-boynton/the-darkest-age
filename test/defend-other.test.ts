@@ -9,12 +9,12 @@ import type { BattleState, CardDefinition, Combatant } from '../src/rules/types.
 import { withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
   card('guard', { action: [{ kind: 'defendOther', amount: 5 }] }),
   card('riposte', { action: [{ kind: 'damage', amount: 3 }, { kind: 'defendOther', amount: 5 }] }),
-  card('vow', { synergy: { fallback: [{ kind: 'defendOther', amount: 6 }], effect: { kind: 'defendOther', amount: 9 }, expiresAfterTurn: 0 } })
+  card('vow', { action: [{ kind: 'defendOther', amount: 6 }], combo: { key: 'strike', effect: { kind: 'defendOther', amount: 9 }, expiresAfterTurn: 0 } })
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
@@ -24,7 +24,7 @@ const combatant = (id: string, team: number, overrides: Partial<Combatant> = {})
 
 const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
   phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
-  synergySlots: combatants.map(() => null), combatants, ...overrides
+  comboSlots: [], combatants, ...overrides
 });
 
 /** Caster a, dead ally b, allies c and d, enemy e. */
@@ -68,12 +68,12 @@ test('defendOther with no other living ally does nothing but still plays', () =>
 });
 
 test('a defendOther card targets living allies other than the actor', () => {
-  assert.deepEqual(computeValidActions(party(['guard']), cards, 'team', 0)[0]!.targetIndices, [2, 3]);
+  assert.deepEqual(computeValidActions(party(['guard']), cards, 'team', 0)[0]!.targetIndices.action, [2, 3]);
 });
 
 test('a card with a damage and a defendOther effect targets enemies; its block lands on the first other ally', () => {
   const s = party(['riposte']);
-  assert.deepEqual(computeValidActions(s, cards, 'team', 0)[0]!.targetIndices, [4]);
+  assert.deepEqual(computeValidActions(s, cards, 'team', 0)[0]!.targetIndices.action, [4]);
   const after = playAction(s, 4).state;
   assert.deepEqual(blocks(after), [0, 0, 5, 0, 0]);
   assert.equal(after.combatants[4]!.hp, 17);
@@ -95,26 +95,26 @@ test('the AI aims a defendOther card at its first other living ally', () => {
   assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 2 });
 });
 
-test('a staged defendOther synergy card keeps its ally target for its fallback', () => {
-  const staged = resolve(party(['vow']), { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 3 }, cards).state;
-  assert.equal(staged.synergySlots[0]!.targetIndex, 3);
-  // Staged on turn 1 with expiresAfterTurn 0: the slot expires, and its fallback fires, as turn 2 begins.
+test('a staged defendOther card keeps its ally target for its action when it expires unpaired', () => {
+  const staged = resolve(party(['vow']), { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage', targetIndex: 3 }, cards).state;
+  assert.equal(staged.comboSlots[0]!.targetIndex, 3);
+  // Staged on turn 1 with expiresAfterTurn 0: the slot expires, and its action plays, as turn 2 begins.
   let s = staged;
   while (s.turnNumber < 2) s = resolve(s, s.phase === 'MAIN' ? { kind: 'END_TURN' } : null, cards).state;
-  assert.equal(s.synergySlots[0], null);
+  assert.deepEqual(s.comboSlots, []);
   assert.equal(s.combatants[3]!.block, 6);
   assert.equal(s.combatants[2]!.block, 0);
 });
 
 test('a combo\'s defendOther effect lands on the pairing play\'s chosen ally', () => {
   const s = party(['vow']);
-  s.synergySlots[2] = { cardId: 'vow', ownerIndex: 2, colour: 'red', stagedTurn: 1, targetIndex: 0 };
-  const after = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 3 }, cards).state;
+  s.comboSlots = [{ cardId: 'vow', ownerIndex: 2, key: 'strike', stagedTurn: 1, targetIndex: 0 }];
+  const after = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage', targetIndex: 3 }, cards).state;
   // The held card fires from c at a; the pairing card fires from a at d.
   assert.deepEqual(blocks(after), [9, 0, 0, 9, 0]);
 });
 
 test('the content catalog accepts a defendOther effect', () => {
-  const catalog = createContentCatalog({ ...fixtureContent, cards: [...fixtureContent.cards, { id: 'guard', name: 'Guard', colour: 'blue', actionCost: 1, synergyCost: 1, action: [{ kind: 'defendOther', amount: 5 }] }] });
+  const catalog = createContentCatalog({ ...fixtureContent, cards: [...fixtureContent.cards, { id: 'guard', name: 'Guard', colour: 'blue', actionCost: 1, action: [{ kind: 'defendOther', amount: 5 }] }] });
   assert.deepEqual(catalog.cards.find(c => c.id === 'guard')?.action, [{ kind: 'defendOther', amount: 5 }]);
 });

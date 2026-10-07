@@ -31,19 +31,18 @@ function conditionText(condition: CanonicalCondition): string {
 }
 
 export function cardStatLines(card: CanonicalCard): CardStatLines {
-	const header = [card.colour, `action ${card.actionCost}`, `synergy ${card.synergyCost}`, ...(card.exhaust ? ['exhaust'] : [])].join(' · ');
-	const lines = (card.action ?? []).map(effectText);
-	if (card.synergy) {
-		const { effect, expiresAfterTurn, conditions, fallback } = card.synergy;
-		lines.push(`combo: ${effectText(effect)} · expires after turn ${expiresAfterTurn}`);
+	const header = [card.colour, `cost ${card.actionCost}`, ...(card.exhaust ? ['exhaust'] : [])].join(' · ');
+	const lines = card.action.map(effectText);
+	if (card.combo) {
+		const { key, effect, expiresAfterTurn, conditions } = card.combo;
+		lines.push(`combo (${key}): ${effectText(effect)} · expires after turn ${expiresAfterTurn}`);
 		if (conditions?.length) lines.push(`needs: ${conditions.map(conditionText).join(', ')}`);
-		if (fallback?.length) lines.push(`fallback: ${fallback.map(effectText).join(', ')}`);
 	}
 	return { header, lines };
 }
 
-/** One-line effect text for tables: the action effects, else the combo effect. */
+/** One-line effect text for tables: the action effects, then the combo effect when the card has one. */
 export function effectSummary(card: CanonicalCard): string {
-	if (card.action?.length) return card.action.map(effectText).join(', ');
-	return card.synergy ? `syn: ${effectText(card.synergy.effect)}` : '';
+	const action = card.action.map(effectText).join(', ');
+	return card.combo ? `${action}${action ? ' · ' : ''}combo: ${effectText(card.combo.effect)}` : action;
 }

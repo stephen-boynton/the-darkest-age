@@ -17,7 +17,7 @@ export interface ScoringWeights {
   blockStanding: number;
   /** Per point of statuses' expected remaining value: poison left to tick on enemies, strength and frail on allies. */
   statusValue: number;
-  /** Discount on the planner's own staged synergy slot's expected value (combo if an ally may pair, else fallback). */
+  /** Discount on the planner's own staged combo slots' expected value (the combo version if an ally may pair, else the normal action). */
   stagedSynergy: number;
   /** Penalty per energy left unspent while an affordable play remained. */
   unspentEnergy: number;
@@ -25,7 +25,7 @@ export interface ScoringWeights {
 
 /**
  * An AI profile: how an AI seat plays. `passOrder` is the fixed pass order: close a pairable combo, stage a
- * synergy card, play the first affordable action card at its first valid target, end turn. `turnPlan` is
+ * combo-capable card, play the first affordable card at its first valid target, end turn. `turnPlan` is
  * the turn planner: it plans the rest of its turn and plays the first step of the best-scoring plan.
  */
 export type AiProfile = { search: 'passOrder' } | TurnPlanProfile;

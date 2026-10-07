@@ -1,7 +1,7 @@
 /**
  * Battle screen presentation (ticket 06). The full-window canvas surface is
  * composed from server-provided authoritative views only: a turn header,
- * enemy and ally panels, the center play area, the synergy strip, the hand,
+ * enemy and ally panels, the center play area, the combo strip, the hand,
  * the chrome (end-turn control, event log, battle-over note), and the aim
  * line while targeting or dragging, all drawn on the injected `BattleStage`
  * (Konva in the browser).
@@ -20,7 +20,7 @@ import type { BattleView } from '../session/battle-session.js';
 import type { CardDefinition, CardRow, Intent, ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import type { CanonicalClass } from '../content/classes.js';
-import { applyPlayedEventToPanels, applyPlayedEventToTurnOrder, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeTurnTracker, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, sameDropTarget, selectCardToPlay, setHoveredCard, setSelectedCard, snapAimTarget, startCardDrag, validDropTargets, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type SynergySlotState, type TargetingState, type TargetingTransition, type TurnOrderView, type TurnState, type TurnTracker } from './battle-view-model.js';
+import { applyPlayedEventToPanels, applyPlayedEventToTurnOrder, chooseTarget, computeBattleViewModel, computeCenterPlaySlots, computeHandCards, computeTurnState, computeTurnTracker, computeVisualEffects, NO_HAND_INTERACTION, NO_LAST_PLAYED_CARDS, NO_LAST_ROLLS, NOT_TARGETING, recordLastPlayedCard, recordLastRoll, resolveCardDrop, sameDropTarget, selectCardToPlay, setHoveredCard, setSelectedCard, snapAimTarget, startCardDrag, validDropTargets, type BattleViewModel, type CenterPlaySlot, type CombatantPanel, type DropTarget, type FloatEffect, type HandCardState, type HandInteraction, type HandRowState, type ComboSlotState, type TargetingState, type TargetingTransition, type TurnOrderView, type TurnState, type TurnTracker } from './battle-view-model.js';
 
 /**
  * The canvas side of the screen: draws view-model data and reports clicks.
@@ -37,8 +37,8 @@ export interface BattleStage {
 	 * its own, or with the panel at the next `renderPanels`.
 	 */
 	showFloat(float: FloatEffect): void;
-	/** Redraws the synergy strip from scratch, one slot per entry. */
-	renderSynergyStrip(slots: readonly SynergySlotState[]): void;
+	/** Redraws the combo strip from scratch, one slot per entry. */
+	renderComboStrip(slots: readonly ComboSlotState[]): void;
 	/** Redraws the center play area from scratch, one slot per entry. */
 	renderCenterPlay(slots: readonly CenterPlaySlot[]): void;
 	/**
@@ -63,7 +63,7 @@ export interface BattleStage {
 	renderAimLine(aim: AimLine | null): void;
 	/**
 	 * Sets the one handler for pointer movement over the stage, dragging or
-	 * not: the combatant panel or synergy strip under the pointer, or null.
+	 * not: the combatant panel or combo strip under the pointer, or null.
 	 */
 	onPointerTarget(handler: (target: DropTarget | null) => void): void;
 	/** Draws the end banner over the whole board, or removes it for null. */
@@ -111,7 +111,7 @@ export interface HandInput {
 	/** A drag-eligible card was lifted. */
 	dragStart(cardIndex: number): void;
 	/**
-	 * A dragged card was dropped on a combatant panel or the synergy strip,
+	 * A dragged card was dropped on a combatant panel or the combo strip,
 	 * or anywhere else for null. Returns whether the drop played the card; if
 	 * not, the stage returns the card to its hand slot.
 	 */
@@ -261,7 +261,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		stage.renderTurn(model.turn);
 		stage.renderTurnTracker(model.turnTracker);
 		stage.renderCenterPlay(model.centerPlay);
-		stage.renderSynergyStrip(model.synergySlots);
+		stage.renderComboStrip(model.comboSlots);
 		stage.renderPanels(model.panels);
 		refreshControls();
 		renderAim();
@@ -433,7 +433,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		stage.renderTurnTracker(NO_TURN_TRACKER);
 		stage.renderPanels([]);
 		stage.renderCenterPlay([]);
-		stage.renderSynergyStrip([]);
+		stage.renderComboStrip([]);
 		stage.renderEventLog([]);
 		applyLock();
 		renderAim();

@@ -13,9 +13,9 @@ test('the turn tracker sits on the stage', () => {
 	assert.ok(TRACKER.x + TRACKER.width <= LOGICAL_WIDTH && TRACKER.y + TRACKER.height <= LOGICAL_HEIGHT);
 });
 
-test('the turn tracker runs between the header and the synergy strip, clear of the event log', () => {
+test('the turn tracker runs between the header and the combo strip, clear of the event log', () => {
 	assert.equal(overlaps(TRACKER, REGIONS.header), false);
-	assert.equal(overlaps(TRACKER, REGIONS.synergyStrip), false);
+	assert.equal(overlaps(TRACKER, REGIONS.comboStrip), false);
 	assert.equal(overlaps(TRACKER, CHROME.eventLog), false);
 });
 
@@ -34,7 +34,7 @@ test('the turn tracker holds eight rows of about 44px under its caption', () => 
 
 test('no existing region moved for the turn tracker', () => {
 	assert.deepEqual(REGIONS.header, { x: 0, y: 0, width: 1600, height: 44 });
-	assert.deepEqual(REGIONS.synergyStrip, { x: 0, y: 428, width: 1600, height: 70 });
+	assert.deepEqual(REGIONS.comboStrip, { x: 0, y: 428, width: 1600, height: 70 });
 	assert.deepEqual(CHROME.eventLog, { x: 16, y: 506, width: 240, height: 378 });
 	assert.equal(panelRect({ kind: 'enemy-row', slot: 0 }, 4).x, 164);
 	assert.equal(centerPlaySlotRect(0, 8).x, 116);

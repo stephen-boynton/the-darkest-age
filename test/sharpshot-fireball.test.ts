@@ -23,12 +23,12 @@ test('Sharpshot paired with Fireball damages every living enemy with both combo 
       combatant('imp', 1),
       combatant('ghost', 1, { alive: false, hp: 0 })
     ],
-    synergySlots: [{ cardId: 'sharpshot', ownerIndex: 0, colour: 'red', stagedTurn: 1, targetIndex: 2 }, null, null, null, null],
+    comboSlots: [{ cardId: 'sharpshot', ownerIndex: 0, key: 'strike', stagedTurn: 1, targetIndex: 2 }],
     initiative: combatantOrder(0, 1, 2, 3)
   };
-  const result = resolve(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy', targetIndex: 3 }, cards);
+  const result = resolve(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage', targetIndex: 3 }, cards);
   assert.deepEqual(result.events, [
-    { type: 'CardPlayed', combatantIndex: 1, cardId: 'fireball', row: 'synergy', destination: 'exhaust' },
+    { type: 'CardPlayed', combatantIndex: 1, cardId: 'fireball', row: 'stage', destination: 'exhaust' },
     { type: 'ComboFired', ownerIndex: 0, cardId: 'sharpshot', pairedIndex: 1, pairedCardId: 'fireball' },
     { type: 'DamageDealt', sourceIndex: 0, targetIndex: 2, amount: 4, blocked: 2, cause: 'damage' },
     { type: 'DamageDealt', sourceIndex: 0, targetIndex: 3, amount: 6, blocked: 0, cause: 'damage' },
@@ -36,5 +36,5 @@ test('Sharpshot paired with Fireball damages every living enemy with both combo 
     { type: 'DamageDealt', sourceIndex: 1, targetIndex: 3, amount: 8, blocked: 0, cause: 'damage' }
   ]);
   assert.deepEqual(result.state.combatants.map(c => c.hp), [40, 15, 28, 26, 0]);
-  assert.equal(result.state.combatants[1]!.energy, 1, 'Fireball costs 2 to stage');
+  assert.equal(result.state.combatants[1]!.energy, 2, 'Fireball costs its actionCost to stage');
 });

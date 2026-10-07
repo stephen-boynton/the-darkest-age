@@ -5,13 +5,13 @@ import type { BattleEvent, BattleState, CardDefinition, Combatant } from '../src
 import { withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
   card('backlash', { action: [{ kind: 'loseHp', amount: 4 }] }),
   card('blood_price', { action: [{ kind: 'loseHp', amount: 4 }, { kind: 'draw', amount: 1 }] }),
   card('finisher', { action: [{ kind: 'damage', amount: 6 }, { kind: 'loseHp', amount: 99 }, { kind: 'draw', amount: 1 }] }),
-  card('ember', { colour: 'red', synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
+  card('ember', { colour: 'red', combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
@@ -20,7 +20,7 @@ const combatant = (id: string, team: number, overrides: Partial<Combatant> = {})
 });
 
 const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
-  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, synergySlots: combatants.map(() => null), combatants, ...overrides
+  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, comboSlots: [], combatants, ...overrides
 });
 
 /** Plays `cardId` from the active combatant's hand in the action row. */
@@ -57,13 +57,13 @@ test('HP loss never aims a card', () => {
 test('player dead: a card that kills its own player stops its remaining effects and ends the turn, while their team fights on', () => {
   const player = combatant('a', 0, { hand: ['blood_price', 'ember'], hp: 3 });
   const s = state([player, combatant('b', 1), combatant('c', 0)], {
-    synergySlots: [{ cardId: 'ember', ownerIndex: 0, colour: 'red', stagedTurn: 1 }, null, null]
+    comboSlots: [{ cardId: 'ember', ownerIndex: 0, key: 'strike', stagedTurn: 1 }]
   });
   const { state: after, events } = play(s, 'blood_price');
-  assert.deepEqual(events.map(e => e.type), ['CardPlayed', 'DamageDealt', 'ActorDied', 'SynergyFizzled']);
+  assert.deepEqual(events.map(e => e.type), ['CardPlayed', 'DamageDealt', 'ActorDied', 'ComboFizzled']);
   assert.equal(after.combatants[0]!.alive, false);
   assert.equal(after.combatants[0]!.hp, 0);
-  assert.equal(after.synergySlots[0], null, 'the dead player’s staged slot fizzles');
+  assert.deepEqual(after.comboSlots, [], 'the dead player’s staged slot fizzles');
   assert.equal(after.phase, 'TURN_END');
   assert.equal(after.winnerTeam, null);
 

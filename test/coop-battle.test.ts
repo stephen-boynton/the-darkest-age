@@ -9,11 +9,11 @@ import { pinSeatOrder } from './initiative-fixture.js';
 const catalog = fixtureCatalog;
 const cards = new Map<string, CardDefinition>(catalog.cards.map(c => [c.id, c]));
 
-test('shipped content defines the Ember and Mend synergy cards and the coop_skirmish deck', () => {
+test('fixture content defines the Ember and Mend combo cards and the coop_skirmish deck', () => {
   const ember = catalog.cards.find(c => c.id === 'ember');
   const mend = catalog.cards.find(c => c.id === 'mend');
-  assert.deepEqual(ember?.synergy, { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 });
-  assert.deepEqual(mend?.synergy, { effect: { kind: 'heal', amount: 5 }, expiresAfterTurn: 1 });
+  assert.deepEqual(ember?.combo, { key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 });
+  assert.deepEqual(mend?.combo, { key: 'strike', effect: { kind: 'heal', amount: 5 }, expiresAfterTurn: 1 });
   assert.deepEqual(catalog.decks.get('coop_skirmish')?.cards, ['attack', 'attack', 'defend', 'mend', 'ember', 'ember', 'fire_strike']);
   assert.ok(catalog.modeSpecs.coop.every(seat => catalog.decks.has(catalog.classes.get(seat.classId)!.defaultDeck)));
 });
@@ -72,18 +72,18 @@ function runCoopBattle(): { state: BattleState; events: BattleEvent[] } {
   const events: BattleEvent[] = [];
   let state = initial;
   // Turn 1, warden: stage Ember for an Ember combo.
-  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, events);
+  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage' }, events);
   state = step(state, { kind: 'END_TURN' }, events);
   // Turn 1, pyre: pair Ember (combo damage from the held slot's owner), stage Mend, shield the team.
-  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, events);
-  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, events); // mend
+  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage' }, events);
+  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage' }, events); // mend
   state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, events); // ward
   state = step(state, { kind: 'END_TURN' }, events);
   // Wight (ai) attacks the first ally: the team shield absorbs part of the blow.
   state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action' }, events);
   state = step(state, { kind: 'END_TURN' }, events);
   // Turn 2, warden: pair Mend with pyre's staged slot for the combo heal on pyre.
-  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, events);
+  state = step(state, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage' }, events);
   return { state, events };
 }
 
@@ -91,12 +91,12 @@ test('a seeded coop battle demonstrates Ember and Mend combos plus team shieldin
   const { state, events } = runCoopBattle();
 
   // Ember combo: both cards contribute, each sourced from its own owner (warden, then the pairing
-  // pyre) and hitting their first living enemy for the Ember synergy damage, and both slots clear.
+  // pyre) and hitting their first living enemy for the Ember combo damage, and both slots clear.
   assert.deepEqual(events.filter(e => e.type === 'ComboFired'), [
     { type: 'ComboFired', ownerIndex: 0, cardId: 'ember', pairedIndex: 1, pairedCardId: 'ember' },
     { type: 'ComboFired', ownerIndex: 1, cardId: 'mend', pairedIndex: 0, pairedCardId: 'mend' }
   ]);
-  assert.ok(events.some(e => e.type === 'CardPlayed' && e.cardId === 'ember' && e.row === 'synergy' && e.destination === 'exhaust'));
+  assert.ok(events.some(e => e.type === 'CardPlayed' && e.cardId === 'ember' && e.row === 'stage' && e.destination === 'exhaust'));
   assert.ok(events.some(e => e.type === 'DamageDealt' && e.sourceIndex === 0 && e.targetIndex === 2 && e.amount === 8 && e.blocked === 0));
   assert.ok(events.some(e => e.type === 'DamageDealt' && e.sourceIndex === 1 && e.targetIndex === 2 && e.amount === 8 && e.blocked === 0));
 
@@ -114,7 +114,7 @@ test('a seeded coop battle demonstrates Ember and Mend combos plus team shieldin
 
   // Final state: both combos resolved cleanly, no dead slots, correct hp/block, turn advanced. Pyre
   // keeps its own team shield until its next turn start.
-  assert.deepEqual(state.synergySlots, [null, null, null]);
+  assert.deepEqual(state.comboSlots, []);
   assert.deepEqual(state.combatants.map(c => [c.hp, c.block]), [[35, 0], [35, 4], [74, 0]]);
   assert.equal(state.turnNumber, 2);
   assert.equal(state.phase, 'MAIN');

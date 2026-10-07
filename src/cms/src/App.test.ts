@@ -12,7 +12,7 @@ vi.mock('./lib/art', async (importOriginal) => ({
 }));
 
 const CARDS_RESPONSE = {
-	cards: [{ id: 'holy_wrath', name: 'Holy Wrath', colour: 'red', actionCost: 1, synergyCost: 1, exhaust: false }],
+	cards: [{ id: 'holy_wrath', name: 'Holy Wrath', colour: 'red', actionCost: 1, exhaust: false, action: [{ kind: 'damage', amount: 5 }] }],
 	hash: 'abc123',
 };
 
@@ -328,7 +328,7 @@ describe('cards tab table (CMS convenience ticket 06)', () => {
 		render(App);
 		const row = (await screen.findByTestId('delete-card-holy_wrath')).closest('tr')!;
 		await fireEvent.pointerEnter(row);
-		expect(screen.getByTestId('card-hover').textContent).toContain('red · action 1 · synergy 1');
+		expect(screen.getByTestId('card-hover').textContent).toContain('red · cost 1');
 	});
 
 	it('clicking a row opens the editor and Delete does not', async () => {

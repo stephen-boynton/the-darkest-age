@@ -16,7 +16,6 @@ const bracing: CanonicalCard = {
 	name: 'Bracing Strike',
 	colour: 'blue',
 	actionCost: 2,
-	synergyCost: 1,
 	action: [{ kind: 'defend', amount: 3 }, { kind: 'damage', amount: 5 }, { kind: 'draw', amount: 1 }],
 }
 
@@ -52,7 +51,7 @@ describe('CardForm Action effect list', () => {
 		renderForm({ ...bracing, action: [{ kind: 'damage', amount: 5 }] })
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove effect 1' }))
 		await tick()
-		expect(screen.getByTestId('action-effects-error').textContent).toBe('An Action card needs at least one effect')
+		expect(screen.getByTestId('action-effects-error').textContent).toBe('A card needs at least one effect')
 	})
 
 	it('offers Draw as an effect type', () => {
@@ -62,21 +61,47 @@ describe('CardForm Action effect list', () => {
 		expect(screen.getByLabelText('amount')).toHaveProperty('value', '1')
 	})
 
-	it('shows a held multi-effect fallback with its error, and discarding it restores the fallback field', async () => {
+	it('shows a held combo effect with its error, and discarding it restores the combo effect field', async () => {
+		const held = { kind: 'warp', amount: 2 } as unknown as CanonicalCard['action'][number]
 		const { draft } = renderForm({
 			id: 'twin_ember',
 			name: 'Twin Ember',
 			colour: 'red',
 			actionCost: 1,
-			synergyCost: 1,
-			synergy: { fallback: [{ kind: 'damage', amount: 3 }, { kind: 'draw', amount: 1 }], effect: { kind: 'damageAll', amount: 4 }, expiresAfterTurn: 1 },
+			action: [{ kind: 'damage', amount: 3 }],
+			combo: { key: 'strike', effect: held, expiresAfterTurn: 1 },
 		})
-		expect(within(screen.getByTestId('held-fallback')).getByText(/2 effects/)).toBeTruthy()
-		expect(screen.queryByLabelText('Fallback effect type')).toBeNull()
-		await fireEvent.click(screen.getByRole('button', { name: 'Discard loaded fallback' }))
-		expect(screen.queryByTestId('held-fallback')).toBeNull()
-		expect(screen.getByLabelText('Fallback effect type')).toBeTruthy()
+		expect(within(screen.getByTestId('held-combo')).getByText(/warp/)).toBeTruthy()
+		expect(screen.queryByLabelText('Combo effect type')).toBeNull()
+		expect(validateDraft(draft).map((e) => e.field)).toContain('combo.effect')
+		await fireEvent.click(screen.getByRole('button', { name: 'Discard loaded combo effect' }))
+		expect(screen.queryByTestId('held-combo')).toBeNull()
+		expect(screen.getByLabelText('Combo effect type')).toBeTruthy()
 		expect(validateDraft(draft)).toEqual([])
+	})
+
+	it('shows the combo section only while the card has a combo version, with a key from the closed list', async () => {
+		const { draft } = renderForm(bracing)
+		expect(screen.queryByTestId('combo-section')).toBeNull()
+		await fireEvent.click(screen.getByLabelText(/Combo version/))
+		await tick()
+		expect(screen.getByTestId('combo-section')).toBeTruthy()
+		expect([...(screen.getByLabelText('Combo key') as HTMLSelectElement).options].map((o) => o.value)).toEqual(['strike'])
+		expect(draftToCanonicalCard(draft).card.combo).toEqual({ key: 'strike', effect: { kind: 'damage', amount: 1 }, expiresAfterTurn: 1 })
+		await fireEvent.click(screen.getByLabelText(/Combo version/))
+		await tick()
+		expect(draftToCanonicalCard(draft).card).not.toHaveProperty('combo')
+	})
+
+	it('edits the combo version: effect, expiry and a staging condition', async () => {
+		const { draft } = renderForm({ ...bracing, combo: { key: 'strike', effect: { kind: 'damageAll', amount: 4 }, expiresAfterTurn: 2 } })
+		expect((screen.getByLabelText('Combo effect type') as HTMLSelectElement).value).toBe('attack_all')
+		expect((screen.getByLabelText('Expires after turn') as HTMLInputElement).value).toBe('2')
+		await fireEvent.click(screen.getByRole('button', { name: '+ Add condition' }))
+		await tick()
+		expect(draftToCanonicalCard(draft).card.combo).toEqual({
+			key: 'strike', conditions: [{ type: 'selfHpBelow', threshold: 0.5 }], effect: { kind: 'damageAll', amount: 4 }, expiresAfterTurn: 2,
+		})
 	})
 })
 
@@ -129,14 +154,13 @@ describe('CardForm Roll authoring', () => {
 		expect((screen.getByLabelText('Failure 1 type') as HTMLSelectElement).value).toBe('lose_hp')
 	})
 
-	it('offers neither Roll nor Lose HP in the Synergy menus', () => {
+	it('offers neither Roll nor Lose HP in the combo effect menu', () => {
 		renderForm({
-			id: 'ember', name: 'Ember', colour: 'red', actionCost: 1, synergyCost: 1,
-			synergy: { fallback: [{ kind: 'damage', amount: 3 }], effect: { kind: 'damageAll', amount: 4 }, expiresAfterTurn: 1 },
+			id: 'ember', name: 'Ember', colour: 'red', actionCost: 1,
+			action: [{ kind: 'damage', amount: 3 }],
+			combo: { key: 'strike', effect: { kind: 'damageAll', amount: 4 }, expiresAfterTurn: 1 },
 		})
-		for (const label of ['Fallback effect type', 'Combo effect type']) {
-			expect(options(label)).not.toContain('lose_hp')
-			expect(options(label)).not.toContain('roll')
-		}
+		expect(options('Combo effect type')).not.toContain('lose_hp')
+		expect(options('Combo effect type')).not.toContain('roll')
 	})
 })

@@ -48,7 +48,6 @@ const BASE_CARDS: RawContent["cards"] = [
     name: "Attack",
     colour: "red",
     actionCost: 1,
-    synergyCost: 1,
     action: [{ kind: "damage", amount: 6 }],
   },
 ];
@@ -102,7 +101,6 @@ test("editor-saved card and deck resolve through the validated catalog, a mode s
       name: "Storm Banner",
       colour: "blue",
       actionCost: 2,
-      synergyCost: 1,
       action: [{ kind: "damage", amount: 4 }],
       art_family: "Thunder_Card",
       art_tier: 3,
@@ -192,7 +190,6 @@ test("an editor-saved Roll card with a Lose HP backfire loads through validateCo
       name: "Gamble",
       colour: "red",
       actionCost: 1,
-      synergyCost: 1,
       action: [
         {
           kind: "roll",

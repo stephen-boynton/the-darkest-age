@@ -10,12 +10,12 @@ import { rollFace } from '../src/rules/roll.js';
 import type { BattleEvent, BattleState, CardDefinition, Combatant, CombatantSpec, InitiativeEntry } from '../src/rules/types.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
   card('attack', { action: [{ kind: 'damage', amount: 6 }] }),
-  card('brace', { synergy: { fallback: [{ kind: 'defend', amount: 4 }], effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 1 } }),
-  card('snare', { synergy: { fallback: [{ kind: 'damage', amount: 6 }], effect: { kind: 'damage', amount: 6 }, expiresAfterTurn: 0 } })
+  card('brace', { action: [{ kind: 'defend', amount: 4 }], combo: { key: 'strike', effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 1 } }),
+  card('snare', { action: [{ kind: 'damage', amount: 6 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 6 }, expiresAfterTurn: 0 } })
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
@@ -28,7 +28,7 @@ const order = (...indices: number[]): InitiativeEntry[] =>
   indices.map((combatantIndex, position) => ({ combatantIndex, roll: 20 - position, bonus: 0, total: 20 - position }));
 
 const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => ({
-  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, synergySlots: combatants.map(() => null), combatants,
+  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, comboSlots: [], combatants,
   initiative: order(...combatants.map((_, index) => index)), ...overrides
 });
 
@@ -203,23 +203,23 @@ test('a combatant dead when the round wraps is not rolled into the new order', (
   assert.notEqual(next.activeIndex, 1);
 });
 
-test('a combatant killed by a fallback at the round boundary is not in the new order', () => {
-  // a's snare expires at the wrap into round 2 and its fallback kills c; b fights on for team 1.
+test('a combatant killed by an unpaired action at the round boundary is not in the new order', () => {
+  // a's snare expires at the wrap into round 2 and its action kills c; b fights on for team 1.
   const s = state([combatant('a', 0), combatant('b', 1), combatant('c', 1, { hp: 6 })], {
     activeIndex: 2, initiative: order(0, 1, 2),
-    synergySlots: [{ cardId: 'snare', ownerIndex: 0, colour: 'red', stagedTurn: 1, targetIndex: 2 }, null, null]
+    comboSlots: [{ cardId: 'snare', ownerIndex: 0, key: 'strike', stagedTurn: 1, targetIndex: 2 }]
   });
   const { state: next, events } = endTurn(s);
   assert.equal(next.combatants[2]!.alive, false);
   const types = events.map(e => e.type);
-  assert.ok(types.indexOf('ActorDied') < types.indexOf('InitiativeRolled'), 'the fallback resolves before the roll');
+  assert.ok(types.indexOf('ActorDied') < types.indexOf('InitiativeRolled'), 'the unpaired action resolves before the roll');
   assert.deepEqual(next.initiative.map(e => e.combatantIndex).sort(), [0, 1]);
 });
 
-test('a fallback that decides the battle at the boundary ends it without a new roll', () => {
+test('an unpaired action that decides the battle at the boundary ends it without a new roll', () => {
   const s = state([combatant('a', 0), combatant('c', 1, { hp: 6 })], {
     activeIndex: 1, initiative: order(0, 1),
-    synergySlots: [{ cardId: 'snare', ownerIndex: 0, colour: 'red', stagedTurn: 1, targetIndex: 1 }, null]
+    comboSlots: [{ cardId: 'snare', ownerIndex: 0, key: 'strike', stagedTurn: 1, targetIndex: 1 }]
   });
   const { state: next, events } = endTurn(s);
   assert.equal(next.phase, 'BATTLE_OVER');
@@ -232,15 +232,15 @@ test('double turn: last in round 1 and first in round 2 runs back to back, with 
   // b acts last in round 1 holding 5 block gained this round and a brace staged on turn 0; its +100 bonus wins round 2.
   const s = state([combatant('a', 0), combatant('b', 1, { initiativeBonus: 100, block: 5, hand: ['attack'], deck: ['attack', 'attack', 'attack', 'attack'] })], {
     activeIndex: 1, initiative: order(0, 1),
-    synergySlots: [null, { cardId: 'brace', ownerIndex: 1, colour: 'red', stagedTurn: 0 }]
+    comboSlots: [{ cardId: 'brace', ownerIndex: 1, key: 'strike', stagedTurn: 0 }]
   });
   const { state: next, events } = endTurn(s);
-  assert.deepEqual(events.map(e => e.type), ['HandDiscarded', 'SynergyExpired', 'BlockGained', 'InitiativeRolled', 'TurnStarted', 'CardsDrawn']);
+  assert.deepEqual(events.map(e => e.type), ['HandDiscarded', 'ComboExpired', 'BlockGained', 'InitiativeRolled', 'TurnStarted', 'CardsDrawn']);
   assert.equal(next.turnNumber, 2);
   assert.equal(next.activeIndex, 1, 'b acts again');
   assert.deepEqual(next.initiative.map(e => e.combatantIndex), [1, 0]);
-  assert.equal(next.combatants[1]!.block, 4, "round 1's 5 block clears at b's second turn start; the boundary fallback's 4 is round 2's");
-  assert.deepEqual(next.synergySlots, [null, null]);
+  assert.equal(next.combatants[1]!.block, 4, "round 1's 5 block clears at b's second turn start; the boundary action's 4 is round 2's");
+  assert.deepEqual(next.comboSlots, []);
 
   const after = endTurn(next);
   assert.equal(after.state.activeIndex, 0);

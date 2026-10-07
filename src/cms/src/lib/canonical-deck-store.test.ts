@@ -21,8 +21,8 @@ beforeEach(() => {
 	cardsFile = join(dir, 'cards.json');
 	writeFileSync(deckFile, JSON.stringify({ starter: starterEntry }, null, '\t') + '\n');
 	writeFileSync(cardsFile, JSON.stringify([
-		{ id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] },
-		{ id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, synergyCost: 1, action: [{ kind: 'defend', amount: 5 }] },
+		{ id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 6 }] },
+		{ id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, action: [{ kind: 'defend', amount: 5 }] },
 	], null, '\t') + '\n');
 });
 

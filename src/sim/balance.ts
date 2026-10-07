@@ -1,6 +1,5 @@
 import { createBattleFromSpecs } from '../rules/battle.js';
 import { chooseEnemyIntent } from '../rules/enemy-policy.js';
-import { rowCost } from '../rules/resolve.js';
 import { hitChance } from '../rules/roll.js';
 import { defaultComboScope } from '../rules/types.js';
 import type { BattleEvent, BattleOpening, BattleState, CardDefinition, ComboScope, CombatantSpec, Intent, RulesConfig } from '../rules/types.js';
@@ -53,7 +52,7 @@ export interface MatchupTotals {
   perCard: Record<string, CardTotals>;
   /** Keyed by card id, then by die (`"d6/4+"`); holds only cards that rolled. A card whose die changed between merged runs keeps a row per die. */
   perCardRolls: Record<string, Record<string, RollTotals>>;
-  synergy: SynergyTotals;
+  combo: ComboTotals;
   waste: WasteTotals;
 }
 export interface ClassTotals {
@@ -75,7 +74,7 @@ export interface ClassTotals {
 export interface CardTotals {
   drawn: number;
   playedAction: number;
-  playedSynergy: number;
+  playedStage: number;
   /** Round numbers summed over its plays. */
   turnSum: number;
   /** Games in which a team played it at least once, counted per team. */
@@ -91,14 +90,16 @@ export interface RollTotals {
   /** Of the misses, those whose roller's team won the game. */
   missWins: number;
 }
-export interface SynergyTotals {
-  /** Synergy plays that staged a slot rather than pairing. */
+export interface ComboTotals {
+  /** Stage plays that staged a slot rather than pairing. */
   staged: number;
   combosFired: number;
+  /** Of the combos fired, those a combatant made with their own earlier slot (a self-combo). */
+  selfCombos: number;
   /** Slots that expired unpaired at a turn boundary (a slot replaced by a new stage is not counted). */
   expired: number;
-  /** Expiries whose owner was alive and whose card has a fallback, which fired. */
-  fallbacksFired: number;
+  /** Expiries whose owner was alive, so the card's normal action played. */
+  unpairedPlayed: number;
   fizzled: number;
 }
 export interface WasteTotals {
@@ -128,15 +129,15 @@ export interface MatchupReport {
    * Keyed by card id. Play rate is plays in that row per draw; the mean turn is the round number of its plays. Played-win
    * rate is correlational only: cards get played more in long games and by the side already ahead.
    */
-  perCard: Record<string, { playRate: { action: number; synergy: number }; meanTurnPlayed: number | null; playedWinRate: number | null }>;
+  perCard: Record<string, { playRate: { action: number; stage: number }; meanTurnPlayed: number | null; playedWinRate: number | null }>;
   /**
    * Keyed by card id, then by die (`"d6/4+"`); only cards that rolled. The stated hit rate is the die's exact odds;
    * nothing is flagged when it falls outside the interval. The win rates after a hit and after a miss are per roll
    * and correlational only, like played-win rate; their gap is a rough measure of how much the roll swings games.
    */
   perCardRolls: Record<string, Record<string, RollReport>>;
-  synergy: SynergyTotals;
-  /** The matchup's combo scope, which synergy outcomes depend on. */
+  combo: ComboTotals;
+  /** The matchup's combo scope, which combo outcomes depend on. */
   comboScope: ComboScope;
   /** How the matchup's round 1 was ordered, which the first-mover figures depend on. */
   opening: BattleOpening;
@@ -290,7 +291,7 @@ function emptyTotals(matchup: BalanceMatchup): MatchupTotals {
   return {
     games: 0, teamWins: { ...teams }, wipeDraws: 0, turnCapDraws: 0, movedFirst: { ...teams }, firstMoverWins: 0, roundsSum: 0, roundsSquaredSum: 0, rejections: 0, stalls: 0,
     perClass: {}, perCard: {}, perCardRolls: {},
-    synergy: { staged: 0, combosFired: 0, expired: 0, fallbacksFired: 0, fizzled: 0 },
+    combo: { staged: 0, combosFired: 0, selfCombos: 0, expired: 0, unpairedPlayed: 0, fizzled: 0 },
     waste: { turns: 0, energyUnspent: 0, cardsDiscarded: 0 }
   };
 }
@@ -316,7 +317,7 @@ function addOutcome(totals: MatchupTotals, outcome: BattleOutcome, cards: Readon
 /**
  * Folds one battle's metrics into the totals from its initial state and event stream: damage and block from
  * DamageDealt, traits from TraitTriggered, draws from the opening hands and CardsDrawn, plays and energy spent from CardPlayed, turns from
- * TurnStarted, discards from HandDiscarded, and synergy outcomes from the slot events.
+ * TurnStarted, discards from HandDiscarded, and combo outcomes from the slot events.
  */
 function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: number | null, cards: ReadonlyMap<string, CardDefinition>): void {
   const { initial } = record;
@@ -324,7 +325,7 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
   const classTotals = (index: number): ClassTotals =>
     (totals.perClass[combatants[index]!.classId] ??= { damage: 0, blockAbsorbed: 0, poison: 0, hpLoss: 0, traitTriggers: 0, traitAmount: 0, seatRounds: 0 });
   const cardTotals = (cardId: string): CardTotals =>
-    (totals.perCard[cardId] ??= { drawn: 0, playedAction: 0, playedSynergy: 0, turnSum: 0, playedGames: 0, playedWins: 0 });
+    (totals.perCard[cardId] ??= { drawn: 0, playedAction: 0, playedStage: 0, turnSum: 0, playedGames: 0, playedWins: 0 });
   combatants.forEach((combatant, index) => {
     classTotals(index).seatRounds += record.rounds;
     for (const cardId of combatant.hand) cardTotals(cardId).drawn++;
@@ -332,7 +333,7 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
   const alive = combatants.map(combatant => combatant.alive);
   const playedByTeam = new Map<number, Set<string>>();
   const rolled: Array<{ totals: RollTotals; team: number; success: boolean }> = [];
-  let round = initial.turnNumber, active = -1, spent = 0, synergyPlays = 0;
+  let round = initial.turnNumber, active = -1, spent = 0, stagePlays = 0;
   let previous: BattleEvent | undefined;
   for (const event of record.events) {
     switch (event.type) {
@@ -345,10 +346,10 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
         break;
       case 'CardPlayed': {
         const card = cards.get(event.cardId)!;
-        spent += rowCost(card, event.row);
+        spent += card.actionCost;
         const played = cardTotals(event.cardId);
         if (event.row === 'action') played.playedAction++;
-        else { played.playedSynergy++; synergyPlays++; }
+        else { played.playedStage++; stagePlays++; }
         played.turnSum += round;
         const team = combatants[event.combatantIndex]!.team;
         if (!playedByTeam.has(team)) playedByTeam.set(team, new Set());
@@ -372,16 +373,19 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
           case 'hpLoss': classTotals(event.targetIndex).hpLoss += event.amount; break;
         }
         break;
-      case 'SynergyExpired': {
-        // A stage replacing a held slot expires it straight after the CardPlayed, with no fallback.
-        const replaced = previous?.type === 'CardPlayed' && previous.row === 'synergy' && previous.combatantIndex === event.ownerIndex;
+      case 'ComboExpired': {
+        // A stage replacing a held slot expires it straight after the CardPlayed, without playing its action.
+        const replaced = previous?.type === 'CardPlayed' && previous.row === 'stage' && previous.combatantIndex === event.ownerIndex;
         if (replaced) break;
-        totals.synergy.expired++;
-        if (alive[event.ownerIndex] && cards.get(event.cardId)?.synergy?.fallback) totals.synergy.fallbacksFired++;
+        totals.combo.expired++;
+        if (alive[event.ownerIndex]) totals.combo.unpairedPlayed++;
         break;
       }
-      case 'SynergyFizzled': totals.synergy.fizzled++; break;
-      case 'ComboFired': totals.synergy.combosFired++; break;
+      case 'ComboFizzled': totals.combo.fizzled++; break;
+      case 'ComboFired':
+        totals.combo.combosFired++;
+        if (event.ownerIndex === event.pairedIndex) totals.combo.selfCombos++;
+        break;
       case 'DieRolled': {
         const byDie = (totals.perCardRolls[event.cardId] ??= {});
         const die = (byDie[dieKey(event.sides, event.hitsOn)] ??= { rolls: 0, hits: 0, hitWins: 0, missWins: 0 });
@@ -399,8 +403,8 @@ function foldMetrics(totals: MatchupTotals, record: BattleRecord, winnerTeam: nu
     }
     previous = event;
   }
-  // Every pairing is one synergy play; the rest staged a slot.
-  totals.synergy.staged += synergyPlays - record.events.filter(event => event.type === 'ComboFired').length;
+  // Every pairing is one stage play; the rest staged a slot.
+  totals.combo.staged += stagePlays - record.events.filter(event => event.type === 'ComboFired').length;
   for (const [team, cardIds] of playedByTeam) {
     for (const cardId of cardIds) {
       cardTotals(cardId).playedGames++;
@@ -464,13 +468,13 @@ function deriveMatchup(name: string, comboScope: ComboScope, opening: BattleOpen
       hpLossPerRound: ratio(t.hpLoss, t.seatRounds), traitAmountPerRound: ratio(t.traitAmount, t.seatRounds)
     }])),
     perCard: Object.fromEntries(Object.entries(totals.perCard).map(([cardId, t]) => [cardId, {
-      playRate: { action: ratio(t.playedAction, t.drawn), synergy: ratio(t.playedSynergy, t.drawn) },
-      meanTurnPlayed: t.playedAction + t.playedSynergy === 0 ? null : t.turnSum / (t.playedAction + t.playedSynergy),
+      playRate: { action: ratio(t.playedAction, t.drawn), stage: ratio(t.playedStage, t.drawn) },
+      meanTurnPlayed: t.playedAction + t.playedStage === 0 ? null : t.turnSum / (t.playedAction + t.playedStage),
       playedWinRate: t.playedGames === 0 ? null : t.playedWins / t.playedGames
     }])),
     perCardRolls: Object.fromEntries(Object.entries(totals.perCardRolls).map(([cardId, byDie]) => [cardId,
       Object.fromEntries(Object.entries(byDie).map(([die, t]) => [die, deriveRolls(die, t)]))])),
-    synergy: { ...totals.synergy },
+    combo: { ...totals.combo },
     comboScope,
     opening,
     waste: { energyUnspentPerTurn: ratio(totals.waste.energyUnspent, totals.waste.turns), cardsDiscardedPerTurn: ratio(totals.waste.cardsDiscarded, totals.waste.turns) },

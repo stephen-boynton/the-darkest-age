@@ -114,7 +114,7 @@ test('a rejected AI intent is recorded in health and dropped from win rates with
 
 // --- Metrics ---
 
-test('the report carries per-class, per-card, synergy and waste metrics for each matchup', () => {
+test('the report carries per-class, per-card, combo and waste metrics for each matchup', () => {
   const matchup = runBalance(duel({ from: 0, count: 4 }), { catalog: fixtureCatalog }).matchups[0]!;
   const duelist = matchup.perClass.duelist!;
   assert.ok(duelist.damagePerRound > 0, 'duelists deal damage');
@@ -122,24 +122,24 @@ test('the report carries per-class, per-card, synergy and waste metrics for each
   assert.equal(duelist.poisonPerRound, 0, 'nobody in the fixture deck poisons');
   const attack = matchup.perCard.attack!;
   assert.ok(attack.playRate.action > 0 && attack.playRate.action <= 1);
-  assert.equal(attack.playRate.synergy, 0, 'attack has no synergy row');
+  assert.equal(attack.playRate.stage, 0, 'attack has no combo version to stage');
   assert.ok(attack.meanTurnPlayed! >= 1);
   assert.ok(attack.playedWinRate !== null && attack.playedWinRate >= 0 && attack.playedWinRate <= 1);
-  assert.ok(matchup.perCard.ember!.playRate.synergy > 0, 'the rules profile stages ember');
-  assert.ok(matchup.synergy.staged > 0 && matchup.synergy.expired > 0, 'staged embers expire unpaired in a duel');
-  assert.equal(matchup.synergy.combosFired, 0, 'a lone duelist has no partner under team scope');
+  assert.ok(matchup.perCard.ember!.playRate.stage > 0, 'the rules profile stages ember');
+  assert.ok(matchup.combo.staged > 0 && matchup.combo.expired > 0, 'staged embers expire unpaired in a duel');
+  assert.equal(matchup.combo.combosFired, 0, 'a lone duelist has no partner under team scope');
   assert.equal(matchup.comboScope, 'team');
   assert.ok(matchup.waste.cardsDiscardedPerTurn >= 0 && matchup.waste.energyUnspentPerTurn >= 0);
 });
 
-test('synergy counters fire on a matchup built so combos fire', () => {
+test('combo counters fire on a matchup built so combos fire', () => {
   const request: BalanceRequest = {
     matchups: [{ name: 'skirmishers vs wight', seats: [{ team: 0, classId: 'skirmisher', aiProfile: 'rules' }, { team: 0, classId: 'skirmisher', aiProfile: 'rules' }, { team: 1, classId: 'wight', aiProfile: 'rules' }] }],
     seeds: { from: 0, count: 6 }, turnCap: 40
   };
-  const { synergy } = runBalance(request, { catalog: fixtureCatalog }).matchups[0]!;
-  assert.ok(synergy.combosFired > 0, `combos fired: ${JSON.stringify(synergy)}`);
-  assert.ok(synergy.staged > 0);
+  const { combo } = runBalance(request, { catalog: fixtureCatalog }).matchups[0]!;
+  assert.ok(combo.combosFired > 0, `combos fired: ${JSON.stringify(combo)}`);
+  assert.ok(combo.staged > 0);
 });
 
 test('two decks that differ by one card compare on the same seeds', () => {
@@ -163,7 +163,7 @@ test('two decks that differ by one card compare on the same seeds', () => {
 const bleedRun = () => {
   const catalog = createContentCatalog({
     ...fixtureContent,
-    cards: [...fixtureContent.cards, { id: 'bleed', name: 'Bleed', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 3 }, { kind: 'loseHp', amount: 1 }] }],
+    cards: [...fixtureContent.cards, { id: 'bleed', name: 'Bleed', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 3 }, { kind: 'loseHp', amount: 1 }] }],
     decks: { ...fixtureContent.decks, bleed: { name: 'Bleed', description: 'Hurts itself to hit.', cards: ['bleed', 'bleed', 'bleed'] }, walls: { name: 'Walls', description: 'Only block.', cards: ['defend', 'defend', 'defend'] } },
     classes: {
       ...fixtureContent.classes,
@@ -203,7 +203,7 @@ test('a battle stuck inside one turn is stopped, recorded as a stall and dropped
   // A policy that never ends its turn and plays nothing affordable would loop forever on a zero-cost card.
   const loops = createContentCatalog({
     ...fixtureContent,
-    cards: [...fixtureContent.cards, { id: 'shuffle', name: 'Shuffle', colour: 'blue', actionCost: 0, synergyCost: 0, action: [{ kind: 'draw', amount: 1 }] }],
+    cards: [...fixtureContent.cards, { id: 'shuffle', name: 'Shuffle', colour: 'blue', actionCost: 0, action: [{ kind: 'draw', amount: 1 }] }],
     decks: { ...fixtureContent.decks, loop: { name: 'Loop', description: 'Draws itself back.', cards: ['shuffle'] } },
     classes: { ...fixtureContent.classes, looper: { name: 'Looper', description: 'Never stops.', classType: 'both', maxHp: 20, energy: 3, handDraw: 1, initiativeBonus: 0, defaultDeck: 'loop' } }
   });
@@ -224,7 +224,7 @@ test('a battle stuck inside one turn is stopped, recorded as a stall and dropped
  */
 const gambleCatalog = ({ sides = 6, hitsOn = 4, hit = 50 } = {}) => createContentCatalog({
   ...fixtureContent,
-  cards: [...fixtureContent.cards, { id: 'gamble', name: 'Gamble', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'roll', sides, hitsOn, success: [{ kind: 'damage', amount: hit }] }] }],
+  cards: [...fixtureContent.cards, { id: 'gamble', name: 'Gamble', colour: 'red', actionCost: 1, action: [{ kind: 'roll', sides, hitsOn, success: [{ kind: 'damage', amount: hit }] }] }],
   decks: { ...fixtureContent.decks, gamble: { name: 'Gamble', description: 'All or nothing.', cards: ['gamble', 'gamble', 'gamble'] }, walls: { name: 'Walls', description: 'Only block.', cards: ['defend', 'defend', 'defend'] } },
   classes: {
     ...fixtureContent.classes,

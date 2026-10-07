@@ -7,18 +7,18 @@ import type { BattleEvent, BattleState, CardDefinition, Combatant, RulesConfig} 
 import { withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 
 const cards = new Map([
   card('attack', { action: [{ kind: 'damage', amount: 6 }] }),
   card('defend', { action: [{ kind: 'defend', amount: 5 }] }),
-  card('twin', { action: [{ kind: 'damage', amount: 4 }], synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
-  card('ember', { synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
+  card('twin', { action: [{ kind: 'damage', amount: 4 }], combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
+  card('ember', { combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
   card('expensive', { action: [{ kind: 'damage', amount: 20 }], actionCost: 5 }),
   // A Chance card whose miss backfires: d6, hits on 4+: Deal 15, or lose 3 HP.
   card('reckless', { action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 15 }], failure: [{ kind: 'loseHp', amount: 3 }] }] }),
-  card('blue_ember', { colour: 'blue', synergy: { effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
+  card('blue_ember', { colour: 'blue', action: [{ kind: 'damage', amount: 3 }], combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
@@ -28,7 +28,7 @@ const combatant = (id: string, team: number, overrides: Partial<Combatant> = {})
 
 const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
   phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null,
-  synergySlots: combatants.map(() => null), combatants, ...overrides
+  comboSlots: [], combatants, ...overrides
 });
 
 /** An AI on the pass-order `rules` profile, which these tests describe. */
@@ -40,16 +40,16 @@ const cardMap: ReadonlyMap<string, CardDefinition> = new Map(catalog.cards.map(c
 
 test('rules profile pass order: closes an existing pairable combo before staging or acting', () => {
   const s = state([human(), ai(), combatant('mate', 1, { hand: [] })], { activeIndex: 1 });
-  s.synergySlots = [null, null, { cardId: 'ember', ownerIndex: 2, colour: 'red', stagedTurn: 1 }];
+  s.comboSlots = [{ cardId: 'ember', ownerIndex: 2, key: 'strike', stagedTurn: 1 }];
   const intent = chooseEnemyIntent(s, cards);
-  // twin is the first hand card whose colour matches the pairable held slot.
-  assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 1, row: 'synergy' });
+  // twin is the first hand card whose combo key matches the pairable held slot.
+  assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 1, row: 'stage' });
 });
 
-test('rules profile pass order: stages a synergy slot when no combo is closable', () => {
+test('rules profile pass order: stages a combo slot when no combo is closable', () => {
   const s = state([human(), ai()], { activeIndex: 1 });
   const intent = chooseEnemyIntent(s, cards);
-  assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 1, row: 'synergy' });
+  assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 1, row: 'stage' });
 });
 
 test('rules profile pass order: plays a Chance card from the action row at its first valid target, even where a backfire could kill it', () => {
@@ -59,7 +59,7 @@ test('rules profile pass order: plays a Chance card from the action row at its f
   }
 });
 
-test('rules profile pass order: plays an affordable action card with a living-enemy target when no synergy play exists', () => {
+test('rules profile pass order: plays an affordable action card with a living-enemy target when no combo play exists', () => {
   const s = state([human(), ai({ hand: ['attack', 'expensive'] })], { activeIndex: 1 });
   const intent = chooseEnemyIntent(s, cards);
   assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 });
@@ -79,12 +79,12 @@ test('AI targeting skips dead combatants via livingEnemies', () => {
   assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 });
 });
 
-test('scope-blocked synergy play is skipped, not staged', () => {
+test('a scope-blocked staging is skipped: the card is played normally instead, never staged', () => {
   const s = state([human(), ai({ hand: ['blue_ember', 'attack'] })], { activeIndex: 1 });
-  s.synergySlots = [{ cardId: 'blue_ember', ownerIndex: 0, colour: 'blue', stagedTurn: 1 }, null];
+  s.comboSlots = [{ cardId: 'blue_ember', ownerIndex: 0, key: 'strike', stagedTurn: 1 }];
   const config: RulesConfig = { comboScope: 'team' };
   const intent = chooseEnemyIntent(s, cards, config);
-  assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 0 });
+  assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 });
 });
 
 test('chooseEnemyIntent is a pure function of state: same input, same intent, input unmutated', () => {

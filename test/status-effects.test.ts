@@ -6,7 +6,7 @@ import type { BattleEvent, BattleState, CardDefinition, Combatant } from '../src
 import { pinSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
   card('attack', { action: [{ kind: 'damage', amount: 6 }] }),
@@ -26,7 +26,7 @@ const combatant = (id: string, team: number, overrides: Partial<Combatant> = {})
 });
 
 const state = (overrides: Partial<BattleState> = {}): BattleState => pinSeatOrder({
-  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, synergySlots: [null, null],
+  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 7, winnerTeam: null, comboSlots: [],
   combatants: [combatant('a', 0, { hand: ['attack'] }), combatant('b', 1, { hand: ['defend'] })], ...overrides
 });
 
@@ -79,14 +79,14 @@ test('poison applied this turn never ticks on the applying turn, only from the v
 test('poison landing on the active combatant mid-turn does not tick until their next turn start', () => {
   // Under comboScope 'any', pairing with an enemy's poison slot poisons the pairer (the slot owner's first living enemy).
   const local = new Map(cards);
-  local.set(...card('venom_slot', { synergy: { effect: { kind: 'poison', amount: 3, duration: 2 }, expiresAfterTurn: 2 } }));
-  local.set(...card('spark', { synergy: { effect: { kind: 'damage', amount: 1 }, expiresAfterTurn: 1 } }));
+  local.set(...card('venom_slot', { combo: { key: 'strike',  effect: { kind: 'poison', amount: 3, duration: 2 }, expiresAfterTurn: 2 } }));
+  local.set(...card('spark', { combo: { key: 'strike',  effect: { kind: 'damage', amount: 1 }, expiresAfterTurn: 1 } }));
   const any = { comboScope: 'any' as const };
   const s = state({
-    synergySlots: [null, { cardId: 'venom_slot', ownerIndex: 1, colour: 'red', stagedTurn: 1 }],
+    comboSlots: [{ cardId: 'venom_slot', ownerIndex: 1, key: 'strike', stagedTurn: 1 }],
     combatants: [combatant('a', 0, { hand: ['spark', 'mend'] }), combatant('b', 1, { hand: ['mend'] })]
   });
-  const paired = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'synergy' }, local, any);
+  const paired = resolve(s, { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage' }, local, any);
   assert.deepEqual(paired.state.combatants[0]!.statuses.poison, { amount: 3, duration: 2 }, 'the active combatant is poisoned mid-turn');
   const step = (st: BattleState, intent: { kind: 'END_TURN' } | null) => resolve(st, intent, local, any);
   const enemyTurn = step(step(paired.state, { kind: 'END_TURN' }).state, null);
@@ -210,7 +210,7 @@ test('healing respects maximum HP', () => {
 
 test('team shielding grants block to every living ally, including the source', () => {
   const s = state({
-    synergySlots: [null, null, null, null],
+    comboSlots: [],
     combatants: [
       combatant('a', 0, { hand: ['shield_team'] }),
       combatant('b', 1),
@@ -227,7 +227,7 @@ test('team shielding grants block to every living ally, including the source', (
 
 test("block from an ally's team shield lasts until the recipient's turn start in the following round", () => {
   let s = state({
-    synergySlots: [null, null, null],
+    comboSlots: [],
     combatants: [combatant('a', 0, { hand: ['shield_team', 'mend'] }), combatant('e', 1, { hand: ['mend'] }), combatant('ally', 0, { hand: ['mend'] })]
   });
   s = play(s, 0, 'shield_team').state;

@@ -53,7 +53,6 @@ const BASE: RawContent = {
       name: "Attack",
       colour: "red",
       actionCost: 1,
-      synergyCost: 1,
       action: [{ kind: "damage", amount: 6 }],
     },
   ],
@@ -97,7 +96,7 @@ function minimalContent(cards: unknown): RawContent {
   };
 }
 
-test("editor-saved card loads through validateContent with identity, costs, colour, actions, synergy and art metadata intact", () => {
+test("editor-saved card loads through validateContent with identity, cost, colour, action, combo version and art metadata intact", () => {
   const dir = mkdtempSync(join(tmpdir(), "round-trip-"));
   try {
     const file = join(dir, "cards.json");
@@ -109,8 +108,9 @@ test("editor-saved card loads through validateContent with identity, costs, colo
       name: "Storm Banner",
       colour: "blue",
       actionCost: 2,
-      synergyCost: 1,
-      synergy: {
+      action: [{ kind: "defend", amount: 3 }],
+      combo: {
+        key: "strike",
         effect: { kind: "shieldTeam", amount: 4 },
         expiresAfterTurn: 1,
       },
@@ -128,8 +128,9 @@ test("editor-saved card loads through validateContent with identity, costs, colo
     assert.equal(card.name, "Storm Banner");
     assert.equal(card.colour, "blue");
     assert.equal(card.actionCost, 2);
-    assert.equal(card.synergyCost, 1);
-    assert.deepEqual(card.synergy, {
+    assert.deepEqual(card.action, [{ kind: "defend", amount: 3 }]);
+    assert.deepEqual(card.combo, {
+      key: "strike",
       effect: { kind: "shieldTeam", amount: 4 },
       expiresAfterTurn: 1,
     });
@@ -144,9 +145,9 @@ test("editor-saved card loads through validateContent with identity, costs, colo
   }
 });
 
-// A gated Synergy card authored in the editor (conditions, fallback and a
-// damage-all combo) saves to the canonical catalog and loads in the game.
-test("an editor-authored gated Synergy card loads through validateContent with its conditions, fallback and combo intact", () => {
+// A gated combo card authored in the editor (action, conditions and a
+// damage-all combo version) saves to the canonical catalog and loads in the game.
+test("an editor-authored gated combo card loads through validateContent with its action, conditions and combo version intact", () => {
   const dir = mkdtempSync(join(tmpdir(), "round-trip-gated-"));
   try {
     const file = join(dir, "cards.json");
@@ -156,21 +157,20 @@ test("an editor-authored gated Synergy card loads through validateContent with i
       name: "Sharpshot",
       id: "sharpshot",
       idEdited: true,
-      actionEnabled: false,
-      synergyEnabled: true,
-    });
-    draft.synergy = {
-      ...draft.synergy,
       cost: 1,
-      effectType: "attack",
-      params: { damage: 9 },
+      comboEnabled: true,
+    });
+    draft.action.effects = [
+      { kind: "effect", effectType: "attack", params: { damage: 9 } },
+    ];
+    draft.combo = {
+      ...draft.combo,
       conditions: [
         { type: "did_not_defend_last_turn" },
         { type: "self_hp_below", threshold: 0.75 },
       ],
-      comboEnabled: true,
-      comboEffectType: "attack_all",
-      comboParams: { damage: 6 },
+      effectType: "attack_all",
+      params: { damage: 6 },
     };
     assert.deepEqual(validateDraft(draft), []);
     assert.equal(
@@ -184,16 +184,16 @@ test("an editor-authored gated Synergy card loads through validateContent with i
     const card = validateContent(minimalContent(cards)).cards.find(
       (c) => c.id === "sharpshot",
     );
-    assert.deepEqual(card?.synergy, {
+    assert.deepEqual(card?.combo, {
+      key: "strike",
       conditions: [
         { type: "didNotDefendLastTurn" },
         { type: "selfHpBelow", threshold: 0.75 },
       ],
-      fallback: [{ kind: "damage", amount: 9 }],
       effect: { kind: "damageAll", amount: 6 },
       expiresAfterTurn: 1,
     });
-    assert.equal(card?.action, undefined);
+    assert.deepEqual(card?.action, [{ kind: "damage", amount: 9 }]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -213,7 +213,7 @@ test("an editor-authored multi-effect Action card loads deep-equal to what was s
       id: "bracing_strike",
       idEdited: true,
     });
-    draft.action.cost = 2;
+    draft.cost = 2;
     draft.action.effects = [
       { kind: "effect", effectType: "defend", params: { block: 3 } },
       { kind: "effect", effectType: "attack", params: { damage: 5 } },
@@ -360,7 +360,6 @@ test("editor-saved deck round-trips and resolves via a runtime mode specificatio
             name: "Storm Banner",
             colour: "blue",
             actionCost: 2,
-            synergyCost: 1,
             action: [{ kind: "damage", amount: 4 }],
           },
         ],

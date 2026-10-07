@@ -5,7 +5,7 @@ import type { BattleEvent, BattleState, CardDefinition, Combatant, Effect, RollE
 import { withSeatOrder } from './initiative-fixture.js';
 
 const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition] => [id, {
-  id, name: id, colour: 'red', actionCost: 1, synergyCost: 1, ...def
+  id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
   // d6, hits on 4+: Deal 12, or lose 3 HP on a miss.
@@ -28,7 +28,7 @@ const combatant = (id: string, team: number, overrides: Partial<Combatant> = {})
 });
 
 const state = (combatants: Combatant[], overrides: Partial<BattleState> = {}): BattleState => withSeatOrder({
-  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, synergySlots: combatants.map(() => null), combatants, ...overrides
+  phase: 'MAIN', turnNumber: 1, activeIndex: 0, rngState: 1, winnerTeam: null, comboSlots: [], combatants, ...overrides
 });
 
 /** Plays `cardId` from the active combatant's hand in the action row. */
@@ -145,7 +145,7 @@ test('a forced outcome leaves plays without a Roll exactly as resolve plays them
   const s = state([combatant('a', 0, { hand: ['gambit', 'reckless'] }), combatant('b', 1)], { rngState: 1 });
   assert.deepEqual(resolveForcedRoll(s, { kind: 'END_TURN' }, cards, 'failure'), resolve(s, { kind: 'END_TURN' }, cards));
   assert.equal(rollOf(cards.get('reckless')!)?.sides, 6);
-  assert.equal(rollOf({ id: 'plain', name: 'plain', colour: 'red', actionCost: 1, synergyCost: 1, action: [{ kind: 'damage', amount: 6 }] }), undefined);
+  assert.equal(rollOf({ id: 'plain', name: 'plain', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 6 }] }), undefined);
 });
 
 // --- Aim ---
@@ -157,7 +157,7 @@ test('aim looks through both branches alongside the unconditional effects', () =
   assert.equal(aimOf([{ kind: 'defendOther', amount: 3 }, roll([{ kind: 'poison', amount: 2, duration: 2 }])]), 'enemy', 'enemy beats ally');
   assert.equal(aimOf([roll([{ kind: 'defend', amount: 3 }], [{ kind: 'loseHp', amount: 3 }])]), undefined);
   const actions = computeValidActions(state([combatant('a', 0, { hand: ['reckless'] }), combatant('b', 1), combatant('c', 1)]), cards, 'team', 0);
-  assert.deepEqual(actions[0]!.targetIndices, [1, 2]);
+  assert.deepEqual(actions[0]!.targetIndices.action, [1, 2]);
 });
 
 // --- The die itself ---

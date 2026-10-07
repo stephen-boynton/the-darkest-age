@@ -6,11 +6,11 @@ import { validateClass, type CanonicalClass } from './classes.js';
 import { retiredDeckTypeError } from './decks.js';
 import { DIE_SIDES, isDieSides, isValidHitsOn } from '../rules/roll.js';
 import { CARD_TAGS, DERIVED_TAGS, type CardTag } from '../rules/tags.js';
-import type { AiProfileId, CardDefinition, Controller, Effect, Mode, StagingCondition, SynergyDefinition } from '../rules/types.js';
+import { COMBO_KEYS, type AiProfileId, type CardDefinition, type ComboDefinition, type ComboKey, type Controller, type Effect, type Mode, type StagingCondition } from '../rules/types.js';
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
 export type RawEffect = { kind: string; amount?: unknown; duration?: unknown; sides?: unknown; hitsOn?: unknown; success?: unknown; failure?: unknown };
-export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; synergyCost?: number; exhaust?: unknown; tags?: unknown; action?: RawEffect[]; synergy?: { conditions?: unknown; fallback?: unknown; effect: RawEffect; expiresAfterTurn?: unknown }; art_family?: unknown; art_tier?: unknown };
+export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; exhaust?: unknown; tags?: unknown; action?: RawEffect[]; combo?: { key?: unknown; conditions?: unknown; effect: RawEffect; expiresAfterTurn?: unknown }; art_family?: unknown; art_tier?: unknown };
 export type RawDeck = { name?: unknown; description?: unknown; cards?: unknown };
 export type RawContent = {
   cards: RawCard[];
@@ -53,15 +53,15 @@ function requireNumber(value: unknown, what: string): number {
   return value;
 }
 
-/** Where an effect list sits on a card: its action, a Roll's branch in its action, or a synergy combo effect or fallback. */
-type EffectPlacement = 'action' | 'branch' | 'effect' | 'fallback';
+/** Where an effect list sits on a card: its action, a Roll's branch in its action, or its combo version's effect. */
+type EffectPlacement = 'action' | 'branch' | 'effect';
 
 function validateEffect(effect: RawEffect, cardId: string, placement: EffectPlacement): void {
   if (!isObject(effect) || typeof effect.kind !== 'string' || !EFFECT_KINDS.has(effect.kind)) {
     throw new Error(`Card ${cardId} has an invalid effect kind: ${isObject(effect) ? String(effect.kind) : 'non-object'}`);
   }
-  if (effect.kind === 'loseHp' && (placement === 'effect' || placement === 'fallback')) {
-    throw new Error(`Card ${cardId} has loseHp in its synergy ${placement}; HP loss may appear only in an action list`);
+  if (effect.kind === 'loseHp' && placement === 'effect') {
+    throw new Error(`Card ${cardId} has loseHp in its combo effect; HP loss may appear only in an action list`);
   }
   if (effect.kind === 'roll') {
     validateRoll(effect, cardId, placement);
@@ -84,9 +84,9 @@ function validateEffect(effect: RawEffect, cardId: string, placement: EffectPlac
   }
 }
 
-function validateEffects(effects: unknown, cardId: string, placement: 'action' | 'fallback'): Effect[] {
-  if (!Array.isArray(effects)) throw new Error(`Card ${cardId} ${placement} is not a list of effects`);
-  const validated = effects.map(effect => { validateEffect(effect as RawEffect, cardId, placement); return effect as Effect; });
+function validateEffects(effects: unknown, cardId: string): Effect[] {
+  if (!Array.isArray(effects)) throw new Error(`Card ${cardId} action is not a list of effects`);
+  const validated = effects.map(effect => { validateEffect(effect as RawEffect, cardId, 'action'); return effect as Effect; });
   if (validated.filter(effect => effect.kind === 'roll').length > 1) throw new Error(`Card ${cardId} has more than one Roll; a card may have only one Roll`);
   return validated;
 }
@@ -103,7 +103,7 @@ function dieSizesList(): string {
  */
 function validateRoll(roll: RawEffect, cardId: string, placement: EffectPlacement): void {
   if (placement === 'branch') throw new Error(`Card ${cardId} has a Roll nested inside a Roll's branch; Rolls can't be nested`);
-  if (placement !== 'action') throw new Error(`Card ${cardId} has a roll in its synergy ${placement}; a Roll may appear only in an action list`);
+  if (placement !== 'action') throw new Error(`Card ${cardId} has a roll in its combo ${placement}; a Roll may appear only in an action list`);
   if (!isDieSides(roll.sides)) throw new Error(`Card ${cardId} has a Roll whose die is d${String(roll.sides)}; the die must be ${dieSizesList()}`);
   if (!isValidHitsOn(roll.sides, roll.hitsOn)) throw new Error(`Card ${cardId} has a Roll whose Hit number is ${String(roll.hitsOn)}; it must be an integer between 2 and ${roll.sides}`);
   if (!Array.isArray(roll.success) || roll.success.length === 0) throw new Error(`Card ${cardId} has a Roll with no success effects; a Roll needs at least one success effect`);
@@ -133,20 +133,22 @@ function validateCondition(condition: unknown, cardId: string): StagingCondition
   return { type, threshold };
 }
 
-function validateSynergy(synergy: NonNullable<RawCard['synergy']>, cardId: string): SynergyDefinition {
-  let conditions: StagingCondition[] | undefined;
-  if (synergy.conditions !== undefined) {
-    if (!Array.isArray(synergy.conditions)) throw new Error(`Card ${cardId} staging conditions are not a list of conditions`);
-    conditions = synergy.conditions.map(condition => validateCondition(condition, cardId));
+function validateCombo(combo: NonNullable<RawCard['combo']>, cardId: string): ComboDefinition {
+  if (!(COMBO_KEYS as readonly unknown[]).includes(combo.key)) {
+    throw new Error(`Card ${cardId} has an unknown combo key: ${String(combo.key)}; the keys are ${COMBO_KEYS.join(', ')}`);
   }
-  const fallback = synergy.fallback === undefined ? undefined : validateEffects(synergy.fallback, cardId, 'fallback');
-  validateEffect(synergy.effect, cardId, 'effect');
-  const expires = requireNumber(synergy.expiresAfterTurn, `Card ${cardId} expiresAfterTurn`);
+  let conditions: StagingCondition[] | undefined;
+  if (combo.conditions !== undefined) {
+    if (!Array.isArray(combo.conditions)) throw new Error(`Card ${cardId} staging conditions are not a list of conditions`);
+    conditions = combo.conditions.map(condition => validateCondition(condition, cardId));
+  }
+  validateEffect(combo.effect, cardId, 'effect');
+  const expires = requireNumber(combo.expiresAfterTurn, `Card ${cardId} expiresAfterTurn`);
   if (expires < 0) throw new Error(`Card ${cardId} has a negative expiresAfterTurn`);
   return {
+    key: combo.key as ComboKey,
     ...(conditions ? { conditions } : {}),
-    ...(fallback ? { fallback } : {}),
-    effect: synergy.effect as unknown as Effect,
+    effect: combo.effect as unknown as Effect,
     expiresAfterTurn: expires
   };
 }
@@ -169,17 +171,13 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
   if (ids.has(cardId)) throw new Error(`Duplicate card id: ${cardId}`);
   if (typeof card.name !== 'string' || card.name === '') throw new Error(`Card ${cardId} is missing name`);
   if (typeof card.colour !== 'string' || card.colour === '') throw new Error(`Card ${cardId} is missing colour`);
-  for (const field of ['actionCost', 'synergyCost'] as const) {
-    const cost = requireNumber(card[field], `Card ${cardId} ${field} cost`);
-    if (cost < 0) throw new Error(`Card ${cardId} has a negative ${field} cost`);
-  }
-  const hasAction = Array.isArray(card.action);
-  const hasSynergy = isObject(card.synergy);
-  if (!hasAction && !hasSynergy) throw new Error(`Card ${cardId} has neither action nor synergy`);
-  // A Synergy card is played only by staging it, so a card is one or the other.
-  if (hasAction && hasSynergy) throw new Error(`Card ${cardId} has both action and synergy; a card is one or the other`);
-  const action = hasAction ? validateEffects(card.action, cardId, 'action') : undefined;
-  const synergy = hasSynergy ? validateSynergy(card.synergy!, cardId) : undefined;
+  if (Object.hasOwn(card, 'synergy')) throw new Error(`Card ${cardId} still has a synergy block; synergy cards are retired, so author the card's action and a combo version instead`);
+  const cost = requireNumber(card.actionCost, `Card ${cardId} actionCost cost`);
+  if (cost < 0) throw new Error(`Card ${cardId} has a negative actionCost cost`);
+  if (!Array.isArray(card.action)) throw new Error(`Card ${cardId} has no action; every card can be played`);
+  const action = validateEffects(card.action, cardId);
+  const combo = isObject(card.combo) ? validateCombo(card.combo, cardId) : undefined;
+  if (card.combo !== undefined && !combo) throw new Error(`Card ${cardId} combo is not an object`);
   const tags = card.tags === undefined ? undefined : validateTags(card.tags, cardId);
   ids.add(cardId);
   return {
@@ -187,11 +185,10 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
     name: card.name,
     colour: card.colour,
     actionCost: card.actionCost as number,
-    synergyCost: card.synergyCost as number,
     ...(card.exhaust === true ? { exhaust: true } : {}),
     ...(tags ? { tags } : {}),
-    ...(action ? { action } : {}),
-    ...(synergy ? { synergy } : {}),
+    action,
+    ...(combo ? { combo } : {}),
     ...(typeof card.art_family === 'string' ? { art_family: card.art_family } : {}),
     ...(typeof card.art_tier === 'number' ? { art_tier: card.art_tier } : {})
   } as CardDefinition;

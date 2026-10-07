@@ -41,7 +41,7 @@
 		const rows = Object.entries(matchup.perCard).map(([cardId, card]) => ({
 			cardId,
 			...card,
-			playRate: card.playRate.action + card.playRate.synergy,
+			playRate: card.playRate.action + card.playRate.stage,
 			split: card.playRate,
 		}));
 		const key = (row: (typeof rows)[number]): number | string =>
@@ -132,7 +132,7 @@
 			{@render tile('First mover wins', optionalPercent(matchup.firstMoverWinRate), 'of decisive games')}
 			{@render tile('AI health', String(healthIssues(matchup)), `${matchup.health.rejections} rejections · ${matchup.health.stalls} stalls · ${matchup.health.turnCapHits} turn-cap hits`, healthIssues(matchup) > 0)}
 			{@render tile('Waste / turn', `${fixed(matchup.waste.energyUnspentPerTurn)} energy`, `${fixed(matchup.waste.cardsDiscardedPerTurn)} cards discarded unplayed`)}
-			{@render tile('Synergy', `${matchup.synergy.combosFired} combos`, `${matchup.synergy.staged} staged · ${matchup.synergy.expired} expired · ${matchup.synergy.fizzled} fizzled`)}
+			{@render tile('Combos', `${matchup.combo.combosFired} combos`, `${matchup.combo.selfCombos} self · ${matchup.combo.staged} staged · ${matchup.combo.expired} expired · ${matchup.combo.fizzled} fizzled`)}
 		</section>
 
 		<section aria-label="Per class">
@@ -174,7 +174,7 @@
 						{#each cardRows(matchup) as row (row.cardId)}
 							<tr class="border-t border-gray-800">
 								<td class="px-2 py-1">{row.cardId}</td>
-								<td class={td} title="{fixed(row.split.action)} as action, {fixed(row.split.synergy)} as synergy">
+								<td class={td} title="{fixed(row.split.action)} as action, {fixed(row.split.stage)} staged">
 									<div class="flex items-center gap-2">
 										<div class="h-1.5 w-16 shrink-0 rounded-sm bg-gray-800"><div class="h-full rounded-sm bg-gray-400" style="width: {Math.min(row.playRate, 1) * 100}%"></div></div>
 										{fixed(row.playRate)}

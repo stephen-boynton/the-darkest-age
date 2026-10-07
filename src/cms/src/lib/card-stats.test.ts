@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { CanonicalCard } from './canonical-card';
 import { cardStatLines, effectSummary } from './card-stats';
 
-const base = { id: 'c', name: 'C', colour: 'red', actionCost: 2, synergyCost: 1 };
+const base = { id: 'c', name: 'C', colour: 'red', actionCost: 2 };
 
 describe('cardStatLines', () => {
 	it('lists a plain action card as kind amount', () => {
 		const card: CanonicalCard = { ...base, action: [{ kind: 'damage', amount: 6 }, { kind: 'defend', amount: 3 }] };
-		expect(cardStatLines(card)).toEqual({ header: 'red · action 2 · synergy 1', lines: ['damage 6', 'defend 3'] });
+		expect(cardStatLines(card)).toEqual({ header: 'red · cost 2', lines: ['damage 6', 'defend 3'] });
 	});
 
 	it('adds a duration to statuses and disarm', () => {
@@ -17,7 +17,7 @@ describe('cardStatLines', () => {
 
 	it('flags exhaust in the header', () => {
 		const card: CanonicalCard = { ...base, exhaust: true, action: [{ kind: 'draw', amount: 2 }] };
-		expect(cardStatLines(card).header).toBe('red · action 2 · synergy 1 · exhaust');
+		expect(cardStatLines(card).header).toBe('red · cost 2 · exhaust');
 	});
 
 	it('shows a Roll with its success and failure branches', () => {
@@ -33,26 +33,27 @@ describe('cardStatLines', () => {
 		expect(cardStatLines(card).lines).toEqual(['roll d20 ≥15: damage 9, heal 1']);
 	});
 
-	it('shows a Synergy card: combo effect and expiry, conditions as a percentage, then fallback', () => {
+	it('shows a combo version after the action: key, effect and expiry, then conditions as a percentage', () => {
 		const card: CanonicalCard = {
 			...base,
-			synergy: {
+			action: [{ kind: 'damage', amount: 6 }],
+			combo: {
+				key: 'strike',
 				effect: { kind: 'strength', amount: 2, duration: 2 },
 				expiresAfterTurn: 3,
 				conditions: [{ type: 'selfHpBelow', threshold: 0.5 }, { type: 'didNotDefendLastTurn' }],
-				fallback: [{ kind: 'defend', amount: 2 }],
 			},
 		};
 		expect(cardStatLines(card).lines).toEqual([
-			'combo: strength 2 (2t) · expires after turn 3',
+			'damage 6',
+			'combo (strike): strength 2 (2t) · expires after turn 3',
 			'needs: selfHpBelow 50%, didNotDefendLastTurn',
-			'fallback: defend 2',
 		]);
 	});
 
-	it('leaves out needs and fallback when a Synergy card has none', () => {
-		const card: CanonicalCard = { ...base, synergy: { effect: { kind: 'damage', amount: 4 }, expiresAfterTurn: 1 } };
-		expect(cardStatLines(card).lines).toEqual(['combo: damage 4 · expires after turn 1']);
+	it('leaves out needs when the combo has no conditions', () => {
+		const card: CanonicalCard = { ...base, action: [{ kind: 'defend', amount: 2 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 4 }, expiresAfterTurn: 1 } };
+		expect(cardStatLines(card).lines).toEqual(['defend 2', 'combo (strike): damage 4 · expires after turn 1']);
 	});
 });
 
@@ -61,7 +62,7 @@ describe('effectSummary', () => {
 		expect(effectSummary({ ...base, action: [{ kind: 'damage', amount: 6 }, { kind: 'poison', amount: 1, duration: 2 }] })).toBe('damage 6, poison 1 (2t)');
 	});
 
-	it('falls back to the combo effect for a Synergy card', () => {
-		expect(effectSummary({ ...base, synergy: { effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 2 } })).toBe('syn: heal 3');
+	it('adds the combo effect after the action for a card with a combo version', () => {
+		expect(effectSummary({ ...base, action: [{ kind: 'damage', amount: 5 }], combo: { key: 'strike', effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 2 } })).toBe('damage 5 · combo: heal 3');
 	});
 });

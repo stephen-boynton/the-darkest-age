@@ -5,6 +5,7 @@
 //
 // Pure module: no node imports, safe to use from browser code.
 import { DIE_SIDES, isDieSides, isValidHitsOn } from '../../../rules/roll.js';
+import { COMBO_KEYS, type ComboKey } from '../../../rules/types.js';
 
 /** Effect kinds supported by the canonical rules/content contract. */
 export const SUPPORTED_EFFECT_KINDS = [
@@ -56,15 +57,15 @@ export type CanonicalCondition = { type: 'selfHpBelow'; threshold: number } | { 
 /** Status kinds the canonical contract can express via apply_status. */
 export const SUPPORTED_STATUS_KINDS = ['poison', 'strength', 'frail'] as const;
 
-/** Colours the rules engine's synergy logic recognises. */
+/** Card colours the catalog recognises. Colour is cosmetic: combos match by combo key. */
 export const SUPPORTED_COLOURS = ['red', 'blue', 'green'] as const;
 
-export interface CanonicalSynergy {
-	/** Staging conditions; all must hold. Absent or empty means none. */
+/** A card's combo version (ADR 0014): its amplified form, which lets it stage and pair with a card sharing its key. */
+export interface CanonicalCombo {
+	key: ComboKey;
+	/** Staging conditions; all must hold to stage or pair. Absent or empty means none. */
 	conditions?: CanonicalCondition[];
-	/** Non-synergy powers fired when the slot expires unpaired; absent means none. */
-	fallback?: CanonicalEffect[];
-	/** The combo effect, fired when an ally pairs with this card. */
+	/** The combo effect, fired in place of the card's action when it pairs. */
 	effect: CanonicalEffect;
 	expiresAfterTurn: number;
 }
@@ -74,10 +75,10 @@ export interface CanonicalCard {
 	name: string;
 	colour: string;
 	actionCost: number;
-	synergyCost: number;
 	exhaust?: boolean;
-	action?: CanonicalEffect[];
-	synergy?: CanonicalSynergy;
+	/** The card's normal play; also fired when a staged slot expires unpaired. */
+	action: CanonicalEffect[];
+	combo?: CanonicalCombo;
 	// Art metadata. The canonical catalog ignores these for battle purposes but
 	// they are part of the persisted contract so art survives the round trip.
 	art_family?: string;
@@ -89,10 +90,9 @@ const CANONICAL_FIELDS = new Set([
 	'name',
 	'colour',
 	'actionCost',
-	'synergyCost',
 	'exhaust',
 	'action',
-	'synergy',
+	'combo',
 	'art_family',
 	'art_tier',
 ]);
@@ -123,13 +123,11 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 		errors.push(`Unsupported colour "${card.colour}" (supported: ${SUPPORTED_COLOURS.join(', ')})`);
 	}
 
-	for (const field of ['actionCost', 'synergyCost'] as const) {
-		const cost = card[field];
-		if (typeof cost !== 'number' || !Number.isInteger(cost)) {
-			errors.push(`${field} must be an integer`);
-		} else if (cost < 0) {
-			errors.push(`${field} must be non-negative`);
-		}
+	const cost = card.actionCost;
+	if (typeof cost !== 'number' || !Number.isInteger(cost)) {
+		errors.push('actionCost must be an integer');
+	} else if (cost < 0) {
+		errors.push('actionCost must be non-negative');
 	}
 
 	for (const field of Object.keys(card)) {
@@ -138,58 +136,50 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 		}
 	}
 
-	const actionList = Array.isArray(card.action) ? (card.action as unknown[]) : undefined;
-	const hasAction = actionList !== undefined && actionList.length > 0;
-	const hasSynergy = isObject(card.synergy);
-	if (!hasAction && !hasSynergy) {
-		errors.push('Card needs at least one of: action (list of effects) or synergy');
+	if (Object.hasOwn(card, 'synergy') || Object.hasOwn(card, 'synergyCost')) {
+		errors.push('The synergy card kind is retired: author the action and a combo version instead');
 	}
-	if (hasAction && hasSynergy) {
-		errors.push('Card has both action and synergy; a card is one or the other (a Synergy card is played only by staging it)');
-	}
-
-	if (hasAction) {
-		actionList!.forEach((effect, i) => {
+	if (!Array.isArray(card.action)) {
+		errors.push('Card needs an action (list of effects): every card can be played');
+	} else {
+		const actionList = card.action as unknown[];
+		actionList.forEach((effect, i) => {
 			for (const error of validateCanonicalEffect(effect, `action[${i}]`, 'action')) errors.push(error);
 		});
-		if (actionList!.filter((effect) => isObject(effect) && effect.kind === 'roll').length > 1) {
+		if (actionList.filter((effect) => isObject(effect) && effect.kind === 'roll').length > 1) {
 			errors.push('action has more than one Roll; a card may have only one Roll');
 		}
 	}
-	if (hasSynergy) {
-		const synergy = card.synergy as { conditions?: unknown; fallback?: unknown; effect: unknown; expiresAfterTurn: unknown };
-		if (synergy.conditions !== undefined) {
-			if (!Array.isArray(synergy.conditions)) errors.push('synergy.conditions must be a list of staging conditions');
-			else synergy.conditions.forEach((condition, i) => errors.push(...validateCanonicalCondition(condition, `synergy.conditions[${i}]`)));
+	if (card.combo !== undefined) {
+		if (!isObject(card.combo)) {
+			errors.push('combo must be an object');
+			return errors;
 		}
-		if (synergy.fallback !== undefined) {
-			if (!Array.isArray(synergy.fallback)) errors.push('synergy.fallback must be a list of effects');
-			else {
-				synergy.fallback.forEach((effect, i) => errors.push(...validateCanonicalEffect(effect, `synergy.fallback[${i}]`, 'synergy')));
-				if (synergy.fallback.length > 1) {
-					errors.push(
-						`The card editor expresses a single fallback effect; this card has ${synergy.fallback.length}. Edit it in cards.json directly or reduce it to one effect`,
-					);
-				}
-			}
+		const combo = card.combo as { key?: unknown; conditions?: unknown; effect: unknown; expiresAfterTurn: unknown };
+		if (!(COMBO_KEYS as readonly unknown[]).includes(combo.key)) {
+			errors.push(`combo.key must be one of: ${COMBO_KEYS.join(', ')}`);
 		}
-		for (const error of validateCanonicalEffect(synergy.effect, 'synergy.effect', 'synergy')) errors.push(error);
-		const expires = synergy.expiresAfterTurn;
+		if (combo.conditions !== undefined) {
+			if (!Array.isArray(combo.conditions)) errors.push('combo.conditions must be a list of staging conditions');
+			else combo.conditions.forEach((condition, i) => errors.push(...validateCanonicalCondition(condition, `combo.conditions[${i}]`)));
+		}
+		for (const error of validateCanonicalEffect(combo.effect, 'combo.effect', 'combo')) errors.push(error);
+		const expires = combo.expiresAfterTurn;
 		if (typeof expires !== 'number' || !Number.isInteger(expires) || expires < 0) {
-			errors.push('synergy.expiresAfterTurn must be a non-negative integer');
+			errors.push('combo.expiresAfterTurn must be a non-negative integer');
 		}
 	}
 
 	return errors;
 }
 
-/** Where an effect sits: a card's action list, a Roll branch in it, or a synergy combo effect or fallback. */
-type EffectPlacement = 'action' | 'branch' | 'synergy';
+/** Where an effect sits: a card's action list, a Roll branch in it, or its combo effect. */
+type EffectPlacement = 'action' | 'branch' | 'combo';
 
 /** A Roll's own checks (mirrors src/content/catalog.ts): only in an action list, an allowed die, a Hit number in range, non-empty branches. */
 function validateCanonicalRoll(roll: Record<string, unknown>, path: string, placement: EffectPlacement): string[] {
 	if (placement === 'branch') return [`${path} is a Roll inside a Roll's branch; Rolls can't be nested`];
-	if (placement === 'synergy') return [`${path} is a Roll; Roll / Lose HP can't be a Synergy effect — move it to an Action card`];
+	if (placement === 'combo') return [`${path} is a Roll; Roll / Lose HP can't be a combo effect — it belongs in the card's action`];
 	const errors: string[] = [];
 	if (!isDieSides(roll.sides)) {
 		errors.push(`${path}.sides: the die must be ${DIE_SIDES.slice(0, -1).map((s) => `d${s}`).join(', ')} or d${DIE_SIDES.at(-1)}`);
@@ -221,8 +211,8 @@ function validateCanonicalEffect(effect: unknown, path: string, placement: Effec
 		];
 	}
 	if (kind === 'roll') return validateCanonicalRoll(effect, path, placement);
-	if (kind === 'loseHp' && placement === 'synergy') {
-		return [`${path} is loseHp; Roll / Lose HP can't be a Synergy effect — move it to an Action card`];
+	if (kind === 'loseHp' && placement === 'combo') {
+		return [`${path} is loseHp; Roll / Lose HP can't be a combo effect — it belongs in the card's action`];
 	}
 	if (kind === 'disarm') {
 		if (Object.hasOwn(effect, 'amount')) errors.push(`${path} is disarm, which takes only a duration; remove its amount`);

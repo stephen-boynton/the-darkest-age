@@ -36,7 +36,7 @@ export function beliefState(state: BattleState): BattleState {
  */
 function publicSeed(belief: BattleState): number {
   const projection = JSON.stringify([
-    belief.turnNumber, belief.activeIndex, belief.synergySlots, belief.initiative,
+    belief.turnNumber, belief.activeIndex, belief.comboSlots, belief.initiative,
     belief.combatants.map(c => [c.alive, c.hp, c.block, c.energy, c.statuses, c.deck, c.hand, c.discard, c.exhaust])
   ]);
   let hash = 0x811c9dc5;

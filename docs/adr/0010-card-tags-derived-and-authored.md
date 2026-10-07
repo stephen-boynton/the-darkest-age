@@ -4,7 +4,7 @@ Status: Accepted
 
 ## Context
 
-The Disarm status stops a combatant from playing any card that deals damage, so Rules need to classify cards. More "if a card has X, do Y" rules are expected. A card's effects already say whether it deals damage (`damage` or `damageAll` in its action, a Roll branch, its combo effect or its fallback). A hand-written tag that says the same thing can drift from the effects: a designer adds a damage effect, forgets the tag, and the card slips past Disarm.
+The Disarm status stops a combatant from playing any card that deals damage, so Rules need to classify cards. More "if a card has X, do Y" rules are expected. A card's effects already say whether it deals damage (`damage` or `damageAll` in its action, a Roll branch, or its combo effect). A hand-written tag that says the same thing can drift from the effects: a designer adds a damage effect, forgets the tag, and the card slips past Disarm.
 
 ## Decision
 
