@@ -13,7 +13,9 @@ export type ActionEffectType =
   | "apply_status"
   | "draw"
   | "lose_hp"
-  | "disarm";
+  | "disarm"
+  | "taunt"
+  | "taunt_all";
 export type ComboEffectType =
   | "attack_all"
   | "debuff_all"
@@ -29,6 +31,8 @@ export const ACTION_EFFECT_TYPES: ActionEffectType[] = [
   "draw",
   "lose_hp",
   "disarm",
+  "taunt",
+  "taunt_all",
 ];
 export const COMBO_EFFECT_TYPES: ComboEffectType[] = [
   "attack_all",
@@ -80,6 +84,11 @@ export interface DisarmParams {
   duration: number; // integer, >= 1
 }
 
+/** Turns an enemy (or every enemy, for taunt_all) is taunted for. */
+export interface TauntParams {
+  duration: number; // integer, >= 1
+}
+
 export interface AttackAllParams {
   damage: number; // integer, > 0
 }
@@ -107,6 +116,7 @@ export type EffectParams =
   | DrawParams
   | LoseHpParams
   | DisarmParams
+  | TauntParams
   | AttackAllParams
   | DebuffAllParams
   | HealTeamParams
@@ -120,6 +130,7 @@ export function effectParamsForType(type: "apply_status"): ApplyStatusParams;
 export function effectParamsForType(type: "draw"): DrawParams;
 export function effectParamsForType(type: "lose_hp"): LoseHpParams;
 export function effectParamsForType(type: "disarm"): DisarmParams;
+export function effectParamsForType(type: "taunt" | "taunt_all"): TauntParams;
 export function effectParamsForType(type: "attack_all"): AttackAllParams;
 export function effectParamsForType(type: "debuff_all"): DebuffAllParams;
 export function effectParamsForType(type: "heal_team"): HealTeamParams;
@@ -137,6 +148,8 @@ export function effectParamsForType(type: EffectType): EffectParams {
     case "lose_hp":
       return { amount: 1 };
     case "disarm":
+    case "taunt":
+    case "taunt_all":
       return { duration: 1 };
     case "attack_all":
       return { damage: 1 };
@@ -523,7 +536,9 @@ export function validateEffectParams(
       else if (p.amount <= 0) errors.push("'amount' must be positive");
       break;
     }
-    case "disarm": {
+    case "disarm":
+    case "taunt":
+    case "taunt_all": {
       const p = params as DisarmParams;
       if (p.duration === undefined) errors.push("'duration' is required");
       else if (!Number.isInteger(p.duration))

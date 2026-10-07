@@ -570,18 +570,22 @@ export function describeCardDetails(card: CardDefinition): string {
 	sections.push(`Action (${card.actionCost} energy): ${card.action.map(effectSentence).join(' ')}`);
 	if (card.combo) sections.push(`Combo (stage for ${card.actionCost} energy): ${describeComboDetails(card.combo)}`);
 	if (card.exhaust) sections.push('Exhaust — removed for the rest of the battle once played.');
-	sections.push(...statusesOf(card).map(status => STATUS_GLOSSARY[status]));
+	sections.push(...new Set(statusesOf(card).map(status => STATUS_GLOSSARY[status])));
 	return sections.join('\n');
 }
 
-type StatusKind = Extract<Effect, { kind: 'poison' | 'strength' | 'frail' | 'disarm' }>['kind'];
+type StatusKind = Extract<Effect, { kind: 'poison' | 'strength' | 'frail' | 'disarm' | 'taunt' | 'tauntAll' }>['kind'];
+
+const TAUNT_GLOSSARY = 'Taunt: a taunted combatant\'s enemy-aimed effects can only target the combatant who taunted it, and it can\'t play attack-all cards, until it wears off at the end of its own turns or the taunter dies.';
 
 /** What each status does, as the rules' status behaviours and play gate apply it. */
 const STATUS_GLOSSARY: Readonly<Record<StatusKind, string>> = {
 	poison: 'Poison: at the start of each of its turns, a poisoned combatant loses HP equal to its poison, ignoring block.',
 	strength: 'Strength: a combatant with strength deals that much extra damage with each hit.',
 	frail: 'Frail: a frail combatant gains that much less block from each block effect, and gives an ally that much less; team shields are unaffected.',
-	disarm: 'Disarm: a disarmed combatant can\'t play cards that deal damage, on either row, until it wears off at the end of its own turns.'
+	disarm: 'Disarm: a disarmed combatant can\'t play cards that deal damage, on either row, until it wears off at the end of its own turns.',
+	taunt: TAUNT_GLOSSARY,
+	tauntAll: TAUNT_GLOSSARY
 };
 
 /** Each status a card's effects apply, anywhere on the card, once, in the order it first appears. */

@@ -15,6 +15,11 @@ describe('cardStatLines', () => {
 		expect(cardStatLines(card).lines).toEqual(['poison 2 (3t)', 'disarm (1t)']);
 	});
 
+	it('shows taunt and taunt all with a duration', () => {
+		const card: CanonicalCard = { ...base, action: [{ kind: 'taunt', duration: 2 }, { kind: 'tauntAll', duration: 1 }] };
+		expect(cardStatLines(card).lines).toEqual(['taunt (2t)', 'tauntAll (1t)']);
+	});
+
 	it('flags exhaust in the header', () => {
 		const card: CanonicalCard = { ...base, exhaust: true, action: [{ kind: 'draw', amount: 2 }] };
 		expect(cardStatLines(card).header).toBe('red · cost 2 · exhaust');

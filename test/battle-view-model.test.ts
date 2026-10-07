@@ -640,6 +640,12 @@ test('each status a card uses gets one glossary line, in the order it first appe
 	assert.equal(describeCardDetails(strengthAction).split('\n').at(-1), 'Strength: a combatant with strength deals that much extra damage with each hit.');
 });
 
+test('taunt and taunt all cards share one Taunt glossary line', () => {
+	const TAUNT = 'Taunt: a taunted combatant\'s enemy-aimed effects can only target the combatant who taunted it, and it can\'t play attack-all cards, until it wears off at the end of its own turns or the taunter dies.';
+	assert.equal(describeCardDetails(actionCard([{ kind: 'taunt', duration: 2 }], { actionCost: 1 })), `Action (1 energy): Taunt an enemy for 2 turns.\n${TAUNT}`);
+	assert.equal(describeCardDetails(actionCard([{ kind: 'tauntAll', duration: 1 }, { kind: 'taunt', duration: 1 }], { actionCost: 1 })).split('\n').filter(line => line === TAUNT).length, 1);
+});
+
 // --- Chance card face ---
 
 function chanceCard(action: CardDefinition['action']): CardDefinition {

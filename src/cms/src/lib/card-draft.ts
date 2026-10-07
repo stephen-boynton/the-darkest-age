@@ -35,10 +35,12 @@ export const PARAM_FIELDS: Record<EffectType, string[]> = {
 	draw: ['amount'],
 	lose_hp: ['amount'],
 	disarm: ['duration'],
+	taunt: ['duration'],
+	taunt_all: ['duration'],
 };
 
 /** Effect types the canonical card contract can express. */
-export const CANONICAL_EFFECT_TYPES: EffectType[] = ['attack', 'attack_all', 'defend', 'defend_other', 'apply_status', 'heal_team', 'shield_team', 'draw', 'lose_hp', 'disarm'];
+export const CANONICAL_EFFECT_TYPES: EffectType[] = ['attack', 'attack_all', 'defend', 'defend_other', 'apply_status', 'heal_team', 'shield_team', 'draw', 'lose_hp', 'disarm', 'taunt', 'taunt_all'];
 
 /** Effect types a Roll branch item may be: every plain effect (a branch never holds a Roll). */
 export const BRANCH_EFFECT_TYPES: EffectType[] = ALL_EFFECT_TYPES;
@@ -210,6 +212,10 @@ function effectToCanonical(
 			return { kind: 'loseHp', amount: (params as { amount: number }).amount };
 		case 'disarm':
 			return { kind: 'disarm', duration: (params as { duration: number }).duration };
+		case 'taunt':
+			return { kind: 'taunt', duration: (params as { duration: number }).duration };
+		case 'taunt_all':
+			return { kind: 'tauntAll', duration: (params as { duration: number }).duration };
 		case 'apply_status': {
 			const p = params as { status_type: string; magnitude: number; duration: number };
 			if (!(SUPPORTED_STATUS_KINDS as readonly string[]).includes(p.status_type)) {
@@ -275,6 +281,10 @@ function canonicalEffectToEditor(effect: CanonicalEffect): EffectDraft | null {
 			return { effectType: 'lose_hp', params: { amount: effect.amount } };
 		case 'disarm':
 			return { effectType: 'disarm', params: { duration: effect.duration } };
+		case 'taunt':
+			return { effectType: 'taunt', params: { duration: effect.duration } };
+		case 'tauntAll':
+			return { effectType: 'taunt_all', params: { duration: effect.duration } };
 		case 'poison':
 		case 'strength':
 		case 'frail':

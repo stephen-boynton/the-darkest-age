@@ -11,7 +11,9 @@ export interface CardStatLines {
 function effectText(effect: CanonicalEffect): string {
 	switch (effect.kind) {
 		case 'disarm':
-			return `disarm (${effect.duration}t)`;
+		case 'taunt':
+		case 'tauntAll':
+			return `${effect.kind} (${effect.duration}t)`;
 		case 'poison':
 		case 'strength':
 		case 'frail':
