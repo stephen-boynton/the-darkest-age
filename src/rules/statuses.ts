@@ -39,7 +39,9 @@ export const STATUS_BEHAVIOURS: StatusBehaviours = {
   strength: { modifyOutgoingDamage: (amount, status) => amount + status.amount },
   frail: { modifyBlockGain: (amount, status) => amount - status.amount },
   // Gating lives in the play gate; counting down at turn end makes a duration count the victim's own turns.
-  disarm: { countsDown: 'turnEnd' }
+  disarm: { countsDown: 'turnEnd' },
+  // The restriction lives in valid actions, the play gate and target resolution; like disarm it counts the owner's own turns.
+  taunt: { countsDown: 'turnEnd' }
 };
 
 /** Runs one turn hook for each of the owner's statuses, in status order, stopping once the owner dies. */

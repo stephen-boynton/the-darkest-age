@@ -211,7 +211,8 @@ export class BattleSession {
       if (!target || !target.alive) return 'invalid_target';
       // An ally is a valid target only for a play that aims at an ally.
       const validTargets = computeValidActions(state, this.cards, defaultComboScope(this.config), index)[intent.cardIndex]!.targetIndices[intent.row];
-      if (target.team === actor.team && !validTargets.includes(intent.targetIndex)) return 'invalid_target';
+      // An enemy is valid only when the play aims at enemies and, under Taunt, only the taunter.
+      if (target.team === actor.team ? !validTargets.includes(intent.targetIndex) : validTargets.length > 0 && !validTargets.includes(intent.targetIndex)) return 'invalid_target';
     }
     return undefined;
   }

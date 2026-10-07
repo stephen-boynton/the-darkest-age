@@ -42,7 +42,7 @@ export interface ContentCatalog {
   addedEnemyAiProfile?: string;
 }
 
-const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll', 'loseHp', 'roll', 'disarm']);
+const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll', 'loseHp', 'roll', 'disarm', 'taunt', 'tauntAll']);
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -67,9 +67,9 @@ function validateEffect(effect: RawEffect, cardId: string, placement: EffectPlac
     validateRoll(effect, cardId, placement);
     return;
   }
-  if (effect.kind === 'disarm') {
-    if (Object.hasOwn(effect, 'amount')) throw new Error(`Card ${cardId} has a disarm effect with an amount; disarm takes only a duration`);
-    if (requireNumber(effect.duration, `${cardId} disarm duration`) < 1) throw new Error(`Card ${cardId} has a disarm effect whose duration is not at least 1`);
+  if (effect.kind === 'disarm' || effect.kind === 'taunt' || effect.kind === 'tauntAll') {
+    if (Object.hasOwn(effect, 'amount')) throw new Error(`Card ${cardId} has a ${effect.kind} effect with an amount; ${effect.kind} takes only a duration`);
+    if (requireNumber(effect.duration, `${cardId} ${effect.kind} duration`) < 1) throw new Error(`Card ${cardId} has a ${effect.kind} effect whose duration is not at least 1`);
     return;
   }
   const amount = requireNumber(effect.amount, `${cardId} effect amount`);

@@ -80,6 +80,7 @@ export function rowAvailable(card: CardDefinition, row: CardRow): boolean {
 export function playGate(state: BattleState, actor: Combatant, card: CardDefinition | undefined, row: CardRow, scope: ComboScope): RejectReason | undefined {
   if (!card || !rowAvailable(card, row)) return 'row_unavailable';
   if (actor.statuses.disarm && hasTag(card, 'damage')) return 'disarmed';
+  if (tauntedBy(state, actor) && containsAttackAll(row === 'action' ? card.action : stageEffects(card))) return 'taunted';
   if (actor.energy < card.actionCost) return 'insufficient_resource';
   if (row === 'stage' && !(card.combo!.conditions ?? []).every(condition => conditionHolds(actor, condition))) return 'condition_unmet';
   if (row === 'stage' && pairingBlocked(state, actor, card, scope)) return 'combo_blocked';
@@ -328,6 +329,17 @@ export function livingAllies(state: BattleState, actor: Combatant): Combatant[] 
   return state.combatants.filter(c => c.alive && c.team === actor.team);
 }
 
+/** The living opposing-team combatant whose Taunt `actor` is under, or undefined when untaunted or the taunter is gone. */
+export function tauntedBy(state: BattleState, actor: Combatant): Combatant | undefined {
+  const source = actor.statuses.taunt?.source;
+  const taunter = source === undefined ? undefined : state.combatants[source];
+  return taunter && taunter.alive && taunter.team !== actor.team ? taunter : undefined;
+}
+
+function containsAttackAll(effects: readonly Effect[]): boolean {
+  return effects.some(effect => effect.kind === 'damageAll' || (effect.kind === 'roll' && containsAttackAll([...effect.success, ...(effect.failure ?? [])])));
+}
+
 /** Whether `targetIndex` names a living enemy of `actor`. */
 function isLivingEnemy(state: BattleState, actor: Combatant, targetIndex: number): boolean {
   const target = state.combatants[targetIndex];
@@ -347,7 +359,7 @@ function isLivingOtherAlly(state: BattleState, actor: Combatant, targetIndex: nu
  */
 export function aimOf(effects: readonly Effect[]): 'enemy' | 'ally' | undefined {
   const all = effects.flatMap(effect => effect.kind === 'roll' ? [...effect.success, ...(effect.failure ?? [])] : [effect]);
-  if (all.some(effect => effect.kind === 'damage' || effect.kind === 'poison' || effect.kind === 'disarm')) return 'enemy';
+  if (all.some(effect => effect.kind === 'damage' || effect.kind === 'poison' || effect.kind === 'disarm' || effect.kind === 'taunt')) return 'enemy';
   if (all.some(effect => effect.kind === 'defendOther')) return 'ally';
   return undefined;
 }
@@ -375,6 +387,8 @@ function resolveAllyTarget(state: BattleState, actor: Combatant, targetIndex: nu
 
 /** Enemy-targeted effects use an explicit living enemy when given, else the first living enemy; else none. */
 function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: number | undefined): Combatant | undefined {
+  const taunter = tauntedBy(state, actor);
+  if (taunter) return taunter;
   if (targetIndex !== undefined) return isLivingEnemy(state, actor, targetIndex) ? state.combatants[targetIndex] : undefined;
   return livingEnemies(state, actor)[0];
 }
@@ -404,6 +418,11 @@ function applyStatus(target: Combatant, kind: 'poison' | 'strength' | 'frail' | 
   const existing = target.statuses[kind];
   const total = Math.max(-99, Math.min(99, (existing?.amount ?? 0) + amount));
   target.statuses[kind] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration) };
+}
+
+/** Taunts `target` on behalf of the combatant at `sourceIndex`: the longer duration wins and the newer taunter becomes the source. */
+function applyTaunt(target: Combatant, sourceIndex: number, duration: number): void {
+  target.statuses.taunt = { amount: 0, duration: Math.max(target.statuses.taunt?.duration ?? 0, duration), source: sourceIndex };
 }
 
 /** The action play whose effects are resolving: the card, and the outcome its Roll is forced to (planner only). */
@@ -483,6 +502,14 @@ function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targe
       if (target) applyStatus(target, 'disarm', 0, effect.duration);
       break;
     }
+    case 'taunt': {
+      const target = resolveEnemyTarget(state, actor, targetIndex);
+      if (target) applyTaunt(target, state.combatants.indexOf(actor), effect.duration);
+      break;
+    }
+    case 'tauntAll':
+      for (const target of livingEnemies(state, actor)) applyTaunt(target, state.combatants.indexOf(actor), effect.duration);
+      break;
     case 'shieldTeam':
       for (const ally of livingAllies(state, actor)) {
         ally.block += effect.amount;

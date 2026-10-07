@@ -41,6 +41,10 @@ export type Effect =
   | { kind: 'strength' | 'frail'; amount: number; duration: number }
   /** Disarms one enemy for its next `duration` turns: it can't play damage-tagged cards (tags.ts). */
   | { kind: 'disarm'; duration: number }
+  /** Taunts one enemy for its next `duration` turns: its enemy-aimed effects must target the taunter, and it can't play attack-all cards. */
+  | { kind: 'taunt'; duration: number }
+  /** Taunts every living enemy of the source for `duration` of their turns. */
+  | { kind: 'tauntAll'; duration: number }
   | { kind: 'shieldTeam'; amount: number }
   /** Grants block, scaled by the source's statuses, to one chosen living ally other than the source. */
   | { kind: 'defendOther'; amount: number }
@@ -96,7 +100,11 @@ export interface Combatant {
   defendedLastTurn: boolean;
 }
 /** A status held by a combatant; what each kind does lives in the status behaviour table (statuses.ts). */
-export interface Status { amount: number; duration: number; }
+export interface Status {
+  amount: number; duration: number;
+  /** Index of the combatant who applied the status; only Taunt carries one. */
+  source?: number;
+}
 export interface ComboSlot {
   cardId: string; ownerIndex: number; key: ComboKey; stagedTurn: number;
   /** The living enemy, or living ally other than the owner, targeted when staging; absent when none was named. */
@@ -114,7 +122,7 @@ export interface BattleState {
   initiative: InitiativeEntry[];
 }
 export type Intent = { kind: 'PLAY_CARD'; cardIndex: number; row: CardRow; targetIndex?: number } | { kind: 'END_TURN' };
-export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target' | 'condition_unmet' | 'combo_blocked' | 'disarmed';
+export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' | 'row_unavailable' | 'insufficient_resource' | 'invalid_target' | 'condition_unmet' | 'combo_blocked' | 'disarmed' | 'taunted';
 
 /** How round 1's turn order is formed; later rounds always roll plain initiative. */
 export type BattleOpening = { kind: 'initiative' } | { kind: 'teamFirst'; team: number } | { kind: 'surprise'; team: number };

@@ -117,7 +117,7 @@ function effectsValue(state: BattleState, source: Combatant, effects: readonly E
           + (1 - chance) * effectsValue(state, source, effect.failure ?? [], context);
         break;
       }
-      case 'draw': case 'disarm': break;
+      case 'draw': case 'disarm': case 'taunt': case 'tauntAll': break;
     }
   }
   return value;

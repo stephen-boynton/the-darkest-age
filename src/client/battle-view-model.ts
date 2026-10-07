@@ -547,6 +547,8 @@ function describeEffect(effect: Effect): string {
 		case 'strength': return `strength ${effect.amount}`;
 		case 'frail': return `frail ${effect.amount}`;
 		case 'disarm': return `disarm ${effect.duration} ${effect.duration === 1 ? 'turn' : 'turns'}`;
+		case 'taunt': return `taunt ${effect.duration} ${effect.duration === 1 ? 'turn' : 'turns'}`;
+		case 'tauntAll': return `taunt all ${effect.duration} ${effect.duration === 1 ? 'turn' : 'turns'}`;
 		case 'shieldTeam': return `shield team ${effect.amount}`;
 		case 'defendOther': return `block an ally ${effect.amount}`;
 		case 'damageAll': return `deal ${effect.amount} to all enemies`;
@@ -632,6 +634,8 @@ function effectPhrase(effect: Effect): string {
 		case 'strength': return `gain ${effect.amount} strength for ${plural(effect.duration, 'turn')}`;
 		case 'frail': return `gain ${effect.amount} frail for ${plural(effect.duration, 'turn')}`;
 		case 'disarm': return `disarm an enemy for ${plural(effect.duration, 'turn')}`;
+		case 'taunt': return `taunt an enemy for ${plural(effect.duration, 'turn')}`;
+		case 'tauntAll': return `taunt all enemies for ${plural(effect.duration, 'turn')}`;
 		case 'roll': {
 			const success = `on ${faceRange(effect.hitsOn, effect.sides)}, ${phraseList(effect.success)}`;
 			const failure = effect.failure?.length ? `; on ${faceRange(1, effect.hitsOn - 1)}, ${phraseList(effect.failure)}` : '';

@@ -734,7 +734,7 @@ test('unavailable rows are disabled with their server-provided reason', () => {
 });
 
 test('every server rejection reason carries through as the row\'s disabled reason', () => {
-	const reasons = ['battle_over', 'out_of_turn', 'invalid_card_index', 'row_unavailable', 'insufficient_resource', 'invalid_target', 'condition_unmet', 'combo_blocked', 'disarmed'] as const;
+	const reasons = ['battle_over', 'out_of_turn', 'invalid_card_index', 'row_unavailable', 'insufficient_resource', 'invalid_target', 'condition_unmet', 'combo_blocked', 'disarmed', 'taunted'] as const;
 	for (const reason of reasons) {
 		const [card] = handCards(viewWithHand(['ember']), [
 			{ cardIndex: 0, availableRows: [], unavailableReasons: { action: reason, stage: reason }, targetIndices: { action: [], stage: [] } }
