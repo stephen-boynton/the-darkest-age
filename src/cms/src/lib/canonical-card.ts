@@ -21,6 +21,8 @@ export const SUPPORTED_EFFECT_KINDS = [
 	'damageAll',
 	'loseHp',
 	'disarm',
+	'taunt',
+	'tauntAll',
 	'roll',
 ] as const;
 
@@ -37,6 +39,8 @@ export type CanonicalEffect =
 	| { kind: 'damageAll'; amount: number }
 	| { kind: 'loseHp'; amount: number }
 	| { kind: 'disarm'; duration: number }
+	| { kind: 'taunt'; duration: number }
+	| { kind: 'tauntAll'; duration: number }
 	| CanonicalRoll;
 
 /** A Roll: one die roll; `success` fires on a face ≥ `hitsOn`, else `failure` (or nothing when absent). Only in an action list. */
@@ -214,10 +218,10 @@ function validateCanonicalEffect(effect: unknown, path: string, placement: Effec
 	if (kind === 'loseHp' && placement === 'combo') {
 		return [`${path} is loseHp; Roll / Lose HP can't be a combo effect — it belongs in the card's action`];
 	}
-	if (kind === 'disarm') {
-		if (Object.hasOwn(effect, 'amount')) errors.push(`${path} is disarm, which takes only a duration; remove its amount`);
+	if (kind === 'disarm' || kind === 'taunt' || kind === 'tauntAll') {
+		if (Object.hasOwn(effect, 'amount')) errors.push(`${path} is ${kind}, which takes only a duration; remove its amount`);
 		const duration = effect.duration;
-		if (typeof duration !== 'number' || !Number.isInteger(duration) || duration < 1) errors.push(`${path}.duration must be an integer of at least 1 for disarm`);
+		if (typeof duration !== 'number' || !Number.isInteger(duration) || duration < 1) errors.push(`${path}.duration must be an integer of at least 1 for ${kind}`);
 		return errors;
 	}
 	const amount = effect.amount;

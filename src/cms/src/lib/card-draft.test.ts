@@ -598,6 +598,32 @@ describe('Disarm', () => {
 	})
 })
 
+describe('Taunt', () => {
+	for (const [kind, effectType] of [['taunt', 'taunt'], ['tauntAll', 'taunt_all']] as const) {
+		const card: CanonicalCard = { id: kind, name: kind, colour: 'blue', actionCost: 1, action: [{ kind, duration: 2 }] }
+
+		it(`${kind} loads with only a duration and saves back unchanged`, () => {
+			const draft = canonicalCardToDraft(card)
+			expect(draft.action.effects[0]).toEqual({ kind: 'effect', effectType, params: { duration: 2 } })
+			expect(validateDraft(draft)).toEqual([])
+			expect(draftToCanonicalCard(draft).card).toEqual(card)
+		})
+
+		it(`${kind} needs a duration of at least 1`, () => {
+			const draft = canonicalCardToDraft(card)
+			effectAt(draft, 0).params.duration = 0
+			expect(validateDraft(draft)).toContainEqual({ field: 'action.effects[0].params.duration', message: "'duration' must be positive" })
+		})
+
+		it(`${kind} can be the combo effect`, () => {
+			const draft = gatedDraft()
+			draft.combo = { ...draft.combo, effectType, params: { duration: 1 } }
+			expect(validateDraft(draft)).toEqual([])
+			expect(draftToCanonicalCard(draft).card.combo).toMatchObject({ effect: { kind, duration: 1 } })
+		})
+	}
+})
+
 describe('Roll items (chance cards ticket 17)', () => {
 	const recklessBlow: CanonicalCard = {
 		id: 'reckless_blow',

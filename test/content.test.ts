@@ -324,6 +324,25 @@ test('disarm with an amount, or a duration that is not an integer of at least 1,
   }
 });
 
+test('taunt and tauntAll with a duration of at least 1 are valid in an action and a combo effect', () => {
+  for (const kind of ['taunt', 'tauntAll'] as const) {
+    const content = validContent();
+    content.cards[0]!.action = [{ kind, duration: 1 }];
+    assert.deepEqual(validateContent(content).cards[0]!.action, [{ kind, duration: 1 }]);
+    validateContent(withComboCard({ key: 'strike', effect: { kind, duration: 1 }, expiresAfterTurn: 1 }, { action: [{ kind, duration: 2 }] }));
+  }
+});
+
+test('taunt with an amount, or a duration that is not an integer of at least 1, fails naming the card', () => {
+  for (const kind of ['taunt', 'tauntAll']) {
+    for (const effect of [{ kind }, { kind, duration: 0 }, { kind, duration: 1.5 }, { kind, duration: 1, amount: 2 }]) {
+      const content = validContent();
+      content.cards[0]!.action = [effect];
+      assert.throws(() => validateContent(content), /attack.*taunt/i, JSON.stringify(effect));
+    }
+  }
+});
+
 test('an authored damage tag fails: it is derived from the effects', () => {
   const content = validContent();
   content.cards[0]!.tags = ['damage'];
