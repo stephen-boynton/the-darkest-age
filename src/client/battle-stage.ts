@@ -618,7 +618,7 @@ function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars
 	group.setAttr('restX', rect.x);
 	const text = (config: Konva.TextConfig): Konva.Text => new Konva.Text({ fontFamily: FONT, fill: TEXT, fontSize: 16, x: 12, width: rect.width - 24, ...config });
 	// A status with no amount, such as disarm, reads as its name alone.
-	const statuses = panel.statuses.map(status => (status.amount === 0 ? status.name : `${status.name} ${status.amount}`)).join(', ');
+	const statuses = panel.statuses.map(status => (status.taunter !== undefined ? `taunted by ${status.taunter}` : status.amount === 0 ? status.name : `${status.name} ${status.amount}`)).join(', ');
 
 	group.add(
 		new Konva.Rect({

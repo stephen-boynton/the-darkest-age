@@ -16,7 +16,7 @@ export interface PublicCombatantView {
   hp: number; maxHp: number; energy: number; maxEnergy: number; block: number;
   hand: string[] | null; deckCount: number; handCount: number;
   discard: string[]; exhaust: string[];
-  statuses: Record<string, { amount: number; duration: number }>;
+  statuses: Record<string, { amount: number; duration: number; /** Seat index of the combatant who applied it (Taunt only). */ source?: number }>;
   defended: boolean;
   defendedLastTurn: boolean;
   /** Whether its class's one-shot trait has fired; present exactly when it has a trait. The trait itself is class content. */
