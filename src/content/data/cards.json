@@ -264,15 +264,23 @@
 		"name": "Taunt",
 		"colour": "blue",
 		"actionCost": 1,
-		"exhaust": true,
-		"art_family": "Sound_Card",
-		"art_tier": 4,
 		"action": [
 			{
 				"kind": "taunt",
 				"duration": 2
 			}
-		]
+		],
+		"exhaust": true,
+		"art_family": "Sound_Card",
+		"art_tier": 4,
+		"combo": {
+			"key": "strike",
+			"effect": {
+				"kind": "tauntAll",
+				"duration": 1
+			},
+			"expiresAfterTurn": 1
+		}
 	},
 	{
 		"id": "distract",
