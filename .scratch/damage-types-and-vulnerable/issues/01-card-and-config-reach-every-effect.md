@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Blocked by: None (can start immediately)
 
 # 01: Pass the card and rules config to every effect
