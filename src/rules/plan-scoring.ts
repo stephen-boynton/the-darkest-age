@@ -1,5 +1,6 @@
 import type { ScoringWeights } from './ai-profiles.js';
 import { hitChance } from './roll.js';
+import { hasTag } from './tags.js';
 import type { BattleState, CardDefinition, Combatant, ComboKey, ComboScope, ComboSlot, Effect, Status } from './types.js';
 import { computeValidActions } from './valid-actions.js';
 
@@ -154,8 +155,10 @@ function expectedTurnDamage(enemy: Combatant, cards: ReadonlyMap<string, CardDef
     const card = cards.get(cardId);
     if (!card) continue;
     cost += card.actionCost;
+    // Strength boosts only melee hits.
+    const bonus = hasTag(card, 'melee') ? strength : 0;
     for (const effect of card.action) {
-      if (effect.kind === 'damage' || effect.kind === 'damageAll') damage += Math.max(effect.amount + strength, 0);
+      if (effect.kind === 'damage' || effect.kind === 'damageAll') damage += Math.max(effect.amount + bonus, 0);
     }
   }
   const meanCost = cost / pool.length;

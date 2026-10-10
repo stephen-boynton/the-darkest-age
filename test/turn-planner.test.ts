@@ -28,7 +28,9 @@ const cards = new Map([
   card('ember', { action: [{ kind: 'damage', amount: 2 }], combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
   card('spark', { action: [{ kind: 'damage', amount: 2 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 3 }, expiresAfterTurn: 1 } }),
   card('heavy', { actionCost: 2, action: [{ kind: 'damage', amount: 12 }] }),
-  card('disarm', { colour: 'blue', action: [{ kind: 'disarm', duration: 1 }] })
+  card('disarm', { colour: 'blue', action: [{ kind: 'disarm', duration: 1 }] }),
+  card('club', { tags: ['melee'], action: [{ kind: 'damage', amount: 3 }] }),
+  card('cinder', { tags: ['fire'], action: [{ kind: 'damage', amount: 3 }] })
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
@@ -70,6 +72,16 @@ test('the planner disarms an enemy whose next turn would kill it', () => {
     planner({ hp: 5, hand: ['attack', 'disarm'], energy: 1 })
   ]);
   assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 0 });
+});
+
+test('the planner counts enemy strength only toward melee cards in the damage it expects', () => {
+  // The hero draws one 3-damage card a turn with strength 3: a melee hit kills the planner on 5, a fire hit doesn't.
+  const facing = (cardId: string) => battle([
+    hero('a', { deck: [cardId, cardId, cardId], handDraw: 1, maxEnergy: 1, energy: 1, statuses: { strength: { amount: 3, duration: 3 } } }),
+    planner({ hp: 5, hand: ['attack', 'defend'], energy: 1 })
+  ]);
+  assert.deepEqual(chooseEnemyIntent(facing('club'), cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' }, 'defends against melee');
+  assert.deepEqual(chooseEnemyIntent(facing('cinder'), cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 }, 'attacks against fire');
 });
 
 test('the planner wins the battle outright when it can, whatever else is on offer', () => {
