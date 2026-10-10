@@ -1,7 +1,7 @@
 import type { CardDefinition, Effect } from './types.js';
 
 /** Every card tag: a closed list, so a rule can ask "does this card have tag X?" (ADR 0010). */
-export const CARD_TAGS = ['damage'] as const;
+export const CARD_TAGS = ['damage', 'fire', 'melee'] as const;
 export type CardTag = typeof CARD_TAGS[number];
 
 /**

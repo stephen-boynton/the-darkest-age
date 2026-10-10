@@ -9,7 +9,7 @@ import { CARD_TAGS, DERIVED_TAGS, type CardTag } from '../rules/tags.js';
 import { COMBO_KEYS, type AiProfileId, type CardDefinition, type ComboDefinition, type ComboKey, type Controller, type Effect, type Mode, type StagingCondition } from '../rules/types.js';
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
-export type RawEffect = { kind: string; amount?: unknown; duration?: unknown; sides?: unknown; hitsOn?: unknown; success?: unknown; failure?: unknown };
+export type RawEffect = { kind: string; amount?: unknown; duration?: unknown; tag?: unknown; sides?: unknown; hitsOn?: unknown; success?: unknown; failure?: unknown };
 export type RawCard = { id?: string; name?: string; colour?: string; actionCost?: number; exhaust?: unknown; tags?: unknown; action?: RawEffect[]; combo?: { key?: unknown; conditions?: unknown; effect: RawEffect; expiresAfterTurn?: unknown }; art_family?: unknown; art_tier?: unknown };
 export type RawDeck = { name?: unknown; description?: unknown; cards?: unknown };
 export type RawContent = {
@@ -42,7 +42,7 @@ export interface ContentCatalog {
   addedEnemyAiProfile?: string;
 }
 
-const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll', 'loseHp', 'roll', 'disarm', 'taunt', 'tauntAll']);
+const EFFECT_KINDS = new Set(['damage', 'defend', 'heal', 'draw', 'poison', 'strength', 'frail', 'shieldTeam', 'defendOther', 'damageAll', 'loseHp', 'roll', 'disarm', 'taunt', 'tauntAll', 'vulnerable']);
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -70,6 +70,13 @@ function validateEffect(effect: RawEffect, cardId: string, placement: EffectPlac
   if (effect.kind === 'disarm' || effect.kind === 'taunt' || effect.kind === 'tauntAll') {
     if (Object.hasOwn(effect, 'amount')) throw new Error(`Card ${cardId} has a ${effect.kind} effect with an amount; ${effect.kind} takes only a duration`);
     if (requireNumber(effect.duration, `${cardId} ${effect.kind} duration`) < 1) throw new Error(`Card ${cardId} has a ${effect.kind} effect whose duration is not at least 1`);
+    return;
+  }
+  if (effect.kind === 'vulnerable') {
+    // Any known tag, the derived damage tag included: Vulnerable to damage amplifies every damage hit.
+    if (!(CARD_TAGS as readonly unknown[]).includes(effect.tag)) throw new Error(`Card ${cardId} has a vulnerable effect with an unknown tag: ${String(effect.tag)}`);
+    if (requireNumber(effect.amount, `${cardId} vulnerable amount`) < 1) throw new Error(`Card ${cardId} has a vulnerable effect whose amount is not at least 1`);
+    if (requireNumber(effect.duration, `${cardId} vulnerable duration`) < 1) throw new Error(`Card ${cardId} has a vulnerable effect whose duration is not at least 1`);
     return;
   }
   const amount = requireNumber(effect.amount, `${cardId} effect amount`);

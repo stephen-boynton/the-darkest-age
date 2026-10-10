@@ -343,6 +343,25 @@ test('taunt with an amount, or a duration that is not an integer of at least 1, 
   }
 });
 
+test('vulnerable with a known tag and a positive amount and duration is valid in an action, a Roll branch and a combo effect', () => {
+  const fire = { kind: 'vulnerable', tag: 'fire', amount: 2, duration: 2 };
+  assert.deepEqual(validateContent(withAction([fire])).cards[0]!.action, [fire]);
+  assert.doesNotThrow(() => validateContent(withAction([{ kind: 'vulnerable', tag: 'damage', amount: 1, duration: 1 }])), 'the derived damage tag');
+  assert.doesNotThrow(() => validateContent(withAction([roll({ success: [fire], failure: [fire] })])));
+  assert.doesNotThrow(() => validateContent(withComboCard({ key: 'strike', effect: fire, expiresAfterTurn: 1 })));
+});
+
+test('vulnerable with an unknown tag, or an amount or duration that is not a positive integer, fails naming the card', () => {
+  const effects = [
+    { kind: 'vulnerable', amount: 2, duration: 2 }, { kind: 'vulnerable', tag: 'frost', amount: 2, duration: 2 },
+    { kind: 'vulnerable', tag: 'fire', duration: 2 }, { kind: 'vulnerable', tag: 'fire', amount: 0, duration: 2 },
+    { kind: 'vulnerable', tag: 'fire', amount: -1, duration: 2 }, { kind: 'vulnerable', tag: 'fire', amount: 1.5, duration: 2 },
+    { kind: 'vulnerable', tag: 'fire', amount: 2 }, { kind: 'vulnerable', tag: 'fire', amount: 2, duration: 0 },
+    { kind: 'vulnerable', tag: 'fire', amount: 2, duration: 1.5 }
+  ];
+  for (const effect of effects) assert.throws(() => validateContent(withAction([effect])), /attack.*vulnerable/i, JSON.stringify(effect));
+});
+
 test('an authored damage tag fails: it is derived from the effects', () => {
   const content = validContent();
   content.cards[0]!.tags = ['damage'];
@@ -350,7 +369,7 @@ test('an authored damage tag fails: it is derived from the effects', () => {
 });
 
 test('an unknown tag, or tags that are not a list, fail naming the card', () => {
-  for (const tags of [['fire'], 'damage', [3]]) {
+  for (const tags of [['frost'], 'damage', [3]]) {
     const content = validContent();
     content.cards[0]!.tags = tags;
     assert.throws(() => validateContent(content), /attack.*tag/i, JSON.stringify(tags));
