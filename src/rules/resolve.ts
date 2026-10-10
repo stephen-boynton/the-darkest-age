@@ -399,7 +399,8 @@ function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: n
  * modifiers (clamped at zero), then the target's incoming modifiers for the source card's tags, rounded half up.
  */
 function hitAmount(actor: Combatant, target: Combatant, amount: number, behaviours: StatusBehaviours, source: EffectSource): number {
-  return incomingDamage(target, outgoingDamage(actor, amount, behaviours), cardTags(source.card), defaultVulnerablePercentPerStack(source.config), behaviours);
+  const tags = cardTags(source.card);
+  return incomingDamage(target, outgoingDamage(actor, amount, tags, behaviours), tags, defaultVulnerablePercentPerStack(source.config), behaviours);
 }
 
 /** Applies damage through the target's block first; emits the hp loss and blocked amounts. */

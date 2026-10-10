@@ -11,10 +11,10 @@ const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition
 } as CardDefinition];
 
 const cards = new Map([
-  card('flare', { action: [{ kind: 'damage', amount: 5 }], combo: { key: 'strike', effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 1 } }),
-  card('volley', { action: [{ kind: 'damage', amount: 2 }, { kind: 'damage', amount: 3 }], combo: { key: 'strike', effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 1 } }),
+  card('flare', { tags: ['melee'], action: [{ kind: 'damage', amount: 5 }], combo: { key: 'strike', effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 1 } }),
+  card('volley', { tags: ['melee'], action: [{ kind: 'damage', amount: 2 }, { kind: 'damage', amount: 3 }], combo: { key: 'strike', effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 1 } }),
   card('bare', { action: [], combo: { key: 'strike',  effect: { kind: 'heal', amount: 3 }, expiresAfterTurn: 1 } }),
-  card('ember', { combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
+  card('ember', { tags: ['melee'], combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
   card('wait', { action: [{ kind: 'heal', amount: 0 }] })
 ]);
 

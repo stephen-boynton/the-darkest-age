@@ -9,9 +9,12 @@ const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition
   id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
-  card('attack', { action: [{ kind: 'damage', amount: 6 }] }),
+  card('attack', { tags: ['melee'], action: [{ kind: 'damage', amount: 6 }] }),
+  card('firebolt', { tags: ['fire'], action: [{ kind: 'damage', amount: 6 }] }),
+  card('arrow', { tags: ['ranged'], action: [{ kind: 'damage', amount: 6 }] }),
+  card('flaming_blade', { tags: ['fire', 'melee'], action: [{ kind: 'damage', amount: 6 }] }),
   card('defend', { action: [{ kind: 'defend', amount: 5 }] }),
-  card('weak_hit', { action: [{ kind: 'damage', amount: 3 }] }),
+  card('weak_hit', { tags: ['melee'], action: [{ kind: 'damage', amount: 3 }] }),
   card('mend', { action: [{ kind: 'heal', amount: 3 }] }),
   card('poison_vial', { action: [{ kind: 'poison', amount: 3, duration: 2 }] }),
   card('buff', { action: [{ kind: 'strength', amount: 2, duration: 2 }] }),
@@ -182,6 +185,19 @@ test('strength adds to attack damage; frail subtracts from defend; results floor
   // Frail 10 against defend 5 floors the defend gain at 0.
   after = play(after, 1, 'defend').state;
   assert.equal(after.combatants[1]!.block, 0);
+});
+
+test('strength does not add to a fire-only or ranged-only hit', () => {
+  const strong = { strength: { amount: 2, duration: 2 } };
+  for (const cardId of ['firebolt', 'arrow']) {
+    const s = state({ combatants: [combatant('a', 0, { hand: [cardId], statuses: strong }), combatant('b', 1)] });
+    assert.equal(play(s, 0, cardId).state.combatants[1]!.hp, 14, `${cardId}: 6 base, no strength`);
+  }
+});
+
+test('strength adds to a card tagged both fire and melee', () => {
+  const s = state({ combatants: [combatant('a', 0, { hand: ['flaming_blade'], statuses: { strength: { amount: 2, duration: 2 } } }), combatant('b', 1)] });
+  assert.equal(play(s, 0, 'flaming_blade').state.combatants[1]!.hp, 12, '6 base + 2 strength');
 });
 
 test('strength can drive an attack to zero but never negative', () => {
