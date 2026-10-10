@@ -12,7 +12,7 @@ const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition
   id, name: id, colour: 'red', actionCost: 1, action: [], ...(def.combo ? { exhaust: true } : {}), ...def
 } as CardDefinition];
 const cards = new Map([
-  card('ember', { colour: 'red', action: [], combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
+  card('ember', { colour: 'red', tags: ['melee'], action: [], combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
   card('ember2', { colour: 'red', action: [{ kind: 'damage', amount: 3 }], combo: { key: 'strike',  effect: { kind: 'damage', amount: 3 }, expiresAfterTurn: 2 } }),
   card('frost', { colour: 'blue', combo: { key: OTHER,  effect: { kind: 'damage', amount: 5 }, expiresAfterTurn: 1 } }),
   card('ember3', { combo: { key: 'strike', effect: { kind: 'damage', amount: 2 }, expiresAfterTurn: 1 } }),

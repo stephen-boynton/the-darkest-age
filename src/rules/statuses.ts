@@ -14,8 +14,8 @@ export interface StatusBehaviour {
   onTurnStart?(owner: Combatant, status: Status, battle: StatusHookContext): void;
   /** Effects when the owner's turn ends. */
   onTurnEnd?(owner: Combatant, status: Status, battle: StatusHookContext): void;
-  /** Adjusts damage the owner deals; the total is clamped at zero after every modifier. */
-  modifyOutgoingDamage?(amount: number, status: Status): number;
+  /** Adjusts damage the owner deals with a card carrying `tags`; the total is clamped at zero after every modifier. */
+  modifyOutgoingDamage?(amount: number, status: Status, tags: ReadonlySet<CardTag>): number;
   /**
    * Adjusts a damage hit the owner takes, given the status's key. Each modifier adds to the running total, so
    * percentage bonuses taken from `hit.base` add up rather than compound; the total is rounded half up and
@@ -52,7 +52,8 @@ export const STATUS_BEHAVIOURS: StatusBehaviours = {
       if (owner.hp <= 0) die(state, owner, events);
     }
   },
-  strength: { modifyOutgoingDamage: (amount, status) => amount + status.amount },
+  // Strength is physical power: it boosts only melee hits (ADR 0016).
+  strength: { modifyOutgoingDamage: (amount, status, tags) => (tags.has('melee') ? amount + status.amount : amount) },
   frail: { modifyBlockGain: (amount, status) => amount - status.amount },
   // Gating lives in the play gate; counting down at turn end makes a duration count the victim's own turns.
   disarm: { countsDown: 'turnEnd' },
@@ -107,9 +108,9 @@ export function countDownStatuses(owner: Combatant, when: 'turnStart' | 'turnEnd
   }
 }
 
-/** Damage the owner deals from a base amount, after their status modifiers, clamped at zero. */
-export function outgoingDamage(owner: Combatant, amount: number, behaviours: StatusBehaviours): number {
-  return applyModifiers(owner, amount, (behaviour, total, status) => behaviour.modifyOutgoingDamage?.(total, status) ?? total, behaviours);
+/** Damage the owner deals from a base amount with a card carrying `tags`, after their status modifiers, clamped at zero. */
+export function outgoingDamage(owner: Combatant, amount: number, tags: ReadonlySet<CardTag>, behaviours: StatusBehaviours): number {
+  return applyModifiers(owner, amount, (behaviour, total, status) => behaviour.modifyOutgoingDamage?.(total, status, tags) ?? total, behaviours);
 }
 
 /**
