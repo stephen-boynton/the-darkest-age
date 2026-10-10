@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chooseEnemyIntent } from '../src/rules/index.js';
+import { chooseEnemyIntent, vulnerableStatus } from '../src/rules/index.js';
 import { BattleSession, createBattleSession, replay } from '../src/session/index.js';
 import { fixtureCatalog } from './content-fixture.js';
 import type { BattleEvent, BattleState, CardDefinition, Combatant, RulesConfig} from '../src/rules/types.js';
@@ -18,6 +18,7 @@ const cards = new Map([
   card('expensive', { action: [{ kind: 'damage', amount: 20 }], actionCost: 5 }),
   // A Chance card whose miss backfires: d6, hits on 4+: Deal 15, or lose 3 HP.
   card('reckless', { action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 15 }], failure: [{ kind: 'loseHp', amount: 3 }] }] }),
+  card('kindle', { tags: ['fire'], action: [{ kind: 'vulnerable', tag: 'fire', amount: 2, duration: 2 }] }),
   card('blue_ember', { colour: 'blue', action: [{ kind: 'damage', amount: 3 }], combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } })
 ]);
 
@@ -77,6 +78,15 @@ test('AI targeting skips dead combatants via livingEnemies', () => {
   const s = state([combatant('p', 0, { controller: 'human', alive: false }), combatant('p2', 0, { controller: 'human' }), ai({ hand: ['attack'] })], { activeIndex: 2 });
   const intent = chooseEnemyIntent(s, cards);
   assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 });
+});
+
+test('rules profile: a Vulnerable card is aimed at a living enemy, and the session accepts it', () => {
+  const s = state([combatant('p', 0, { controller: 'human', alive: false }), combatant('p2', 0, { controller: 'human' }), combatant('mate', 1), ai({ hand: ['kindle'] })], { activeIndex: 3 });
+  const intent = chooseEnemyIntent(s, cards);
+  assert.deepEqual(intent, { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 1 });
+  const session = new BattleSession(s, cards);
+  assert.equal(session.submitIntent(3, intent).rejection, undefined);
+  assert.deepEqual(vulnerableStatus(session.state.combatants[1]!, 'fire'), { amount: 2, duration: 2 });
 });
 
 test('a scope-blocked staging is skipped: the card is played normally instead, never staged', () => {

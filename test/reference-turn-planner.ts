@@ -4,7 +4,7 @@ import type { TurnPlanProfile } from '../src/rules/ai-profiles.js';
 import { beliefState } from '../src/rules/belief-state.js';
 import { compareScores, scoreEndOfTurn, type PlanScore } from '../src/rules/plan-scoring.js';
 import { resolve } from '../src/rules/resolve.js';
-import { defaultComboScope } from '../src/rules/types.js';
+import { defaultComboScope, defaultVulnerablePercentPerStack } from '../src/rules/types.js';
 import type { BattleState, CardDefinition, Intent, RulesConfig } from '../src/rules/types.js';
 import { computeValidActions } from '../src/rules/valid-actions.js';
 
@@ -31,7 +31,7 @@ interface PlanNode {
 export function referencePlanTurn(real: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig, profile: TurnPlanProfile): Intent {
   const state = beliefState(real);
   const actorIndex = state.activeIndex;
-  const context = { cards, comboScope: defaultComboScope(config), weights: profile.weights };
+  const context = { cards, comboScope: defaultComboScope(config), weights: profile.weights, vulnerablePercentPerStack: defaultVulnerablePercentPerStack(config) };
   const score = (leaf: BattleState): PlanScore => scoreEndOfTurn(state, leaf, actorIndex, context);
   let best: { score: PlanScore; first: Intent } = { score: score(state), first: { kind: 'END_TURN' } };
   let layer: PlanNode[] = [{ state, first: null, score: best.score }];

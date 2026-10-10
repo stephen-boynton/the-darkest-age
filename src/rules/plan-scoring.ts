@@ -1,6 +1,7 @@
 import type { ScoringWeights } from './ai-profiles.js';
 import { hitChance } from './roll.js';
-import { hasTag } from './tags.js';
+import { STATUS_BEHAVIOURS, incomingDamage, vulnerableTag } from './statuses.js';
+import { cardTags, hasTag } from './tags.js';
 import type { BattleState, CardDefinition, Combatant, ComboKey, ComboScope, ComboSlot, Effect, Status } from './types.js';
 import { computeValidActions } from './valid-actions.js';
 
@@ -17,6 +18,8 @@ export interface ScoringContext {
   cards: ReadonlyMap<string, CardDefinition>;
   comboScope: ComboScope;
   weights: ScoringWeights;
+  /** The rules config's percentage per Vulnerable stack, for the damage allies expect to take. */
+  vulnerablePercentPerStack: number;
 }
 
 /**
@@ -25,10 +28,9 @@ export interface ScoringContext {
  * (never its order).
  */
 export function scoreEndOfTurn(root: BattleState, leaf: BattleState, actorIndex: number, context: ScoringContext): PlanScore {
-  const { cards, weights } = context;
+  const { weights } = context;
   const team = root.combatants[actorIndex]!.team;
   const outcome = leaf.winnerTeam === null ? 1 : leaf.winnerTeam === team ? 2 : 0;
-  const threat = enemyThreat(leaf, team, cards);
   let enemyHpLost = 0, enemiesKilled = 0, ownHp = 0, alliesLost = 0, blockStanding = 0, statusValue = 0;
   root.combatants.forEach((before, index) => {
     const after = leaf.combatants[index]!;
@@ -40,6 +42,7 @@ export function scoreEndOfTurn(root: BattleState, leaf: BattleState, actorIndex:
       return;
     }
     if (!after.alive) { alliesLost++; return; }
+    const threat = enemyThreat(leaf, after, context);
     ownHp += after.hp;
     blockStanding += Math.min(Math.max(after.block, 0), threat);
     statusValue += statusesValue(after);
@@ -67,12 +70,15 @@ function expectedLoss(ally: Combatant, threat: number): number {
 /**
  * The expected remaining value of a combatant's statuses, good for it when positive: poison is the damage it
  * has left to deal (amount a turn over its duration, capped at the combatant's hp), strength and frail are
- * their amount over their duration, taken as one hit or one block a turn.
+ * their amount over their duration, taken as one hit or one block a turn, and each Vulnerable is its stacks over
+ * its duration, taken as one amplified hit a turn.
  */
 function statusesValue(combatant: Combatant): number {
   const remaining = (status: Status | undefined): number => status && status.duration > 0 ? status.amount * status.duration : 0;
+  const vulnerable = Object.entries(combatant.statuses)
+    .reduce((sum, [key, status]) => vulnerableTag(key) === undefined ? sum : sum + remaining(status), 0);
   return -Math.min(remaining(combatant.statuses.poison), Math.max(combatant.hp, 0))
-    + remaining(combatant.statuses.strength) - remaining(combatant.statuses.frail);
+    + remaining(combatant.statuses.strength) - remaining(combatant.statuses.frail) - vulnerable;
 }
 
 /**
@@ -109,7 +115,7 @@ function effectsValue(state: BattleState, source: Combatant, effects: readonly E
       case 'damageAll': value += weights.enemyHpLost * effect.amount * enemies; break;
       case 'defend': case 'defendOther': case 'shieldTeam': value += weights.blockStanding * effect.amount; break;
       case 'heal': value += weights.ownHp * effect.amount; break;
-      case 'poison': case 'strength': value += weights.statusValue * effect.amount * effect.duration; break;
+      case 'poison': case 'strength': case 'vulnerable': value += weights.statusValue * effect.amount * effect.duration; break;
       case 'frail': value -= weights.statusValue * effect.amount * effect.duration; break;
       case 'loseHp': value -= weights.ownHp * effect.amount; break;
       case 'roll': {
@@ -133,18 +139,19 @@ function unspentEnergy(leaf: BattleState, actorIndex: number, { cards, comboScop
 }
 
 /**
- * The damage the living enemies of `team` are expected to deal in their next turns, summed: each draws
- * `handDraw` cards from its whole card multiset and plays as many as its energy affords on average.
+ * The damage the living enemies of `ally` are expected to deal it in their next turns, summed as if every hit
+ * lands on it: each draws `handDraw` cards from its whole card multiset and plays as many as its energy
+ * affords on average. Each hit is amplified by the ally's Vulnerable to the attacking card's tags.
  */
-function enemyThreat(state: BattleState, team: number, cards: ReadonlyMap<string, CardDefinition>): number {
+function enemyThreat(state: BattleState, ally: Combatant, context: ScoringContext): number {
   let threat = 0;
   for (const enemy of state.combatants) {
-    if (enemy.alive && enemy.team !== team) threat += expectedTurnDamage(enemy, cards);
+    if (enemy.alive && enemy.team !== ally.team) threat += expectedTurnDamage(enemy, ally, context);
   }
   return threat;
 }
 
-function expectedTurnDamage(enemy: Combatant, cards: ReadonlyMap<string, CardDefinition>): number {
+function expectedTurnDamage(enemy: Combatant, target: Combatant, { cards, vulnerablePercentPerStack }: ScoringContext): number {
   // Disarm lasts through its holder's next turn, when it can play none of its damage cards.
   if (enemy.statuses.disarm) return 0;
   const pool = [...enemy.deck, ...enemy.discard, ...enemy.hand];
@@ -158,7 +165,9 @@ function expectedTurnDamage(enemy: Combatant, cards: ReadonlyMap<string, CardDef
     // Strength boosts only melee hits.
     const bonus = hasTag(card, 'melee') ? strength : 0;
     for (const effect of card.action) {
-      if (effect.kind === 'damage' || effect.kind === 'damageAll') damage += Math.max(effect.amount + bonus, 0);
+      if (effect.kind === 'damage' || effect.kind === 'damageAll') {
+        damage += incomingDamage(target, Math.max(effect.amount + bonus, 0), cardTags(card), vulnerablePercentPerStack, STATUS_BEHAVIOURS);
+      }
     }
   }
   const meanCost = cost / pool.length;

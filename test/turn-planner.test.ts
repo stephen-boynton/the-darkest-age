@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chooseEnemyIntent, nextRandom } from '../src/rules/index.js';
+import { chooseEnemyIntent, nextRandom, vulnerableKey } from '../src/rules/index.js';
 import { BattleSession } from '../src/session/index.js';
 import { runBalance } from '../src/sim/index.js';
 import { fixtureCatalog } from './content-fixture.js';
@@ -30,7 +30,9 @@ const cards = new Map([
   card('heavy', { actionCost: 2, action: [{ kind: 'damage', amount: 12 }] }),
   card('disarm', { colour: 'blue', action: [{ kind: 'disarm', duration: 1 }] }),
   card('club', { tags: ['melee'], action: [{ kind: 'damage', amount: 3 }] }),
-  card('cinder', { tags: ['fire'], action: [{ kind: 'damage', amount: 3 }] })
+  card('cinder', { tags: ['fire'], action: [{ kind: 'damage', amount: 3 }] }),
+  card('kindle', { tags: ['fire'], action: [{ kind: 'vulnerable', tag: 'fire', amount: 2, duration: 2 }] }),
+  card('flicker', { tags: ['fire'], action: [{ kind: 'damage', amount: 1 }], combo: { key: 'strike', effect: { kind: 'vulnerable', tag: 'fire', amount: 3, duration: 2 }, expiresAfterTurn: 1 } })
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
@@ -82,6 +84,28 @@ test('the planner counts enemy strength only toward melee cards in the damage it
   ]);
   assert.deepEqual(chooseEnemyIntent(facing('club'), cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' }, 'defends against melee');
   assert.deepEqual(chooseEnemyIntent(facing('cinder'), cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 }, 'attacks against fire');
+});
+
+test('the planner plays Kindle before a fire attack, on the same target', () => {
+  const s = battle([hero('a'), hero('b'), planner({ hand: ['cinder', 'kindle'], energy: 2 })]);
+  const intents = playTurn(s);
+  assert.deepEqual(intents, [
+    { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 0 },
+    { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 },
+    { kind: 'END_TURN' }
+  ]);
+});
+
+test('the planner counts its own Vulnerable toward the damage it expects, for matching cards only', () => {
+  // The hero draws one 3-damage card a turn. Fire Vulnerable 2 (+50%) makes a fire hit 5, killing the planner on 4.
+  const facing = (cardId: string) => battle([
+    hero('a', { deck: [cardId, cardId, cardId], handDraw: 1, maxEnergy: 1, energy: 1 }),
+    planner({ hp: 4, hand: ['attack', 'defend'], energy: 1, statuses: { [vulnerableKey('fire')]: { amount: 2, duration: 3 } } })
+  ]);
+  assert.deepEqual(chooseEnemyIntent(facing('cinder'), cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action' }, 'defends against fire');
+  assert.deepEqual(chooseEnemyIntent(facing('club'), cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 }, 'attacks against melee');
+  // At 5% a stack the fire hit is 3.3, rounded to 3: not lethal.
+  assert.deepEqual(chooseEnemyIntent(facing('cinder'), cards, { vulnerablePercentPerStack: 5 }), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 }, 'attacks at 5% a stack');
 });
 
 test('the planner wins the battle outright when it can, whatever else is on offer', () => {
@@ -237,6 +261,11 @@ test('the planner stages a combo card for its ally to close when it has nothing 
   assert.deepEqual(playTurn(s)[0], { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage', targetIndex: 0 });
 });
 
+test('the planner values a Vulnerable combo version: it stages it for its ally rather than taking a small hit', () => {
+  const s = battle([hero('a'), combatant('m', 1, { deck: ['flicker', 'flicker'] }), planner({ hand: ['flicker'], energy: 1 })]);
+  assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'stage', targetIndex: 0 });
+});
+
 test('the planner plans a self-combo: staging two key-matching cards in one turn beats playing them apart', () => {
   const s = battle([hero('a'), planner({ hand: ['ember', 'ember'], energy: 2 })]);
   const first = chooseEnemyIntent(s, cards);
@@ -252,6 +281,11 @@ test('the planner plans a self-combo: staging two key-matching cards in one turn
 test('the planner poisons rather than ending its turn with the energy unspent', () => {
   const s = battle([hero('a'), planner({ hand: ['venom'], energy: 1 })]);
   assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: 0 });
+});
+
+test('the planner credits Vulnerable left on an enemy: it plays Kindle over a block nothing will hit', () => {
+  const s = battle([hero('a'), planner({ hand: ['defend', 'kindle'], energy: 1 })]);
+  assert.deepEqual(chooseEnemyIntent(s, cards), { kind: 'PLAY_CARD', cardIndex: 1, row: 'action', targetIndex: 0 });
 });
 
 test('the planner blocks damage it expects to take when it has nothing better to do', () => {

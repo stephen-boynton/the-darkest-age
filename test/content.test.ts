@@ -69,6 +69,18 @@ test('shipped mode seats name classes: coop fields a Warden, a Pyrotechnik and a
   assert.equal(catalog.addedEnemyClass, 'baby_spider');
 });
 
+test('the Pyrotechnik deck ramps with Kindle: one Kindle in place of an Aflame', () => {
+  const catalog = loadContentCatalog();
+  const kindle = catalog.cards.find(c => c.id === 'kindle')!;
+  assert.equal(kindle.name, 'Kindle');
+  assert.equal(kindle.actionCost, 1);
+  assert.deepEqual(kindle.tags, ['fire']);
+  assert.deepEqual(kindle.action, [{ kind: 'vulnerable', tag: 'fire', amount: 2, duration: 2 }]);
+  const deck = catalog.decks.get('pyrotechnik')!.cards;
+  const count = (id: string) => deck.filter(cardId => cardId === id).length;
+  assert.deepEqual([deck.length, count('kindle'), count('aflame')], [10, 1, 2]);
+});
+
 test('the shipped catalog carries Sharpshot, Fireball and Opportunity Attack as strike combo cards', () => {
   const catalog = loadContentCatalog();
   const byId = new Map(catalog.cards.map(c => [c.id, c]));
