@@ -18,6 +18,8 @@ function effectText(effect: CanonicalEffect): string {
 		case 'strength':
 		case 'frail':
 			return `${effect.kind} ${effect.amount} (${effect.duration}t)`;
+		case 'vulnerable':
+			return `vulnerable ${effect.tag === 'damage' ? 'all damage' : effect.tag} ${effect.amount} (${effect.duration}t)`;
 		case 'roll': {
 			const success = effect.success.map(effectText).join(', ');
 			const failure = effect.failure?.length ? ` | else: ${effect.failure.map(effectText).join(', ')}` : '';

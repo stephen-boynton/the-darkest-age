@@ -18,6 +18,7 @@ import {
 	DAMAGE_TYPE_OPTIONS,
 	derivedTags,
 	setTag,
+	VULNERABLE_TAG_OPTIONS,
 } from './card-draft'
 import type { CanonicalCard, CanonicalRoll } from './canonical-card'
 import type { CardDraft, ConditionDraft, EffectDraft, RollDraft } from './card-draft'
@@ -632,6 +633,63 @@ describe('Taunt', () => {
 			expect(draftToCanonicalCard(draft).card.combo).toMatchObject({ effect: { kind, duration: 1 } })
 		})
 	}
+})
+
+// Damage types (ADR 0016): a designer authors a Vulnerable effect.
+describe('Vulnerable', () => {
+	const kindle: CanonicalCard = {
+		id: 'kindle',
+		name: 'Kindle',
+		colour: 'red',
+		actionCost: 1,
+		tags: ['fire'],
+		action: [{ kind: 'vulnerable', tag: 'fire', amount: 2, duration: 2 }],
+	}
+
+	it('loads as a vulnerable effect with a tag, amount and duration and saves back unchanged', () => {
+		const draft = canonicalCardToDraft(kindle)
+		expect(draft.action.effects[0]).toEqual({ kind: 'effect', effectType: 'vulnerable', params: { tag: 'fire', amount: 2, duration: 2 } })
+		expect(validateDraft(draft)).toEqual([])
+		expect(draftToCanonicalCard(draft).card).toEqual(kindle)
+	})
+
+	it('round-trips in a Roll branch and as the combo effect, including vulnerable to all damage', () => {
+		const card: CanonicalCard = {
+			...kindle,
+			action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'vulnerable', tag: 'melee', amount: 1, duration: 3 }] }],
+			combo: { key: 'strike', effect: { kind: 'vulnerable', tag: 'damage', amount: 2, duration: 1 }, expiresAfterTurn: 1 },
+		}
+		const draft = canonicalCardToDraft(card)
+		expect(rollAt(draft, 0).success).toEqual([{ effectType: 'vulnerable', params: { tag: 'melee', amount: 1, duration: 3 } }])
+		expect(draft.combo).toMatchObject({ effectType: 'vulnerable', params: { tag: 'damage', amount: 2, duration: 1 } })
+		expect(validateDraft(draft)).toEqual([])
+		expect(draftToCanonicalCard(draft).card).toEqual(card)
+	})
+
+	it('starts a newly picked vulnerable effect on the first damage type', () => {
+		const draft = canonicalCardToDraft(kindle)
+		setActionItemType(draft, 0, 'vulnerable')
+		expect(effectAt(draft, 0).params).toEqual({ tag: 'fire', amount: 1, duration: 1 })
+		expect(validateDraft(draft)).toEqual([])
+	})
+
+	it('pins a bad amount, duration or tag to its field', () => {
+		const draft = canonicalCardToDraft(kindle)
+		effectAt(draft, 0).params = { tag: 'frost', amount: 0, duration: 1.5 }
+		const errors = validateDraft(draft)
+		expect(errors).toContainEqual({ field: 'action.effects[0].params.amount', message: "'amount' must be positive" })
+		expect(errors).toContainEqual({ field: 'action.effects[0].params.duration', message: "'duration' must be an integer" })
+		expect(errors).toContainEqual({ field: 'action.effects[0].params.tag', message: "'tag' must be one of: damage, fire, melee, ranged" })
+	})
+
+	it('lists damage types first, then all damage, in the tag menu', () => {
+		expect(VULNERABLE_TAG_OPTIONS).toEqual([
+			{ value: 'fire', label: 'fire' },
+			{ value: 'melee', label: 'melee' },
+			{ value: 'ranged', label: 'ranged' },
+			{ value: 'damage', label: 'All damage' },
+		])
+	})
 })
 
 describe('Roll items (chance cards ticket 17)', () => {

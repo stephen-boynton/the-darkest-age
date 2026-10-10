@@ -247,6 +247,44 @@ test("an editor-authored multi-effect Action card loads deep-equal to what was s
   }
 });
 
+// Damage types (ADR 0016): Vulnerable effects authored in the editor, in the
+// action, a Roll branch and the combo effect, load through the game catalog
+// and reload into the editor to exactly what was saved.
+test("an editor-authored Vulnerable card loads deep-equal to what was saved", () => {
+  const dir = mkdtempSync(join(tmpdir(), "round-trip-vulnerable-"));
+  try {
+    const file = join(dir, "cards.json");
+    writeFileSync(file, JSON.stringify(BASE.cards, null, "\t") + "\n");
+    const draft = blankCard();
+    Object.assign(draft, { name: "Kindle", id: "kindle", idEdited: true, tags: ["fire"] });
+    draft.action.effects = [
+      { kind: "effect", effectType: "vulnerable", params: { tag: "fire", amount: 2, duration: 2 } },
+      { kind: "roll", sides: 6, hitsOn: 4, success: [{ effectType: "vulnerable", params: { tag: "damage", amount: 1, duration: 1 } }], failure: [], failureEnabled: false },
+    ];
+    draft.comboEnabled = true;
+    Object.assign(draft.combo, { effectType: "vulnerable", params: { tag: "melee", amount: 3, duration: 2 } });
+    assert.deepEqual(validateDraft(draft), []);
+    const saved = draftToCanonicalCard(draft).card;
+    assert.equal(saveCanonicalCard(file, saved, { mode: "create" }).status, "saved");
+
+    const { cards } = loadCanonicalCards(file);
+    const card = validateContent(minimalContent(cards)).cards.find((c) => c.id === "kindle");
+    assert.deepEqual(card?.action, [
+      { kind: "vulnerable", tag: "fire", amount: 2, duration: 2 },
+      { kind: "roll", sides: 6, hitsOn: 4, success: [{ kind: "vulnerable", tag: "damage", amount: 1, duration: 1 }] },
+    ]);
+    assert.deepEqual(card?.combo?.effect, { kind: "vulnerable", tag: "melee", amount: 3, duration: 2 });
+
+    const raw = cards.find((c) => c.id === "kindle")!;
+    assert.deepEqual(raw, saved);
+    const reloaded = canonicalCardToDraft(raw);
+    assert.deepEqual(validateDraft(reloaded), []);
+    assert.deepEqual(draftToCanonicalCard(reloaded).card, saved);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Chance cards ticket 17: Chance cards authored in the editor (a Gambit Guard
 // shape with a Roll after a plain effect, and a Reckless Blow shape with a
 // Lose HP backfire) save, load through the game catalog, and reload into the
