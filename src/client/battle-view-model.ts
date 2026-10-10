@@ -11,11 +11,12 @@
  * (`computeVisualEffects`) that the renderer plays back.
  */
 import type { BattleView } from '../session/battle-session.js';
-import type { CardDefinition, CardRow, ComboKey, Effect, InitiativeEntry, RollEffect, Intent, RejectReason, StagingCondition, ValidAction } from '../rules/types.js';
+import { defaultVulnerablePercentPerStack, type CardDefinition, type CardRow, type ComboKey, type Effect, type InitiativeEntry, type RollEffect, type Intent, type RejectReason, type StagingCondition, type Status, type ValidAction } from '../rules/types.js';
 import type { PlayedEvent } from './event-batch-animator.js';
 import { classImageUrl } from '../content/art.js';
 import { hitChance, rollOf } from '../rules/roll.js';
-import { allEffects } from '../rules/tags.js';
+import { allEffects, type CardTag } from '../rules/tags.js';
+import { vulnerableTag } from '../rules/statuses.js';
 import { classPlaceholder, describeTrait, energyNameOf, type CanonicalClass } from '../content/classes.js';
 
 type PlayCardIntent = Extract<Intent, { kind: 'PLAY_CARD' }>;
@@ -78,6 +79,12 @@ export interface PanelRegion {
 export interface PanelStatus {
 	name: string;
 	amount: number;
+	/** Turns left before it wears off (the status's duration). */
+	turns: number;
+	/** The chip text: "poison 3", "taunted by Hero", or for Vulnerable "Fire Vulnerable 2 (2 turns)". */
+	label: string;
+	/** What it does in numbers, for a status that has a hover tooltip (Vulnerable): "Takes +50% fire damage". */
+	tooltip?: string;
 	/** The name of the combatant who applied it, for a status that has a source (Taunt). */
 	taunter?: string;
 }
@@ -271,6 +278,8 @@ export interface BattleViewModelInput {
 	validActions: readonly ValidAction[];
 	/** Tracked via `setHoveredCard` / `setSelectedCard`. */
 	handInteraction: HandInteraction;
+	/** The `vulnerablePercentPerStack` setting, for Vulnerable tooltips; the rules default when absent. */
+	vulnerablePercentPerStack?: number | undefined;
 }
 
 export interface BattleViewModel {
@@ -292,7 +301,7 @@ export interface BattleViewModel {
 export function computeBattleViewModel(input: BattleViewModelInput): BattleViewModel {
 	return {
 		turn: computeTurnState(input.view, input.seat, input.turnMsRemaining),
-		panels: computeCombatantPanels(input.view, input.seat, input.classes),
+		panels: computeCombatantPanels(input.view, input.seat, input.classes, input.vulnerablePercentPerStack),
 		comboSlots: computeComboSlots(input.view, input.cards),
 		turnTracker: computeTurnTracker(input.view, input.classes),
 		lastPlayedCards: input.lastPlayedCards,
@@ -383,7 +392,7 @@ export function applyPlayedEventToTurnOrder<V extends TurnOrderView>(view: V, pl
  * the enemy row. A seat with no combatant has no team, so all are enemies.
  * Each panel resolves its class by the opaque `classId`.
  */
-export function computeCombatantPanels(view: BattleView, seat: number, classes: ReadonlyMap<string, CanonicalClass>): CombatantPanel[] {
+export function computeCombatantPanels(view: BattleView, seat: number, classes: ReadonlyMap<string, CanonicalClass>, vulnerablePercentPerStack = defaultVulnerablePercentPerStack(undefined)): CombatantPanel[] {
 	const ownTeam = view.combatants[seat]?.team ?? -1;
 	const nextSlot: Record<PanelRegionKind, number> = { 'enemy-row': 0, 'own-cluster': 0 };
 	const panels: CombatantPanel[] = [];
@@ -408,7 +417,7 @@ export function computeCombatantPanels(view: BattleView, seat: number, classes: 
 			maxEnergy: combatant.maxEnergy,
 			statuses: Object.entries(combatant.statuses).map(([name, value]) => {
 				const taunter = name === 'taunt' && value.source !== undefined ? view.combatants[value.source]?.name : undefined;
-				return taunter === undefined ? { name, amount: value.amount } : { name, amount: value.amount, taunter };
+				return panelStatus(name, value, taunter, vulnerablePercentPerStack);
 			}),
 			trait: klass?.trait && klass.traitName !== undefined
 				? { name: klass.traitName, text: describeTrait(klass.trait), spent: combatant.traitSpent === true }
@@ -419,6 +428,24 @@ export function computeCombatantPanels(view: BattleView, seat: number, classes: 
 		});
 	});
 	return panels;
+}
+
+/** A status as its panel chip shows it. A status with no amount, such as disarm, reads as its name alone. */
+function panelStatus(name: string, status: Status, taunter: string | undefined, vulnerablePercentPerStack: number): PanelStatus {
+	const { amount, duration: turns } = status;
+	const tag = vulnerableTag(name);
+	if (tag !== undefined) {
+		const label = `${vulnerableLabel(tag)} ${amount} (${plural(turns, 'turn')})`;
+		const tooltip = `Takes +${amount * vulnerablePercentPerStack}% ${tag === 'damage' ? '' : `${tag} `}damage`;
+		return { name, amount, turns, label, tooltip };
+	}
+	if (taunter !== undefined) return { name, amount, turns, label: `taunted by ${taunter}`, taunter };
+	return { name, amount, turns, label: amount === 0 ? name : `${name} ${amount}` };
+}
+
+/** "Fire Vulnerable", or "Vulnerable to all damage" for the derived `damage` tag. */
+function vulnerableLabel(tag: CardTag): string {
+	return tag === 'damage' ? 'Vulnerable to all damage' : `${sentenceCase(tag)} Vulnerable`;
 }
 
 /**
@@ -571,7 +598,7 @@ function describeEffect(effect: Effect): string {
 		case 'disarm': return `disarm ${effect.duration} ${effect.duration === 1 ? 'turn' : 'turns'}`;
 		case 'taunt': return `taunt ${effect.duration} ${effect.duration === 1 ? 'turn' : 'turns'}`;
 		case 'tauntAll': return `taunt all ${effect.duration} ${effect.duration === 1 ? 'turn' : 'turns'}`;
-		case 'vulnerable': return `vulnerable to ${effect.tag} ${effect.amount}`;
+		case 'vulnerable': return `${effect.tag === 'damage' ? 'vulnerable to all damage' : `${effect.tag} vulnerable`} ${effect.amount} for ${plural(effect.duration, 'turn')}`;
 		case 'shieldTeam': return `shield team ${effect.amount}`;
 		case 'defendOther': return `block an ally ${effect.amount}`;
 		case 'damageAll': return `deal ${effect.amount} to all enemies`;
@@ -597,15 +624,16 @@ export function describeCardDetails(card: CardDefinition): string {
 	return sections.join('\n');
 }
 
-type StatusKind = Extract<Effect, { kind: 'poison' | 'strength' | 'frail' | 'disarm' | 'taunt' }>['kind'];
+type StatusKind = Extract<Effect, { kind: 'poison' | 'strength' | 'frail' | 'disarm' | 'taunt' | 'vulnerable' }>['kind'];
 
 /** What each status does, as the rules' status behaviours and play gate apply it. */
 const STATUS_GLOSSARY: Readonly<Record<StatusKind, string>> = {
 	poison: 'Poison: at the start of each of its turns, a poisoned combatant loses HP equal to its poison, ignoring block.',
-	strength: 'Strength: a combatant with strength deals that much extra damage with each hit.',
+	strength: 'Strength: a combatant with strength deals that much extra damage with each hit from a melee card.',
 	frail: 'Frail: a frail combatant gains that much less block from each block effect, and gives an ally that much less; team shields are unaffected.',
 	disarm: 'Disarm: a disarmed combatant can\'t play cards that deal damage, on either row, until it wears off at the end of its own turns.',
-	taunt: 'Taunt: a taunted combatant\'s enemy-aimed effects must target whoever taunted it, and it can\'t play cards that damage all enemies, until it wears off at the end of its own turns. It ends early if the taunter dies.'
+	taunt: 'Taunt: a taunted combatant\'s enemy-aimed effects must target whoever taunted it, and it can\'t play cards that damage all enemies, until it wears off at the end of its own turns. It ends early if the taunter dies.',
+	vulnerable: 'Vulnerable: a vulnerable combatant takes extra damage from hits by cards with that tag, more for each stack, until it wears off at the end of its own turns. Vulnerable to all damage applies to every hit.'
 };
 
 /** Each status a card's effects apply, anywhere on the card, once, in the order it first appears. */
@@ -660,7 +688,7 @@ function effectPhrase(effect: Effect): string {
 		case 'disarm': return `disarm an enemy for ${plural(effect.duration, 'turn')}`;
 		case 'taunt': return `taunt an enemy for ${plural(effect.duration, 'turn')}`;
 		case 'tauntAll': return `taunt all enemies for ${plural(effect.duration, 'turn')}`;
-		case 'vulnerable': return `make the target vulnerable to ${effect.tag} (${effect.amount}) for ${plural(effect.duration, 'turn')}`;
+		case 'vulnerable': return `make the target vulnerable to ${effect.tag === 'damage' ? 'all damage' : effect.tag} (${effect.amount}) for ${plural(effect.duration, 'turn')}`;
 		case 'roll': {
 			const success = `on ${faceRange(effect.hitsOn, effect.sides)}, ${phraseList(effect.success)}`;
 			const failure = effect.failure?.length ? `; on ${faceRange(1, effect.hitsOn - 1)}, ${phraseList(effect.failure)}` : '';

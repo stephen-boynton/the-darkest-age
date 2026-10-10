@@ -257,6 +257,8 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 	}
 
 	function renderPanels(panels: readonly CombatantPanel[]): void {
+		// A status tooltip belongs to a panel about to be destroyed.
+		hideCardTooltip();
 		enemyRow.destroyChildren();
 		ownCluster.destroyChildren();
 		panelGroups = new Map();
@@ -266,7 +268,7 @@ export function createKonvaBattleStage(container: HTMLDivElement, win: Window): 
 		const previousBars = drawnBars;
 		drawnBars = new Map();
 		for (const panel of shown) {
-			const { group, fills } = panelNode(panel, slotCounts[panel.region.kind], previousBars.get(panel.id), medallions);
+			const { group, fills } = panelNode(panel, slotCounts[panel.region.kind], previousBars.get(panel.id), medallions, tooltip);
 			panelGroups.set(panel.index, group);
 			drawnBars.set(panel.id, panelBars(panel));
 			(panel.region.kind === 'enemy-row' ? enemyRow : ownCluster).add(group);
@@ -608,17 +610,23 @@ interface BarFill {
  * A combatant's panel: its class medallion over the top-left corner, the seat
  * name with the class name beneath, HP and block over a full-width HP bar,
  * energy as pips under the class's energy name, statuses, its class trait
- * and the pile counts. The HP fill draws at the `previous` value, if any, for the caller
+ * and the pile counts. Hovering the statuses shows the tooltip of any that
+ * has one (Vulnerable's bonus). The HP fill draws at the `previous` value, if any, for the caller
  * to tween to its current width; with none it draws at its current width.
  */
-function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars | undefined, medallions: MedallionNodes): { group: Konva.Group; fills: BarFill[] } {
+function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars | undefined, medallions: MedallionNodes, tooltip: CardTooltip): { group: Konva.Group; fills: BarFill[] } {
 	const rect = panelRect(panel.region, slotCount);
 	const group = new Konva.Group({ name: 'panel', x: rect.x, y: rect.y, width: rect.width, height: rect.height });
 	group.setAttr('combatantIndex', panel.index);
 	group.setAttr('restX', rect.x);
 	const text = (config: Konva.TextConfig): Konva.Text => new Konva.Text({ fontFamily: FONT, fill: TEXT, fontSize: 16, x: 12, width: rect.width - 24, ...config });
-	// A status with no amount, such as disarm, reads as its name alone.
-	const statuses = panel.statuses.map(status => (status.taunter !== undefined ? `taunted by ${status.taunter}` : status.amount === 0 ? status.name : `${status.name} ${status.amount}`)).join(', ');
+	const statuses = panel.statuses.map(status => status.label).join(', ');
+	const statusTooltip = panel.statuses.flatMap(status => (status.tooltip === undefined ? [] : [`${status.label}: ${status.tooltip}`])).join('\n');
+	const statusText = text({ y: 118, text: statuses === '' ? '' : `Status: ${statuses}`, fontSize: 12, fill: MUTED, wrap: 'none', ellipsis: true });
+	if (statusTooltip !== '') {
+		statusText.on('mouseenter', () => tooltip.show(statusTooltip, { x: rect.x + statusText.x(), y: rect.y + statusText.y(), width: statusText.width(), height: statusText.height() }));
+		statusText.on('mouseleave', () => tooltip.hide());
+	}
 
 	group.add(
 		new Konva.Rect({
@@ -631,7 +639,7 @@ function panelNode(panel: CombatantPanel, slotCount: number, previous: PanelBars
 		text({ x: TITLE_X, width: rect.width - TITLE_X - 12, y: 31, text: panel.className, fontSize: 13, fontStyle: 'italic', fill: GOLD, wrap: 'none', ellipsis: true }),
 		text({ y: 56, text: `HP ${panel.hp}/${panel.maxHp}`, fontSize: 14 }),
 		text({ y: 56, text: `Block ${panel.block}`, fontSize: 14, align: 'right' }),
-		text({ y: 118, text: statuses === '' ? '' : `Status: ${statuses}`, fontSize: 12, fill: MUTED, wrap: 'none', ellipsis: true }),
+		statusText,
 		text({ y: rect.height - 20, text: `deck ${panel.deckCount} · discard ${panel.discardCount}`, fontSize: 12, fill: MUTED, align: 'right' }),
 		// The trait's name, left of the pile counts; a fired one-shot trait dims and says so.
 		text({
