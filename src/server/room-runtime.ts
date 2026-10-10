@@ -8,7 +8,7 @@ import { PlayerSessionRegistry, isValidCredentialShape } from './player-sessions
 import type { PlayerSession, OwnershipSignal, SeatReleaseReason } from './player-sessions.js';
 import type { BattleCatalog } from '../session/index.js';
 import { DEFAULT_SETTINGS, rulesConfigFor, type Settings } from '../content/settings.js';
-import type { BattleEvent, BattleOpening, CardDefinition, CombatantSpec, Intent, Mode, RulesConfig } from '../rules/types.js';
+import type { BattleEvent, CardDefinition, CombatantSpec, Intent, Mode, RulesConfig } from '../rules/types.js';
 
 /** Socket-like surface the room runtime needs; the ws adapter maps onto this. */
 export interface RoomSocket {
@@ -27,7 +27,7 @@ export interface RoomRuntimeOptions {
   /** Content catalog: mode seats, classes, decks, card definitions, and the added-enemy class. */
   catalog: BattleCatalog & { addedEnemyClass: string; addedEnemyAiProfile?: string };
   clock?: Clock;
-  /** Player-experience settings: the turn length and the rules config (initiative die, AI profiles). Defaults when unset. */
+  /** Player-experience settings: the turn length and the rules config (initiative die, AI profiles, Vulnerable percentage). Defaults when unset. */
   settings?: Settings;
   /** Server-generated battle seed; injectable for deterministic tests. */
   seed?: () => number;
@@ -37,9 +37,10 @@ export interface RoomRuntimeOptions {
   roomId?: () => string;
   /**
    * Test-only session factory; production sessions come from the content catalog. `specs` holds one combatant per seat,
-   * each with its chosen deck, and `opening` is the room mode's round-1 opening.
+   * each with its chosen deck, and `config` is the rules config the battle plays under: the settings' rules plus the
+   * room mode's round-1 opening.
    */
-  sessionFor?: (specs: readonly CombatantSpec[], seed: number, catalog: BattleCatalog, opening?: BattleOpening) => BattleSession;
+  sessionFor?: (specs: readonly CombatantSpec[], seed: number, catalog: BattleCatalog, config: RulesConfig) => BattleSession;
   /** Session lifetime in milliseconds; sessions never expire when null. */
   sessionLifetimeMs?: number | null;
   /** Reconnect grace period for a disconnected session; registry default when unset. */
@@ -143,7 +144,7 @@ export class RoomRuntime {
     this.seed = options.seed ?? (() => randomInt(0, 2 ** 31));
     const token = options.token ?? (() => randomUUID());
     this.newRoomId = options.roomId ?? (() => randomUUID().replaceAll('-', ''));
-    this.sessionFor = options.sessionFor ?? ((specs, seedValue, cat, opening) => createBattleSessionFromSpecs(specs, seedValue, cat, this.cards, opening ? { ...this.rulesConfig, opening } : this.rulesConfig));
+    this.sessionFor = options.sessionFor ?? ((specs, seedValue, cat, config) => createBattleSessionFromSpecs(specs, seedValue, cat, this.cards, config));
     this.onSignal = options.onSignal ?? (() => undefined);
     this.sessions = options.sessions ?? new PlayerSessionRegistry({
       clock: this.clock,
@@ -434,7 +435,7 @@ export class RoomRuntime {
     const humans = room.seats.filter(seat => seat.spec.controller === 'human');
     if (!humans.every(seat => seat.owner && seat.ready)) throw new Refusal('every human seat must be filled and ready');
     const specs = room.seats.map(seat => combatantSpecFor(seat.spec, seat.classId, this.catalog.classes.get(seat.classId)!, seat.deckId));
-    room.session = this.sessionFor(specs, this.seed(), this.catalog, MODE_OPENINGS[room.mode]);
+    room.session = this.sessionFor(specs, this.seed(), this.catalog, { ...this.rulesConfig, opening: MODE_OPENINGS[room.mode] });
     room.status = 'in_battle';
     room.lastResult = null;
     room.battles += 1;

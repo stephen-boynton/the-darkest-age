@@ -327,6 +327,12 @@ test('a run plays under the rules it is given: the initiative die reaches the po
   assert.notDeepEqual(d4.matchups[0]!.totals, d20.matchups[0]!.totals);
 });
 
+test('a run carries the Vulnerable percentage it is given to every battle', () => {
+  const seen = new Set<number | undefined>();
+  runBalance(duel({ from: 0, count: 2 }), { catalog: fixtureCatalog, rules: { vulnerablePercentPerStack: 40 }, policy: (_state, _cards, config) => { seen.add(config.vulnerablePercentPerStack); return { kind: 'END_TURN' }; } });
+  assert.deepEqual([...seen], [40]);
+});
+
 /** A duelist mirror where one side opens with block and the other ignores its first hit. */
 const traitRun = (seeds = { from: 0, count: 3 }) => {
   const catalog = createContentCatalog({

@@ -4,6 +4,7 @@
 	"dieRolledMs": 900,
 	"aiThinkMs": 0,
 	"initiativeDie": 20,
+	"vulnerablePercentPerStack": 25,
 	"planner": {
 		"nodeBudget": 2000,
 		"weights": {

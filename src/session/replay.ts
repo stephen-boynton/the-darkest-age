@@ -1,5 +1,5 @@
 import { BattleSession } from './battle-session.js';
-import type { BattleEvent, BattleState, CardDefinition, Intent } from '../rules/types.js';
+import type { BattleEvent, BattleState, CardDefinition, Intent, RulesConfig } from '../rules/types.js';
 
 export interface RecordedIntent {
   combatantIndex: number;
@@ -18,10 +18,11 @@ export interface ReplayResult {
  * original session, so replaying the same initial state and log produces
  * byte-identical state and event sequences. The events include the session's
  * opening InitiativeRolled and TurnStarted events. Throws if any recorded intent is rejected, since
- * a replayable log is accepted-only.
+ * a replayable log is accepted-only. `config` is the rules config the battle was played under (initiative die, AI
+ * profiles, Vulnerable percentage); replaying under a different one replays a different battle.
  */
-export function replay(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>, intents: readonly RecordedIntent[]): ReplayResult {
-  const session = new BattleSession(initial, cards);
+export function replay(initial: BattleState, cards: ReadonlyMap<string, CardDefinition>, intents: readonly RecordedIntent[], config: RulesConfig = {}): ReplayResult {
+  const session = new BattleSession(initial, cards, config);
   const events: BattleEvent[] = [...session.openingEvents];
   for (const { combatantIndex, intent } of intents) {
     // The AI played between human intents wherever it was active; re-drive it.

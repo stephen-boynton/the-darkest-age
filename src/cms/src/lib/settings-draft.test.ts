@@ -21,6 +21,16 @@ describe('settings draft', () => {
 		expect(fields).toEqual(['aiThinkMs', 'eventMs', 'initiativeDie', 'nodeBudget', 'turnMs', 'weights.ownHp']);
 	});
 
+	it('round-trips the Vulnerable percentage and rejects one outside 1 to 100 or fractional', () => {
+		const draft = settingsToDraft({ ...DEFAULT_SETTINGS, vulnerablePercentPerStack: 40 });
+		expect(draft.vulnerablePercentPerStack).toBe('40');
+		expect(validateSettings(draftToSettings(draft)).vulnerablePercentPerStack).toBe(40);
+		for (const text of ['0', '101', '12.5', '']) {
+			draft.vulnerablePercentPerStack = text;
+			expect(validateSettingsDraft(draft)).toEqual([{ field: 'vulnerablePercentPerStack', message: 'An integer from 1 to 100' }]);
+		}
+	});
+
 	it('accepts fractional weights and a zero think delay', () => {
 		const draft = settingsToDraft(DEFAULT_SETTINGS);
 		draft.weights.blockStanding = '0.25';

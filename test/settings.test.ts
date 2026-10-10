@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import settingsJson from '../src/content/data/settings.json' with { type: 'json' };
 import { AI_PROFILES } from '../src/rules/ai-profiles.js';
 import { DEFAULT_SETTINGS, rulesConfigFor, validateSettings } from '../src/content/settings.js';
+import { settings as loadedSettings } from '../src/content/data/settings.js';
 
 const valid = () => structuredClone(DEFAULT_SETTINGS) as unknown as Record<string, unknown> & { planner: { weights: Record<string, unknown> } & Record<string, unknown> };
 
@@ -49,4 +50,24 @@ test('rulesConfigFor carries the edited values into the planner profile', () => 
   const planner = config.aiProfiles!.planner!;
   assert.equal(planner.search === 'turnPlan' && planner.nodeBudget, 77);
   assert.equal(planner.search === 'turnPlan' && planner.weights.ownHp, 4);
+});
+
+test('vulnerablePercentPerStack defaults to 25 when absent and accepts whole numbers from 1 to 100', () => {
+  const absent = valid(); delete absent.vulnerablePercentPerStack;
+  assert.equal(validateSettings(absent).vulnerablePercentPerStack, 25);
+  assert.equal(validateSettings({ ...valid(), vulnerablePercentPerStack: 1 }).vulnerablePercentPerStack, 1);
+  assert.equal(validateSettings({ ...valid(), vulnerablePercentPerStack: 100 }).vulnerablePercentPerStack, 100);
+  for (const value of [0, 101, 12.5, '25', null, Number.NaN]) {
+    assert.throws(() => validateSettings({ ...valid(), vulnerablePercentPerStack: value }), /invalid vulnerablePercentPerStack/, String(value));
+  }
+});
+
+test('the settings the client and server load at startup carry the shipped Vulnerable percentage', () => {
+  assert.equal(settingsJson.vulnerablePercentPerStack, 25);
+  assert.equal(loadedSettings.vulnerablePercentPerStack, 25);
+});
+
+test('rulesConfigFor carries vulnerablePercentPerStack into the rules config', () => {
+  assert.equal(rulesConfigFor(DEFAULT_SETTINGS).vulnerablePercentPerStack, 25);
+  assert.equal(rulesConfigFor(validateSettings({ ...valid(), vulnerablePercentPerStack: 40 })).vulnerablePercentPerStack, 40);
 });

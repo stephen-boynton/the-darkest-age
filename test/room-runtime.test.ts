@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBattleSessionFromSpecs } from '../src/session/index.js';
-import type { CombatantSpec } from '../src/rules/types.js';
+import type { CombatantSpec, RulesConfig } from '../src/rules/types.js';
+import { DEFAULT_SETTINGS } from '../src/content/settings.js';
 import { aiOpensForTheWin, createRoom, FakeSocket, joinRoom, lastError, lobbyRuntime, oneHitFromVictory, player, readyAndStart } from './lobby-fixtures.js';
 
 // --- browsing and the room list ---
@@ -419,6 +420,24 @@ test('each combatant is dealt from its seat\'s selected deck when the battle sta
   const view = host.last('update').view as { combatants: { handCount: number; deckCount: number }[] };
   assert.equal(view.combatants[0]!.handCount + view.combatants[0]!.deckCount, 7);
   assert.equal(view.combatants[1]!.handCount + view.combatants[1]!.deckCount, 6);
+});
+
+test('a room\'s battle plays under the settings\' rules config plus the mode\'s opening', () => {
+  const configs: RulesConfig[] = [];
+  const { runtime } = lobbyRuntime({
+    settings: { ...DEFAULT_SETTINGS, initiativeDie: 6, vulnerablePercentPerStack: 40 },
+    sessionFor: (specs, seed, cat, config) => {
+      configs.push(config);
+      return createBattleSessionFromSpecs(specs, seed, cat, undefined, config);
+    }
+  });
+  const host = player(runtime, 'Ann').socket;
+  createRoom(runtime, host, 'pve');
+  readyAndStart(runtime, host);
+  assert.equal(configs.length, 1);
+  assert.equal(configs[0]!.vulnerablePercentPerStack, 40);
+  assert.equal(configs[0]!.initiativeDie, 6);
+  assert.deepEqual(configs[0]!.opening, { kind: 'teamFirst', team: 0 });
 });
 
 // --- added enemies ---

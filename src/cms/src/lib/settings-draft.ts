@@ -6,7 +6,7 @@ import { SCORING_WEIGHT_KEYS, SETTING_RANGES, validateSettings, type NumericSett
 import type { ScoringWeights } from '../../../rules/ai-profiles.js';
 import type { FieldError } from './types';
 
-export type ScalarSettingField = 'turnMs' | 'eventMs' | 'dieRolledMs' | 'aiThinkMs' | 'initiativeDie' | 'nodeBudget';
+export type ScalarSettingField = 'turnMs' | 'eventMs' | 'dieRolledMs' | 'aiThinkMs' | 'initiativeDie' | 'vulnerablePercentPerStack' | 'nodeBudget';
 
 export interface SettingsDraft {
 	turnMs: string;
@@ -14,6 +14,7 @@ export interface SettingsDraft {
 	dieRolledMs: string;
 	aiThinkMs: string;
 	initiativeDie: string;
+	vulnerablePercentPerStack: string;
 	nodeBudget: string;
 	weights: Record<keyof ScoringWeights, string>;
 }
@@ -27,6 +28,7 @@ export function settingsToDraft(settings: Settings): SettingsDraft {
 		dieRolledMs: String(settings.dieRolledMs),
 		aiThinkMs: String(settings.aiThinkMs),
 		initiativeDie: String(settings.initiativeDie),
+		vulnerablePercentPerStack: String(settings.vulnerablePercentPerStack),
 		nodeBudget: String(settings.planner.nodeBudget),
 		weights
 	};
@@ -45,6 +47,7 @@ export function draftToSettings(draft: SettingsDraft): unknown {
 		dieRolledMs: parse(draft.dieRolledMs),
 		aiThinkMs: parse(draft.aiThinkMs),
 		initiativeDie: parse(draft.initiativeDie),
+		vulnerablePercentPerStack: parse(draft.vulnerablePercentPerStack),
 		planner: { nodeBudget: parse(draft.nodeBudget), weights }
 	};
 }
@@ -63,6 +66,7 @@ export function validateSettingsDraft(draft: SettingsDraft): FieldError[] {
 	push(rangeError('eventMs', draft.eventMs, SETTING_RANGES.eventMs));
 	push(rangeError('dieRolledMs', draft.dieRolledMs, SETTING_RANGES.dieRolledMs));
 	push(rangeError('aiThinkMs', draft.aiThinkMs, SETTING_RANGES.aiThinkMs));
+	push(rangeError('vulnerablePercentPerStack', draft.vulnerablePercentPerStack, SETTING_RANGES.vulnerablePercentPerStack));
 	push(rangeError('nodeBudget', draft.nodeBudget, SETTING_RANGES.nodeBudget));
 	if (!(DIE_SIDES as readonly number[]).includes(parse(draft.initiativeDie))) errors.push({ field: 'initiativeDie', message: `One of ${DIE_SIDES.join(', ')}` });
 	for (const key of SCORING_WEIGHT_KEYS) push(rangeError(`weights.${key}`, draft.weights[key], SETTING_RANGES.weight));
