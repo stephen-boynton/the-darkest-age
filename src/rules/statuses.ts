@@ -1,6 +1,6 @@
 import { die } from './defeat.js';
-import type { CardTag } from './tags.js';
-import type { BattleEvent, BattleState, Combatant, Status } from './types.js';
+import { isCardTag, type CardTag } from './tags.js';
+import { defaultVulnerablePercentPerStack, type BattleEvent, type BattleState, type Combatant, type RulesConfig, type Status } from './types.js';
 
 /** The battle a status hook acts on. */
 export interface StatusHookContext { state: BattleState; events: BattleEvent[]; }
@@ -33,8 +33,8 @@ export interface IncomingHit {
   tags: ReadonlySet<CardTag>;
   /** The hit's amount after the attacker's modifiers, before any incoming modifier. */
   base: number;
-  /** The rules config's percentage per Vulnerable stack. */
-  vulnerablePercentPerStack: number;
+  /** The battle's rules config, for statuses whose effect a setting tunes. */
+  config: RulesConfig;
 }
 /** Behaviour for each status kind; a kind with no entry has no behaviour. */
 export type StatusBehaviours = Readonly<Record<string, StatusBehaviour>>;
@@ -62,19 +62,26 @@ export const STATUS_BEHAVIOURS: StatusBehaviours = {
   // One entry per tag (`vulnerableKey`); like disarm it counts the owner's own turns.
   vulnerable: {
     countsDown: 'turnEnd',
-    modifyIncomingDamage: (amount, status, hit, key) =>
-      hit.tags.has(vulnerableTag(key)!) ? amount + hit.base * hit.vulnerablePercentPerStack * status.amount / 100 : amount
+    modifyIncomingDamage(amount, status, hit, key) {
+      const tag = vulnerableTag(key);
+      return tag !== undefined && hit.tags.has(tag) ? amount + hit.base * defaultVulnerablePercentPerStack(hit.config) * status.amount / 100 : amount;
+    }
   }
 };
 
+/** A Vulnerable's status key: one per tag. */
+export type VulnerableKey = `vulnerable:${CardTag}`;
+
 /** The status key of a combatant's Vulnerable to `tag`: a combatant holds one Vulnerable per tag, each with its own stacks and duration. */
-export function vulnerableKey(tag: CardTag): string {
+export function vulnerableKey(tag: CardTag): VulnerableKey {
   return `vulnerable:${tag}`;
 }
 
-/** The tag a status key makes its owner Vulnerable to, or undefined when the key is not a Vulnerable. */
+/** The tag a status key makes its owner Vulnerable to, or undefined when the key is not a Vulnerable to a known tag. */
 export function vulnerableTag(key: string): CardTag | undefined {
-  return key.startsWith('vulnerable:') ? key.slice('vulnerable:'.length) as CardTag : undefined;
+  if (!key.startsWith('vulnerable:')) return undefined;
+  const tag = key.slice('vulnerable:'.length);
+  return isCardTag(tag) ? tag : undefined;
 }
 
 /** The combatant's Vulnerable to `tag`, or undefined when it has none. */
@@ -118,8 +125,8 @@ export function outgoingDamage(owner: Combatant, amount: number, tags: ReadonlyS
  * owner's statuses (Vulnerable stacks whose tag the attacking card has), then rounded half up and clamped at zero.
  * Trait immunity and block apply to the result.
  */
-export function incomingDamage(owner: Combatant, amount: number, tags: ReadonlySet<CardTag>, vulnerablePercentPerStack: number, behaviours: StatusBehaviours): number {
-  const hit: IncomingHit = { tags, base: amount, vulnerablePercentPerStack };
+export function incomingDamage(owner: Combatant, amount: number, tags: ReadonlySet<CardTag>, config: RulesConfig, behaviours: StatusBehaviours): number {
+  const hit: IncomingHit = { tags, base: amount, config };
   let total = amount;
   for (const [key, status] of Object.entries(owner.statuses)) {
     total = statusBehaviour(key, behaviours)?.modifyIncomingDamage?.(total, status, hit, key) ?? total;

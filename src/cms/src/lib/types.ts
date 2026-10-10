@@ -1,7 +1,7 @@
 // Card/Deck/Class type definitions for the cms web tool.
 // Generated from survey of data/cards/*.json, data/decks/*.json, and src/content/ load/validate logic.
 import type { CanonicalClass } from "../../../content/classes.js";
-import { CARD_TAGS, DAMAGE_TYPES } from "../../../rules/tags.js";
+import { CARD_TAGS, DAMAGE_TYPES, isCardTag } from "../../../rules/tags.js";
 
 // ---------------------------------------------------------------------------
 // Effect types
@@ -562,7 +562,7 @@ export function validateEffectParams(
     }
     case "vulnerable": {
       const p = params as VulnerableParams;
-      if (!(CARD_TAGS as readonly string[]).includes(p.tag))
+      if (!isCardTag(p.tag))
         errors.push(`'tag' must be one of: ${CARD_TAGS.join(", ")}`);
       if (p.amount === undefined) errors.push("'amount' is required");
       else if (!Number.isInteger(p.amount))

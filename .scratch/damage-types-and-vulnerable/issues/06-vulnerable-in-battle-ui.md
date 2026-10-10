@@ -12,6 +12,6 @@ Blocked by: 04, 05
 
 Spec: `../spec.md`.
 
-- [ ] Battle view model tests cover the chip label and remaining turns for a damage-type tag and for `damage`.
-- [ ] A tooltip test checks the text uses the configured percentage, not a hard-coded 25.
-- [ ] Card text tests cover a `vulnerable` effect, including the singular "turn".
+- [x] Battle view model tests cover the chip label and remaining turns for a damage-type tag and for `damage`.
+- [x] A tooltip test checks the text uses the configured percentage, not a hard-coded 25.
+- [x] Card text tests cover a `vulnerable` effect, including the singular "turn".

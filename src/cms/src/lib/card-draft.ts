@@ -18,9 +18,9 @@ import {
 	type CanonicalEffect,
 	type CanonicalRoll,
 } from './canonical-card.js';
-import type { ComboKey } from '../../../rules/types.js';
+import type { CardDefinition, ComboKey } from '../../../rules/types.js';
 import { DIE_SIDES, hitChance, isDieSides, isValidHitsOn } from '../../../rules/roll.js';
-import { CARD_TAGS, DAMAGE_TYPES, DERIVED_TAGS, type CardTag } from '../../../rules/tags.js';
+import { CARD_TAGS, DAMAGE_TYPES, DERIVED_TAGS, MISSING_DAMAGE_TYPE, cardTags, isCardTag, lacksDamageType, type CardTag } from '../../../rules/tags.js';
 import { COMBO_KEYS } from '../../../rules/types.js';
 import { ALL_EFFECT_TYPES, type Condition, type EffectParams, type EffectType, type FieldError, validateEffectParams } from './types.js';
 
@@ -483,19 +483,14 @@ export function canonicalCardToDraft(card: CanonicalCard): CardDraft {
 // Tags
 // ---------------------------------------------------------------------------
 
-const dealsDamage = (effect: EffectDraft) => effect.effectType === 'attack' || effect.effectType === 'attack_all';
-
 /** Tags derived from the draft's effects (shown read-only): `damage` when any action, Roll branch or enabled combo effect deals damage. */
 export function derivedTags(draft: CardDraft): CardTag[] {
-	const effects = draft.action.effects.flatMap((item): (EffectDraft | CanonicalEffect)[] => {
-		if (item.kind === 'roll') return [...item.success, ...(item.failureEnabled ? item.failure : [])];
-		if (item.kind === 'unsupported') return [item.effect];
-		return [item];
-	});
-	if (draft.comboEnabled) effects.push(draft.combo.heldEffect ?? draft.combo);
-	const damage = effects.some((effect) => ('effectType' in effect ? dealsDamage(effect) : effect.kind === 'damage' || effect.kind === 'damageAll'));
-	return damage ? ['damage'] : [];
+	const tags = cardTags(asDefinition(draftToCanonicalCard(draft).card));
+	return DERIVED_TAGS.filter((tag) => tags.has(tag));
 }
+
+/** A canonical card read as the rules' card definition, for the shared tag rules (canonical-card.ts does the same). */
+const asDefinition = (card: CanonicalCard) => card as unknown as CardDefinition;
 
 /** Ticks or unticks an authored tag, keeping known tags in closed-list order. */
 export function setTag(draft: CardDraft, tag: CardTag, on: boolean): void {
@@ -503,22 +498,20 @@ export function setTag(draft: CardDraft, tag: CardTag, on: boolean): void {
 	if (on) next.add(tag);
 	else next.delete(tag);
 	const known = CARD_TAGS.filter((t) => next.has(t));
-	draft.tags = [...known, ...[...next].filter((t) => !(CARD_TAGS as readonly string[]).includes(t))];
+	draft.tags = [...known, ...[...next].filter((t) => !isCardTag(t))];
 }
 
 /** Mirrors validateContent's tag rules as field errors on `tags`: known, not derived, and a damage type on a card that deals damage. */
 function tagErrors(draft: CardDraft): FieldError[] {
 	const errors: FieldError[] = [];
 	for (const tag of draft.tags) {
-		if (!(CARD_TAGS as readonly string[]).includes(tag)) {
+		if (!isCardTag(tag)) {
 			errors.push({ field: 'tags', message: `Unknown tag "${tag}". Tags: ${[...DAMAGE_TYPE_OPTIONS, ...OTHER_TAG_OPTIONS].join(', ')}` });
 		} else if (DERIVED_TAGS.includes(tag as CardTag)) {
 			errors.push({ field: 'tags', message: `The ${tag} tag is derived from the effects; untick it` });
 		}
 	}
-	if (derivedTags(draft).includes('damage') && !DAMAGE_TYPE_OPTIONS.some((type) => draft.tags.includes(type))) {
-		errors.push({ field: 'tags', message: `A card that deals damage needs a damage type: ${DAMAGE_TYPE_OPTIONS.slice(0, -1).join(', ')} or ${DAMAGE_TYPE_OPTIONS.at(-1)}` });
-	}
+	if (lacksDamageType(asDefinition(draftToCanonicalCard(draft).card))) errors.push({ field: 'tags', message: MISSING_DAMAGE_TYPE });
 	return errors;
 }
 

@@ -16,12 +16,12 @@ Blocked by: 03, 04, 05
 
 Spec: `../spec.md`.
 
-- [ ] Shipped content validates with Kindle in the Pyrotechnik deck.
-- [ ] Given a hand with Kindle and a fire attack and enough energy, the planner plays Kindle before the attack on the same target.
-- [ ] Scoring credits remaining Vulnerable on enemies.
-- [ ] The planner's expected incoming damage reflects Vulnerable on the defender.
-- [ ] The balance smoke run passes, and the Pyrotechnik preset result is recorded on this ticket.
-- [ ] CONTEXT.md matches the implemented behaviour.
+- [x] Shipped content validates with Kindle in the Pyrotechnik deck.
+- [x] Given a hand with Kindle and a fire attack and enough energy, the planner plays Kindle before the attack on the same target.
+- [x] Scoring credits remaining Vulnerable on enemies.
+- [x] The planner's expected incoming damage reflects Vulnerable on the defender.
+- [x] The balance smoke run passes, and the Pyrotechnik preset result is recorded on this ticket.
+- [x] CONTEXT.md matches the implemented behaviour.
 
 ## Comments
 

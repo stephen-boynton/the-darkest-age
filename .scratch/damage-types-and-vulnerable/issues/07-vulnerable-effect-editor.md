@@ -12,7 +12,7 @@ It's available wherever poison is: actions, Roll branches and combo effects. It 
 
 Spec: `../spec.md`.
 
-- [ ] The card draft round-trips a `vulnerable` effect in an action, a Roll branch and a combo effect.
-- [ ] The tag dropdown lists damage types first, then "All damage".
-- [ ] Invalid amounts or durations surface as field errors, matching content validation.
-- [ ] Card-stats and card-form tests cover the new effect.
+- [x] The card draft round-trips a `vulnerable` effect in an action, a Roll branch and a combo effect.
+- [x] The tag dropdown lists damage types first, then "All damage".
+- [x] Invalid amounts or durations surface as field errors, matching content validation.
+- [x] Card-stats and card-form tests cover the new effect.

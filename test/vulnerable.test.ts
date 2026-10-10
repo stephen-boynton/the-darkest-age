@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolve, resolveForcedRoll, vulnerableKey, vulnerableStatus } from '../src/rules/index.js';
+import { resolve, resolveForcedRoll, vulnerableKey, vulnerableStatus, vulnerableTag } from '../src/rules/index.js';
 import type { BattleEvent, BattleState, CardDefinition, Combatant, RulesConfig, Status } from '../src/rules/types.js';
 import type { CardTag } from '../src/rules/tags.js';
 import { pinSeatOrder, withSeatOrder } from './initiative-fixture.js';
@@ -181,4 +181,11 @@ test('a taunted combatant\'s vulnerable effect is forced onto the taunter', () =
   const after = play(state(s), 'kindle', 2).state;
   assert.equal(vulnerableStatus(after.combatants[2]!, 'fire'), undefined);
   assert.deepEqual(vulnerableStatus(after.combatants[3]!, 'fire'), { amount: 2, duration: 2 });
+});
+
+test('a status key names a Vulnerable tag only when the tag is a known card tag', () => {
+  assert.equal(vulnerableTag('vulnerable:fire'), 'fire');
+  assert.equal(vulnerableTag('vulnerable:damage'), 'damage');
+  assert.equal(vulnerableTag('vulnerable:frost'), undefined);
+  assert.equal(vulnerableTag('poison'), undefined);
 });

@@ -12,7 +12,7 @@ Blocked by: 04
 
 Spec: `../spec.md`.
 
-- [ ] Settings validation applies the default, and rejects out-of-range and non-integer values.
-- [ ] The CMS settings draft round-trips the new field, and the Settings page shows it.
-- [ ] A battle built by the server, the balance CLI or replay uses the configured value.
-- [ ] The client has the configured value available.
+- [x] Settings validation applies the default, and rejects out-of-range and non-integer values.
+- [x] The CMS settings draft round-trips the new field, and the Settings page shows it.
+- [x] A battle built by the server, the balance CLI or replay uses the configured value.
+- [x] The client has the configured value available.

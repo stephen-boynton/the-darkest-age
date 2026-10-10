@@ -15,7 +15,7 @@ import { defaultVulnerablePercentPerStack, type CardDefinition, type CardRow, ty
 import type { PlayedEvent } from './event-batch-animator.js';
 import { classImageUrl } from '../content/art.js';
 import { hitChance, rollOf } from '../rules/roll.js';
-import { allEffects, type CardTag } from '../rules/tags.js';
+import { allEffects, tagLabel, type CardTag } from '../rules/tags.js';
 import { vulnerableTag } from '../rules/statuses.js';
 import { classPlaceholder, describeTrait, energyNameOf, type CanonicalClass } from '../content/classes.js';
 
@@ -445,7 +445,12 @@ function panelStatus(name: string, status: Status, taunter: string | undefined, 
 
 /** "Fire Vulnerable", or "Vulnerable to all damage" for the derived `damage` tag. */
 function vulnerableLabel(tag: CardTag): string {
-	return tag === 'damage' ? 'Vulnerable to all damage' : `${sentenceCase(tag)} Vulnerable`;
+	return sentenceCase(vulnerableName(tag, 'Vulnerable'));
+}
+
+/** Vulnerable named by its tag, `word` naming the status: "fire vulnerable", or "vulnerable to all damage" for the derived `damage` tag. */
+function vulnerableName(tag: CardTag, word = 'vulnerable'): string {
+	return tag === 'damage' ? `${word} to ${tagLabel(tag)}` : `${tag} ${word}`;
 }
 
 /**
@@ -598,7 +603,7 @@ function describeEffect(effect: Effect): string {
 		case 'disarm': return `disarm ${effect.duration} ${effect.duration === 1 ? 'turn' : 'turns'}`;
 		case 'taunt': return `taunt ${effect.duration} ${effect.duration === 1 ? 'turn' : 'turns'}`;
 		case 'tauntAll': return `taunt all ${effect.duration} ${effect.duration === 1 ? 'turn' : 'turns'}`;
-		case 'vulnerable': return `${effect.tag === 'damage' ? 'vulnerable to all damage' : `${effect.tag} vulnerable`} ${effect.amount} for ${plural(effect.duration, 'turn')}`;
+		case 'vulnerable': return `${vulnerableName(effect.tag)} ${effect.amount} for ${plural(effect.duration, 'turn')}`;
 		case 'shieldTeam': return `shield team ${effect.amount}`;
 		case 'defendOther': return `block an ally ${effect.amount}`;
 		case 'damageAll': return `deal ${effect.amount} to all enemies`;
@@ -688,7 +693,7 @@ function effectPhrase(effect: Effect): string {
 		case 'disarm': return `disarm an enemy for ${plural(effect.duration, 'turn')}`;
 		case 'taunt': return `taunt an enemy for ${plural(effect.duration, 'turn')}`;
 		case 'tauntAll': return `taunt all enemies for ${plural(effect.duration, 'turn')}`;
-		case 'vulnerable': return `make the target vulnerable to ${effect.tag === 'damage' ? 'all damage' : effect.tag} (${effect.amount}) for ${plural(effect.duration, 'turn')}`;
+		case 'vulnerable': return `make the target vulnerable to ${tagLabel(effect.tag)} (${effect.amount}) for ${plural(effect.duration, 'turn')}`;
 		case 'roll': {
 			const success = `on ${faceRange(effect.hitsOn, effect.sides)}, ${phraseList(effect.success)}`;
 			const failure = effect.failure?.length ? `; on ${faceRange(1, effect.hitsOn - 1)}, ${phraseList(effect.failure)}` : '';

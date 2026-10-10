@@ -21,9 +21,9 @@ The CMS tag editing and the content tagging land together, so tagged cards never
 
 Spec: `../spec.md`.
 
-- [ ] `ranged` is an accepted card tag.
-- [ ] A damage card without a damage type fails content validation with a clear message.
-- [ ] The shipped content validates, with every card above tagged as listed.
-- [ ] The card draft round-trips `tags`, and a tagged shipped card loads and saves in the editor.
-- [ ] The card form shows the tag checkboxes with a "Damage type" group and the read-only derived `damage` tag.
-- [ ] The missing-damage-type field error appears in the card form.
+- [x] `ranged` is an accepted card tag.
+- [x] A damage card without a damage type fails content validation with a clear message.
+- [x] The shipped content validates, with every card above tagged as listed.
+- [x] The card draft round-trips `tags`, and a tagged shipped card loads and saves in the editor.
+- [x] The card form shows the tag checkboxes with a "Damage type" group and the read-only derived `damage` tag.
+- [x] The missing-damage-type field error appears in the card form.

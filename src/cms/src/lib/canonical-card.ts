@@ -5,7 +5,7 @@
 //
 // Pure module: no node imports, safe to use from browser code.
 import { DIE_SIDES, isDieSides, isValidHitsOn } from '../../../rules/roll.js';
-import { CARD_TAGS, DAMAGE_TYPES, DERIVED_TAGS, cardTags, type CardTag } from '../../../rules/tags.js';
+import { CARD_TAGS, DERIVED_TAGS, MISSING_DAMAGE_TYPE, isCardTag, lacksDamageType, type CardTag } from '../../../rules/tags.js';
 import { COMBO_KEYS, type CardDefinition, type ComboKey } from '../../../rules/types.js';
 
 /** Effect kinds supported by the canonical rules/content contract. */
@@ -181,17 +181,9 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 			errors.push('combo.expiresAfterTurn must be a non-negative integer');
 		}
 	}
-	if (errors.length === 0 && missingDamageType(card as unknown as CanonicalCard)) {
-		errors.push(`A card that deals damage needs a damage type tag: ${DAMAGE_TYPES.slice(0, -1).join(', ')} or ${DAMAGE_TYPES.at(-1)}`);
-	}
+	if (errors.length === 0 && lacksDamageType(card as unknown as CardDefinition)) errors.push(MISSING_DAMAGE_TYPE);
 
 	return errors;
-}
-
-/** Whether a card deals damage (the derived damage tag) but carries no damage type (mirrors src/content/catalog.ts). */
-export function missingDamageType(card: CanonicalCard): boolean {
-	const tags = cardTags(card as unknown as CardDefinition);
-	return tags.has('damage') && !DAMAGE_TYPES.some((type) => tags.has(type));
 }
 
 /** Authored tags (mirrors src/content/catalog.ts): a list of known tags, each once, never a derived tag. */
@@ -199,7 +191,7 @@ function validateCanonicalTags(tags: unknown): string[] {
 	if (!Array.isArray(tags)) return ['tags must be a list of tags'];
 	const errors: string[] = [];
 	for (const tag of tags) {
-		if (!(CARD_TAGS as readonly unknown[]).includes(tag)) errors.push(`Unknown tag "${String(tag)}" (supported: ${CARD_TAGS.filter((t) => !DERIVED_TAGS.includes(t)).join(', ')})`);
+		if (!isCardTag(tag)) errors.push(`Unknown tag "${String(tag)}" (supported: ${CARD_TAGS.filter((t) => !DERIVED_TAGS.includes(t)).join(', ')})`);
 		else if (DERIVED_TAGS.includes(tag as CardTag)) errors.push(`The ${String(tag)} tag is derived from the effects; remove it`);
 	}
 	if (new Set(tags).size !== tags.length) errors.push('tags lists a tag more than once');
@@ -255,7 +247,7 @@ function validateCanonicalEffect(effect: unknown, path: string, placement: Effec
 	}
 	if (kind === 'vulnerable') {
 		// Any known tag, the derived damage tag included (mirrors src/content/catalog.ts).
-		if (!(CARD_TAGS as readonly unknown[]).includes(effect.tag)) errors.push(`${path}.tag must be one of: ${CARD_TAGS.join(', ')}`);
+		if (!isCardTag(effect.tag)) errors.push(`${path}.tag must be one of: ${CARD_TAGS.join(', ')}`);
 		for (const field of ['amount', 'duration'] as const) {
 			const value = effect[field];
 			if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) errors.push(`${path}.${field} must be an integer of at least 1 for vulnerable`);

@@ -3,7 +3,7 @@ import { beliefState } from './belief-state.js';
 import { compareScores, scoreEndOfTurn, type PlanScore } from './plan-scoring.js';
 import { resolve, resolveForcedRoll } from './resolve.js';
 import { hitChance, rollOf } from './roll.js';
-import { defaultComboScope, defaultVulnerablePercentPerStack } from './types.js';
+import { defaultComboScope } from './types.js';
 import type { BattleState, CardDefinition, Intent, RollEffect, RulesConfig } from './types.js';
 import { computeValidActions } from './valid-actions.js';
 
@@ -63,7 +63,7 @@ export function planTurn(real: BattleState, cards: ReadonlyMap<string, CardDefin
 export function searchTurn(real: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig, profile: TurnPlanProfile): TurnSearch {
   const state = beliefState(real);
   const actorIndex = state.activeIndex;
-  const context = { cards, comboScope: defaultComboScope(config), weights: profile.weights, vulnerablePercentPerStack: defaultVulnerablePercentPerStack(config) };
+  const context = { cards, comboScope: defaultComboScope(config), weights: profile.weights, config };
   const position = (at: BattleState, first: Intent | null): Position =>
     ({ state: at, score: scoreEndOfTurn(state, at, actorIndex, context), first, plays: [] });
   const root = position(state, END_TURN);
