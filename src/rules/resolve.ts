@@ -3,7 +3,7 @@ import { battleDecided, checkBattleCompletion, die } from './defeat.js';
 import { applyInitiative } from './initiative.js';
 import { nextRandom, shuffle } from './rng.js';
 import { rollFace } from './roll.js';
-import { hasTag } from './tags.js';
+import { cardTags, hasTag } from './tags.js';
 import { negateDamageByTrait } from './traits.js';
 import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, runStatusHooks, type StatusBehaviours } from './statuses.js';
 import { defaultComboScope } from './types.js';
@@ -466,12 +466,12 @@ function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targe
     case 'damage': {
       const target = resolveEnemyTarget(state, actor, targetIndex);
       if (!target) break;
-      dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, behaviours), events);
+      dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, cardTags(source.card), behaviours), events);
       break;
     }
     case 'damageAll':
       for (const target of livingEnemies(state, actor)) {
-        dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, behaviours), events);
+        dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, cardTags(source.card), behaviours), events);
       }
       break;
     case 'defend': {

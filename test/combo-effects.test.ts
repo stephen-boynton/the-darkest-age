@@ -9,11 +9,12 @@ const card = (id: string, def: Partial<CardDefinition>): [string, CardDefinition
 } as CardDefinition];
 
 const cards = new Map([
-  card('ember', { combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
-  card('spark', { action: [{ kind: 'damage', amount: 9 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 3 }, expiresAfterTurn: 1 } }),
-  card('blast', { combo: { key: 'strike',  effect: { kind: 'damageAll', amount: 6 }, expiresAfterTurn: 1 } }),
+  card('ember', { tags: ['melee'], combo: { key: 'strike',  effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 } }),
+  card('spark', { tags: ['melee'], action: [{ kind: 'damage', amount: 9 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 3 }, expiresAfterTurn: 1 } }),
+  card('blast', { tags: ['melee'], combo: { key: 'strike',  effect: { kind: 'damageAll', amount: 6 }, expiresAfterTurn: 1 } }),
   card('mend', { combo: { key: 'strike',  effect: { kind: 'heal', amount: 4 }, expiresAfterTurn: 1 } }),
-  card('sweep', { action: [{ kind: 'damageAll', amount: 5 }] })
+  card('cinder', { tags: ['fire'], action: [{ kind: 'damage', amount: 9 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 3 }, expiresAfterTurn: 1 } }),
+  card('sweep', { tags: ['melee'], action: [{ kind: 'damageAll', amount: 5 }] })
 ]);
 
 const combatant = (id: string, team: number, overrides: Partial<Combatant> = {}): Combatant => ({
@@ -62,6 +63,14 @@ test('each combo effect uses its own owner’s strength', () => {
     1: { statuses: { strength: { amount: 5, duration: 3 } } }
   }), 2);
   assert.deepEqual(damage(result.events), [[0, 2, 10, 0], [1, 2, 8, 0]]);
+});
+
+test('a fire combo version ignores its owner’s strength while a melee one adds it', () => {
+  const result = play(pairing({ cardId: 'ember' }, 'cinder', {
+    0: { statuses: { strength: { amount: 2, duration: 3 } } },
+    1: { statuses: { strength: { amount: 5, duration: 3 } } }
+  }), 2);
+  assert.deepEqual(damage(result.events), [[0, 2, 10, 0], [1, 2, 3, 0]]);
 });
 
 test('a single-target combo effect whose target is dead or absent hits the first living enemy', () => {
