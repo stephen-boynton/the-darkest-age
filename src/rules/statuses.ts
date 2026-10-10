@@ -44,18 +44,23 @@ export const STATUS_BEHAVIOURS: StatusBehaviours = {
   taunt: { countsDown: 'turnEnd' }
 };
 
+/** The behaviour for a status key, or undefined when it has none: the single place status keys are looked up in a behaviour table. */
+export function statusBehaviour(kind: string, behaviours: StatusBehaviours): StatusBehaviour | undefined {
+  return behaviours[kind];
+}
+
 /** Runs one turn hook for each of the owner's statuses, in status order, stopping once the owner dies. */
 export function runStatusHooks(state: BattleState, owner: Combatant, hook: 'onTurnStart' | 'onTurnEnd', events: BattleEvent[], behaviours: StatusBehaviours): void {
   for (const [kind, status] of Object.entries(owner.statuses)) {
     if (!owner.alive) return;
-    behaviours[kind]?.[hook]?.(owner, status, { state, events });
+    statusBehaviour(kind, behaviours)?.[hook]?.(owner, status, { state, events });
   }
 }
 
 /** Counts down by one turn every status that counts down at `when`, removing those that run out. */
 export function countDownStatuses(owner: Combatant, when: 'turnStart' | 'turnEnd', behaviours: StatusBehaviours): void {
   for (const [kind, status] of Object.entries(owner.statuses)) {
-    if ((behaviours[kind]?.countsDown ?? 'turnStart') !== when) continue;
+    if ((statusBehaviour(kind, behaviours)?.countsDown ?? 'turnStart') !== when) continue;
     status.duration--;
     if (status.duration <= 0) delete owner.statuses[kind];
   }
@@ -75,7 +80,7 @@ export function blockGain(owner: Combatant, amount: number, behaviours: StatusBe
 function applyModifiers(owner: Combatant, amount: number, modify: (behaviour: StatusBehaviour, total: number, status: Status) => number, behaviours: StatusBehaviours): number {
   let total = amount;
   for (const [kind, status] of Object.entries(owner.statuses)) {
-    const behaviour = behaviours[kind];
+    const behaviour = statusBehaviour(kind, behaviours);
     if (behaviour) total = modify(behaviour, total, status);
   }
   return Math.max(0, total);
