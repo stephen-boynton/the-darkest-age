@@ -169,7 +169,7 @@ export interface BalanceOptions {
   catalog: BalanceCatalog;
   /** Test-only policy override; balance runs always play `chooseEnemyIntent`. */
   policy?: BalancePolicy;
-  /** Rules every matchup plays under (initiative die, AI profiles); a matchup's own `comboScope` and `opening` override its base. The CLI passes the game's settings. */
+  /** Rules every matchup plays under (initiative die, AI profiles, Vulnerable percentage); a matchup's own `comboScope` and `opening` override its base. The CLI passes the game's settings. */
   rules?: RulesConfig;
 }
 

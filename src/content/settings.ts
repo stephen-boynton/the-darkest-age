@@ -4,7 +4,7 @@
 import { DEFAULT_PLANNER_PROFILE, type ScoringWeights, type TurnPlanProfile } from '../rules/ai-profiles.js';
 import { DEFAULT_INITIATIVE_DIE } from '../rules/initiative.js';
 import { DIE_SIDES } from '../rules/roll.js';
-import type { RulesConfig } from '../rules/types.js';
+import { defaultVulnerablePercentPerStack, type RulesConfig } from '../rules/types.js';
 
 /** The planner AI's tunables: its per-decision node budget and its end-of-turn scoring weights. */
 export interface PlannerSettings {
@@ -24,6 +24,8 @@ export interface Settings {
   readonly aiThinkMs: number;
   /** Sides of the die each combatant rolls for initiative. */
   readonly initiativeDie: number;
+  /** The extra damage, in percent, each stack of a Vulnerable status adds to hits from matching cards. */
+  readonly vulnerablePercentPerStack: number;
   readonly planner: PlannerSettings;
 }
 
@@ -43,6 +45,7 @@ export const SETTING_RANGES = {
   eventMs: { min: 500, max: 5_000, integer: true },
   dieRolledMs: { min: 500, max: 10_000, integer: true },
   aiThinkMs: { min: 0, max: 10_000, integer: true },
+  vulnerablePercentPerStack: { min: 1, max: 100, integer: true },
   nodeBudget: { min: 1, max: 100_000, integer: true },
   weight: { min: 0, max: 1_000, integer: false }
 } as const satisfies Record<string, NumericSettingSpec>;
@@ -58,16 +61,17 @@ export const DEFAULT_SETTINGS: Settings = {
   dieRolledMs: 900,
   aiThinkMs: 0,
   initiativeDie: DEFAULT_INITIATIVE_DIE,
+  vulnerablePercentPerStack: defaultVulnerablePercentPerStack(undefined),
   planner: { nodeBudget: DEFAULT_PLANNER_PROFILE.nodeBudget, weights: { ...DEFAULT_PLANNER_PROFILE.weights } }
 };
 
-const TOP_FIELDS: ReadonlySet<string> = new Set(['turnMs', 'eventMs', 'dieRolledMs', 'aiThinkMs', 'initiativeDie', 'planner']);
+const TOP_FIELDS: ReadonlySet<string> = new Set(['turnMs', 'eventMs', 'dieRolledMs', 'aiThinkMs', 'initiativeDie', 'vulnerablePercentPerStack', 'planner']);
 const PLANNER_FIELDS: ReadonlySet<string> = new Set(['nodeBudget', 'weights']);
 
 /**
  * Validates a raw `settings.json` value, throwing on the first problem. The one copy of the settings rules:
  * the server, the client and the card editor's store all use it. Every field is required, so a saved file is
- * always complete.
+ * always complete, except `vulnerablePercentPerStack`, which defaults when absent.
  */
 export function validateSettings(raw: unknown): Settings {
   const fail = (problem: string): never => { throw new Error(`Settings ${problem}`); };
@@ -102,12 +106,15 @@ export function validateSettings(raw: unknown): Settings {
     dieRolledMs: number(entry.dieRolledMs, 'dieRolledMs', SETTING_RANGES.dieRolledMs),
     aiThinkMs: number(entry.aiThinkMs, 'aiThinkMs', SETTING_RANGES.aiThinkMs),
     initiativeDie: initiativeDie as number,
+    vulnerablePercentPerStack: entry.vulnerablePercentPerStack === undefined
+      ? DEFAULT_SETTINGS.vulnerablePercentPerStack
+      : number(entry.vulnerablePercentPerStack, 'vulnerablePercentPerStack', SETTING_RANGES.vulnerablePercentPerStack),
     planner: { nodeBudget: number(planner.nodeBudget, 'planner.nodeBudget', SETTING_RANGES.nodeBudget), weights: validated }
   };
 }
 
-/** The rules-facing part of the settings: what `BattleSession`, `chooseEnemyIntent` and `resolve` read. */
+/** The rules-facing part of the settings: what `BattleSession`, `chooseEnemyIntent` and `resolve` read (ADR 0009). */
 export function rulesConfigFor(settings: Settings): RulesConfig {
   const planner: TurnPlanProfile = { search: 'turnPlan', nodeBudget: settings.planner.nodeBudget, weights: { ...settings.planner.weights } };
-  return { initiativeDie: settings.initiativeDie, aiProfiles: { planner } };
+  return { initiativeDie: settings.initiativeDie, vulnerablePercentPerStack: settings.vulnerablePercentPerStack, aiProfiles: { planner } };
 }

@@ -308,3 +308,27 @@ test('a recorded battle replays to the same state and events, every round\'s Ini
   }
   assert.ok(new Set(rolls.map(({ event }) => event.order[0]!.combatantIndex)).size > 1, 'the lead changed hands between rounds');
 });
+
+// --- Replay under a rules config ---
+
+test('a replay plays under the rules config it is given: the Vulnerable percentage changes the replayed damage', () => {
+  const fireCards = new Map([
+    ...cards,
+    card('kindle', { actionCost: 0, tags: ['fire'], action: [{ kind: 'vulnerable', tag: 'fire', amount: 2, duration: 2 }] }),
+    card('fire_bolt', { actionCost: 0, tags: ['fire'], action: [{ kind: 'damage', amount: 4 }] })
+  ]);
+  const initial = initialBattle();
+  const actor = initial.activeIndex;
+  const target = 1 - actor;
+  initial.combatants[actor]!.hand = ['kindle', 'fire_bolt'];
+  const log: RecordedIntent[] = [
+    { combatantIndex: actor, intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: target } },
+    { combatantIndex: actor, intent: { kind: 'PLAY_CARD', cardIndex: 0, row: 'action', targetIndex: target } }
+  ];
+  const boltDamage = (result: ReplayResult) => result.events.flatMap(e => e.type === 'DamageDealt' && e.targetIndex === target ? [e.amount] : []);
+  // 2 stacks: 4 × (1 + 2 × 25%) = 6 by default; 4 × (1 + 2 × 100%) = 12 at 100% per stack.
+  assert.deepEqual(boltDamage(replay(initial, fireCards, log)), [6]);
+  const strong = replay(initial, fireCards, log, { vulnerablePercentPerStack: 100 });
+  assert.deepEqual(boltDamage(strong), [12]);
+  assertReplayEqual(strong, replay(initial, fireCards, log, { vulnerablePercentPerStack: 100 }));
+});

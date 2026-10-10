@@ -230,6 +230,20 @@ describe('settings page', () => {
 		expect(fetchCalls.some((c) => String(c.url).includes('save-settings'))).toBe(false);
 	});
 
+	it('shows the Vulnerable % per stack and saves an edited value', async () => {
+		render(App);
+		await screen.findByTestId('tab-classes');
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		await fireEvent.click(await screen.findByTestId('settings-nav'));
+		const percent = screen.getByLabelText('Vulnerable % per stack') as HTMLInputElement;
+		expect(percent.value).toBe('25');
+		await fireEvent.input(percent, { target: { value: '40' } });
+		await fireEvent.click(screen.getByTestId('save-settings'));
+		await waitFor(() => expect(fetchCalls.some((c) => String(c.url).includes('save-settings'))).toBe(true));
+		const body = JSON.parse(String(fetchCalls.find((c) => String(c.url).includes('save-settings'))!.init!.body));
+		expect(body.settings).toEqual({ ...DEFAULT_SETTINGS, vulnerablePercentPerStack: 40 });
+	});
+
 	it('reset restores a single field to its default', async () => {
 		render(App);
 		await fireEvent.click(await screen.findByTestId('settings-nav'));

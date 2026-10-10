@@ -69,6 +69,11 @@
 	</section>
 
 	<section class="space-y-4 rounded border border-gray-700 bg-gray-800/40 p-4">
+		<h3 class="text-sm font-semibold uppercase tracking-wide text-gray-400">Statuses</h3>
+		{@render scalar('vulnerablePercentPerStack', 'Vulnerable % per stack', `How much more damage each stack of Vulnerable adds to hits from cards with its tag (${SETTING_RANGES.vulnerablePercentPerStack.min}–${SETTING_RANGES.vulnerablePercentPerStack.max}). Stacks add: 2 stacks at 25 is +50%.`, '%')}
+	</section>
+
+	<section class="space-y-4 rounded border border-gray-700 bg-gray-800/40 p-4">
 		<h3 class="text-sm font-semibold uppercase tracking-wide text-gray-400">Planner AI</h3>
 		{@render scalar('nodeBudget', 'Search budget', 'The most rules resolutions one decision may make. Higher plays better and costs server time.', 'nodes')}
 		<div>
