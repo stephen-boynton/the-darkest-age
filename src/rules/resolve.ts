@@ -33,7 +33,7 @@ function resolveStep(state: BattleState, intent: Intent | null, cards: ReadonlyM
   if (checkBattleCompletion(draft, events)) return { state: draft, events };
   const comboScope = defaultComboScope(config);
 
-  if (intent === null) return { state: advanceAutomatic(draft, events, cards, comboScope, behaviours, config.initiativeDie), events };
+  if (intent === null) return { state: advanceAutomatic(draft, events, cards, comboScope, behaviours, config), events };
 
   if (intent.kind === 'END_TURN') {
     if (draft.phase === 'MAIN') draft.phase = 'TURN_END';
@@ -57,9 +57,9 @@ function resolveStep(state: BattleState, intent: Intent | null, cards: ReadonlyM
   if (intent.row === 'stage') {
     const combo = card.combo!;
     const held = findPairableSlot(draft, actor, combo.key, comboScope);
-    if (held) fireCombo(draft, held, card, intent.targetIndex, cards, behaviours, events);
+    if (held) fireCombo(draft, held, card, intent.targetIndex, cards, config, behaviours, events);
     else stageComboSlot(draft, card.id, combo.key, aimedTargetIndex(draft, actor, stageEffects(card), intent.targetIndex), events);
-  } else applyEffects(draft, actor, card.action, intent.targetIndex, behaviours, events, { cardId: card.id, forcedRoll });
+  } else applyEffects(draft, actor, card.action, intent.targetIndex, behaviours, events, { card, config, play: { forcedRoll } });
   fizzleBrokenCombos(draft, comboScope, events);
   checkBattleCompletion(draft, events);
   // A player whose own card killed them has no more turn: the next automatic step passes it on.
@@ -165,14 +165,14 @@ export function pairingBlocked(state: BattleState, actor: Combatant, card: CardD
  * `targetIndex`. A single-target effect whose target is dead or absent hits its source's first living enemy
  * (defendOther: its first other living ally). The pairing card has already left the hand with the play.
  */
-function fireCombo(state: BattleState, held: ComboSlot, pairingCard: CardDefinition, targetIndex: number | undefined, cards: ReadonlyMap<string, CardDefinition>, behaviours: StatusBehaviours, events: BattleEvent[]): void {
+function fireCombo(state: BattleState, held: ComboSlot, pairingCard: CardDefinition, targetIndex: number | undefined, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig, behaviours: StatusBehaviours, events: BattleEvent[]): void {
   const owner = state.combatants[held.ownerIndex]!;
   const actor = state.combatants[state.activeIndex]!;
   state.comboSlots = state.comboSlots.filter(slot => slot !== held);
   events.push({ type: 'ComboFired', ownerIndex: held.ownerIndex, cardId: held.cardId, pairedIndex: state.activeIndex, pairedCardId: pairingCard.id });
   const heldCard = cards.get(held.cardId);
-  if (heldCard?.combo) applyEffects(state, owner, [heldCard.combo.effect], aimedTargetIndex(state, owner, stageEffects(heldCard), held.targetIndex), behaviours, events);
-  applyEffects(state, actor, [pairingCard.combo!.effect], aimedTargetIndex(state, actor, stageEffects(pairingCard), targetIndex), behaviours, events);
+  if (heldCard?.combo) applyEffects(state, owner, [heldCard.combo.effect], aimedTargetIndex(state, owner, stageEffects(heldCard), held.targetIndex), behaviours, events, { card: heldCard, config });
+  applyEffects(state, actor, [pairingCard.combo!.effect], aimedTargetIndex(state, actor, stageEffects(pairingCard), targetIndex), behaviours, events, { card: pairingCard, config });
 }
 
 /**
@@ -205,7 +205,7 @@ function fizzleBrokenCombos(state: BattleState, scope: ComboScope, events: Battl
  * card's normal action from its owner (when alive) at the slot's target, redirected to the first
  * living enemy (defendOther: other living ally) when that target has died. Slots expire in slot order.
  */
-function expireComboSlots(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, behaviours: StatusBehaviours, events: BattleEvent[]): void {
+function expireComboSlots(state: BattleState, cards: ReadonlyMap<string, CardDefinition>, config: RulesConfig, behaviours: StatusBehaviours, events: BattleEvent[]): void {
   for (const slot of [...state.comboSlots]) {
     const card = cards.get(slot.cardId);
     const combo = card?.combo;
@@ -215,17 +215,17 @@ function expireComboSlots(state: BattleState, cards: ReadonlyMap<string, CardDef
     const owner = state.combatants[slot.ownerIndex]!;
     // An attack-all action stays illegal while its owner is taunted: the expired card fizzles instead of playing.
     if (owner.alive && !(tauntedBy(state, owner) && containsAttackAll(card!.action))) {
-      applyEffects(state, owner, card!.action, aimedTargetIndex(state, owner, stageEffects(card!), slot.targetIndex), behaviours, events, { cardId: card!.id, forcedRoll: undefined });
+      applyEffects(state, owner, card!.action, aimedTargetIndex(state, owner, stageEffects(card!), slot.targetIndex), behaviours, events, { card: card!, config, play: { forcedRoll: undefined } });
     }
   }
 }
 
 /** Advances one automatic phase transition: TURN_START -> MAIN, or TURN_END -> next combatant's TURN_START. */
-function advanceAutomatic(draft: BattleState, events: BattleEvent[], cards: ReadonlyMap<string, CardDefinition>, comboScope: ComboScope, behaviours: StatusBehaviours, initiativeDie?: number): BattleState {
+function advanceAutomatic(draft: BattleState, events: BattleEvent[], cards: ReadonlyMap<string, CardDefinition>, comboScope: ComboScope, behaviours: StatusBehaviours, config: RulesConfig): BattleState {
   if (draft.phase === 'TURN_START') {
     draft.phase = 'MAIN';
   } else if (draft.phase === 'TURN_END') {
-    changeTurn({ state: draft, events, cards, comboScope, behaviours, initiativeDie });
+    changeTurn({ state: draft, events, cards, comboScope, behaviours, config });
   }
   return draft;
 }
@@ -237,8 +237,8 @@ interface TurnChange {
   cards: ReadonlyMap<string, CardDefinition>;
   comboScope: ComboScope;
   behaviours: StatusBehaviours;
-  /** Sides of the initiative die rolled when a round wraps; absent: the default. */
-  initiativeDie?: number | undefined;
+  /** The battle's rules config: unpaired actions resolve under it, and its initiativeDie is rolled when a round wraps. */
+  config: RulesConfig;
 }
 /** A turn-lifecycle step acting on one combatant: the outgoing one in turn end, the incoming one in turn start. */
 type CombatantStep = (turn: TurnChange, combatant: Combatant) => void;
@@ -253,7 +253,7 @@ const TURN_END: readonly CombatantStep[] = [
 
 /** Turn boundary: runs once the turn has passed, before TurnStarted. */
 const TURN_BOUNDARY: readonly TurnStep[] = [
-  ({ state, cards, behaviours, events }) => expireComboSlots(state, cards, behaviours, events)
+  ({ state, cards, config, behaviours, events }) => expireComboSlots(state, cards, config, behaviours, events)
 ];
 
 /** Turn start, for the combatant whose turn is beginning; a combatant who dies here skips the remaining steps. */
@@ -295,7 +295,7 @@ function changeTurn(turn: TurnChange): void {
   if (checkBattleCompletion(state, events)) return;
   if (next === undefined) {
     // Rolled after the boundary, so a combatant its unpaired actions killed is not rolled.
-    events.push({ type: 'InitiativeRolled', turnNumber: state.turnNumber, order: clonePlain(applyInitiative(state, turn.initiativeDie)) });
+    events.push({ type: 'InitiativeRolled', turnNumber: state.turnNumber, order: clonePlain(applyInitiative(state, turn.config.initiativeDie)) });
   }
   state.activeIndex = next ?? state.initiative[0]!.combatantIndex;
 
@@ -426,17 +426,24 @@ function applyTaunt(target: Combatant, sourceIndex: number, duration: number): v
   target.statuses.taunt = { amount: 0, duration: Math.max(target.statuses.taunt?.duration ?? 0, duration), source: sourceIndex };
 }
 
-/** The action play whose effects are resolving: the card, and the outcome its Roll is forced to (planner only). */
-interface ActionPlay { cardId: string; forcedRoll: RollOutcome | undefined }
+/** An action play: the outcome its Roll is forced to (planner only), undefined for a real roll. */
+interface ActionPlay { forcedRoll: RollOutcome | undefined }
+
+/**
+ * Where resolving effects come from: the card they belong to (for a combo version, that version's own card)
+ * and the battle's rules config. `play` is present only when the effects are the card's action being played,
+ * the one place a Roll resolves.
+ */
+interface EffectSource { card: CardDefinition; config: RulesConfig; play?: ActionPlay | undefined }
 
 /**
  * Resolves effects from `actor` in list order. Two stop rules end the list early: once the battle is decided
  * (one team or none left alive), and once the actor is dead, the remaining effects never fire. A Roll resolves
- * only within an action `play`; a Roll's branch is itself resolved here, so the stop rules hold inside it too.
+ * only within an action play; a Roll's branch is itself resolved here, so the stop rules hold inside it too.
  */
-function applyEffects(state: BattleState, actor: Combatant, effects: readonly Effect[], targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[], play?: ActionPlay): void {
+function applyEffects(state: BattleState, actor: Combatant, effects: readonly Effect[], targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[], source: EffectSource): void {
   for (const effect of effects) {
-    applyEffect(state, actor, effect, targetIndex, behaviours, events, play);
+    applyEffect(state, actor, effect, targetIndex, behaviours, events, source);
     if (battleDecided(state) || !actor.alive) return;
   }
 }
@@ -445,16 +452,16 @@ function applyEffects(state: BattleState, actor: Combatant, effects: readonly Ef
  * Rolls the die with one step of the battle rng, whatever the outcome, and announces it. A forced outcome
  * still takes the step and shows the Hit number on a hit, 1 on a miss.
  */
-function rollDie(state: BattleState, actor: Combatant, roll: RollEffect, play: ActionPlay, events: BattleEvent[]): boolean {
+function rollDie(state: BattleState, actor: Combatant, roll: RollEffect, cardId: string, play: ActionPlay, events: BattleEvent[]): boolean {
   const random = nextRandom(state.rngState);
   state.rngState = random.state;
   const value = play.forcedRoll === undefined ? rollFace(random.value, roll.sides) : play.forcedRoll === 'success' ? roll.hitsOn : 1;
   const success = value >= roll.hitsOn;
-  events.push({ type: 'DieRolled', combatantIndex: state.combatants.indexOf(actor), cardId: play.cardId, sides: roll.sides, hitsOn: roll.hitsOn, value, success });
+  events.push({ type: 'DieRolled', combatantIndex: state.combatants.indexOf(actor), cardId, sides: roll.sides, hitsOn: roll.hitsOn, value, success });
   return success;
 }
 
-function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[], play: ActionPlay | undefined): void {
+function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targetIndex: number | undefined, behaviours: StatusBehaviours, events: BattleEvent[], source: EffectSource): void {
   switch (effect.kind) {
     case 'damage': {
       const target = resolveEnemyTarget(state, actor, targetIndex);
@@ -522,9 +529,10 @@ function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targe
       break;
     case 'roll': {
       // validateContent keeps Rolls to action lists and out of branches, so outside a play there is none to roll.
-      if (!play) break;
-      const branch = rollDie(state, actor, effect, play, events) ? effect.success : effect.failure ?? [];
-      applyEffects(state, actor, branch, targetIndex, behaviours, events);
+      if (!source.play) break;
+      const branch = rollDie(state, actor, effect, source.card.id, source.play, events) ? effect.success : effect.failure ?? [];
+      // The branch resolves from the same card, outside the action play, so it never rolls again.
+      applyEffects(state, actor, branch, targetIndex, behaviours, events, { card: source.card, config: source.config });
       break;
     }
   }
