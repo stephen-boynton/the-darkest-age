@@ -163,7 +163,7 @@ test('two decks that differ by one card compare on the same seeds', () => {
 const bleedRun = () => {
   const catalog = createContentCatalog({
     ...fixtureContent,
-    cards: [...fixtureContent.cards, { id: 'bleed', name: 'Bleed', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 3 }, { kind: 'loseHp', amount: 1 }] }],
+    cards: [...fixtureContent.cards, { id: 'bleed', name: 'Bleed', colour: 'red', actionCost: 1, tags: ['melee'], action: [{ kind: 'damage', amount: 3 }, { kind: 'loseHp', amount: 1 }] }],
     decks: { ...fixtureContent.decks, bleed: { name: 'Bleed', description: 'Hurts itself to hit.', cards: ['bleed', 'bleed', 'bleed'] }, walls: { name: 'Walls', description: 'Only block.', cards: ['defend', 'defend', 'defend'] } },
     classes: {
       ...fixtureContent.classes,
@@ -224,7 +224,7 @@ test('a battle stuck inside one turn is stopped, recorded as a stall and dropped
  */
 const gambleCatalog = ({ sides = 6, hitsOn = 4, hit = 50 } = {}) => createContentCatalog({
   ...fixtureContent,
-  cards: [...fixtureContent.cards, { id: 'gamble', name: 'Gamble', colour: 'red', actionCost: 1, action: [{ kind: 'roll', sides, hitsOn, success: [{ kind: 'damage', amount: hit }] }] }],
+  cards: [...fixtureContent.cards, { id: 'gamble', name: 'Gamble', colour: 'red', actionCost: 1, tags: ['melee'], action: [{ kind: 'roll', sides, hitsOn, success: [{ kind: 'damage', amount: hit }] }] }],
   decks: { ...fixtureContent.decks, gamble: { name: 'Gamble', description: 'All or nothing.', cards: ['gamble', 'gamble', 'gamble'] }, walls: { name: 'Walls', description: 'Only block.', cards: ['defend', 'defend', 'defend'] } },
   classes: {
     ...fixtureContent.classes,

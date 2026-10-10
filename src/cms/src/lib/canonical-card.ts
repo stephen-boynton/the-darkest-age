@@ -5,7 +5,8 @@
 //
 // Pure module: no node imports, safe to use from browser code.
 import { DIE_SIDES, isDieSides, isValidHitsOn } from '../../../rules/roll.js';
-import { COMBO_KEYS, type ComboKey } from '../../../rules/types.js';
+import { CARD_TAGS, DAMAGE_TYPES, DERIVED_TAGS, cardTags, type CardTag } from '../../../rules/tags.js';
+import { COMBO_KEYS, type CardDefinition, type ComboKey } from '../../../rules/types.js';
 
 /** Effect kinds supported by the canonical rules/content contract. */
 export const SUPPORTED_EFFECT_KINDS = [
@@ -80,6 +81,8 @@ export interface CanonicalCard {
 	colour: string;
 	actionCost: number;
 	exhaust?: boolean;
+	/** Authored card tags (ADR 0010); a card that deals damage carries at least one damage type (ADR 0016). */
+	tags?: CardTag[];
 	/** The card's normal play; also fired when a staged slot expires unpaired. */
 	action: CanonicalEffect[];
 	combo?: CanonicalCombo;
@@ -95,6 +98,7 @@ const CANONICAL_FIELDS = new Set([
 	'colour',
 	'actionCost',
 	'exhaust',
+	'tags',
 	'action',
 	'combo',
 	'art_family',
@@ -140,6 +144,8 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 		}
 	}
 
+	if (card.tags !== undefined) errors.push(...validateCanonicalTags(card.tags));
+
 	if (Object.hasOwn(card, 'synergy') || Object.hasOwn(card, 'synergyCost')) {
 		errors.push('The synergy card kind is retired: author the action and a combo version instead');
 	}
@@ -173,7 +179,28 @@ export function validateCanonicalCard(card: unknown, existingIds?: ReadonlySet<s
 			errors.push('combo.expiresAfterTurn must be a non-negative integer');
 		}
 	}
+	if (errors.length === 0 && missingDamageType(card as unknown as CanonicalCard)) {
+		errors.push(`A card that deals damage needs a damage type tag: ${DAMAGE_TYPES.slice(0, -1).join(', ')} or ${DAMAGE_TYPES.at(-1)}`);
+	}
 
+	return errors;
+}
+
+/** Whether a card deals damage (the derived damage tag) but carries no damage type (mirrors src/content/catalog.ts). */
+export function missingDamageType(card: CanonicalCard): boolean {
+	const tags = cardTags(card as unknown as CardDefinition);
+	return tags.has('damage') && !DAMAGE_TYPES.some((type) => tags.has(type));
+}
+
+/** Authored tags (mirrors src/content/catalog.ts): a list of known tags, each once, never a derived tag. */
+function validateCanonicalTags(tags: unknown): string[] {
+	if (!Array.isArray(tags)) return ['tags must be a list of tags'];
+	const errors: string[] = [];
+	for (const tag of tags) {
+		if (!(CARD_TAGS as readonly unknown[]).includes(tag)) errors.push(`Unknown tag "${String(tag)}" (supported: ${CARD_TAGS.filter((t) => !DERIVED_TAGS.includes(t)).join(', ')})`);
+		else if (DERIVED_TAGS.includes(tag as CardTag)) errors.push(`The ${String(tag)} tag is derived from the effects; remove it`);
+	}
+	if (new Set(tags).size !== tags.length) errors.push('tags lists a tag more than once');
 	return errors;
 }
 

@@ -4,6 +4,9 @@
 		"name": "Attack",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"melee"
+		],
 		"action": [
 			{
 				"kind": "damage",
@@ -47,6 +50,9 @@
 		"name": "Sharpshot",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"ranged"
+		],
 		"art_family": "Attack_Card",
 		"art_tier": 4,
 		"action": [
@@ -75,6 +81,9 @@
 		"name": "Fireball",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"fire"
+		],
 		"exhaust": true,
 		"art_family": "Fire_Card",
 		"art_tier": 5,
@@ -113,6 +122,9 @@
 		"name": "Bite",
 		"colour": "red",
 		"actionCost": 0,
+		"tags": [
+			"melee"
+		],
 		"art_family": "Attack_Card",
 		"art_tier": 6,
 		"action": [
@@ -156,6 +168,9 @@
 		"name": "Aflame",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"fire"
+		],
 		"exhaust": true,
 		"art_family": "Fire_Card",
 		"art_tier": 5,
@@ -172,6 +187,9 @@
 		"name": "Wild Swing",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"melee"
+		],
 		"art_family": "Moon_Card",
 		"art_tier": 2,
 		"action": [
@@ -193,6 +211,9 @@
 		"name": "Reckless Blow",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"melee"
+		],
 		"action": [
 			{
 				"kind": "roll",
@@ -287,6 +308,9 @@
 		"name": "Opportunity Attack",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"melee"
+		],
 		"art_family": "Heal_Card",
 		"art_tier": 1,
 		"action": [
@@ -311,6 +335,9 @@
 		"name": "Royal Bite",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"melee"
+		],
 		"art_family": "Demon_Card",
 		"art_tier": 1,
 		"action": [
@@ -325,6 +352,9 @@
 		"name": "Ensnare",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"melee"
+		],
 		"art_family": "Attack_Card",
 		"art_tier": 1,
 		"action": [
@@ -344,6 +374,9 @@
 		"name": "Slash",
 		"colour": "red",
 		"actionCost": 0,
+		"tags": [
+			"melee"
+		],
 		"exhaust": true,
 		"art_family": "Attack_Card",
 		"art_tier": 1,
@@ -359,6 +392,9 @@
 		"name": "Impale",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"melee"
+		],
 		"art_family": "Attack_Card",
 		"art_tier": 1,
 		"action": [
@@ -373,6 +409,9 @@
 		"name": "Blister",
 		"colour": "red",
 		"actionCost": 2,
+		"tags": [
+			"fire"
+		],
 		"art_family": "Attack_Card",
 		"art_tier": 5,
 		"action": [
@@ -387,6 +426,9 @@
 		"name": "Orc Smash",
 		"colour": "red",
 		"actionCost": 2,
+		"tags": [
+			"melee"
+		],
 		"art_family": "Attack_Card",
 		"art_tier": 1,
 		"action": [
@@ -401,6 +443,9 @@
 		"name": "Master Strike",
 		"colour": "red",
 		"actionCost": 1,
+		"tags": [
+			"melee"
+		],
 		"action": [
 			{
 				"kind": "damage",
@@ -470,6 +515,9 @@
 		"name": "Mortal Blow",
 		"colour": "red",
 		"actionCost": 3,
+		"tags": [
+			"melee"
+		],
 		"action": [
 			{
 				"kind": "damage",

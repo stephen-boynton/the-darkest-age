@@ -4,6 +4,9 @@
     "name": "Attack",
     "colour": "red",
     "actionCost": 1,
+    "tags": [
+      "melee"
+    ],
     "action": [
       {
         "kind": "damage",
@@ -46,6 +49,9 @@
     "name": "Ember",
     "colour": "red",
     "actionCost": 1,
+    "tags": [
+      "fire"
+    ],
     "art_family": "Fire_Card",
     "art_tier": 1,
     "action": [],
@@ -82,6 +88,9 @@
     "name": "Fire Strike",
     "colour": "red",
     "actionCost": 2,
+    "tags": [
+      "fire"
+    ],
     "action": [
       {
         "kind": "damage",
@@ -111,6 +120,9 @@
     "name": "Sharpshot",
     "colour": "red",
     "actionCost": 1,
+    "tags": [
+      "ranged"
+    ],
     "art_family": "Attack_Card",
     "art_tier": 4,
     "action": [
@@ -139,6 +151,9 @@
     "name": "Fireball",
     "colour": "red",
     "actionCost": 1,
+    "tags": [
+      "fire"
+    ],
     "art_family": "Fire_Card",
     "art_tier": 4,
     "action": [

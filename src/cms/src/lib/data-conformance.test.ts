@@ -3,7 +3,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { validateClass } from '../../../content/classes.js';
-import { validateCanonicalCard } from './canonical-card';
+import { validateCanonicalCard, type CanonicalCard } from './canonical-card';
+import { canonicalCardToDraft, draftToCanonicalCard, validateDraft } from './card-draft';
 import { canonicalClassToDefinition, classDefinitionToDraft, classDraftToDefinition, validateClassDraft } from './class-draft';
 
 // The canonical card catalog shipped in src/content/data/cards.json is the
@@ -28,6 +29,16 @@ describe('canonical card catalog conforms to the canonical contract', () => {
 	it('has no duplicate ids', () => {
 		const ids = cards.map((c) => (c as { id: string }).id);
 		expect(new Set(ids).size).toBe(ids.length);
+	});
+
+	it('loads every card, tags included, into the editor and saves it back unchanged with no field errors', () => {
+		const tagged = cards.filter((c) => (c as CanonicalCard).tags !== undefined);
+		expect(tagged.length).toBeGreaterThan(0);
+		for (const card of cards as CanonicalCard[]) {
+			const draft = canonicalCardToDraft(card);
+			expect(validateDraft(draft), card.id).toEqual([]);
+			expect(draftToCanonicalCard(draft).card, card.id).toEqual(card);
+		}
 	});
 });
 

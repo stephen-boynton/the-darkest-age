@@ -15,6 +15,9 @@ import {
 	moveActionEffect,
 	removeActionEffect,
 	validateDraft,
+	DAMAGE_TYPE_OPTIONS,
+	derivedTags,
+	setTag,
 } from './card-draft'
 import type { CanonicalCard, CanonicalRoll } from './canonical-card'
 import type { CardDraft, ConditionDraft, EffectDraft, RollDraft } from './card-draft'
@@ -45,12 +48,13 @@ function gatedDraft() {
 }
 
 describe('blankCard', () => {
-	it('starts with cost 1, an attack effect, no combo version, red colour, empty name/id', () => {
+	it('starts with cost 1, a melee attack effect, no combo version, red colour, empty name/id', () => {
 		const draft = blankCard()
 		expect(draft.comboEnabled).toBe(false)
 		expect(draft.cost).toBe(1)
 		expect(effectAt(draft, 0).effectType).toBe('attack')
 		expect(effectAt(draft, 0).params.damage).toBe(1)
+		expect(draft.tags).toEqual(['melee'])
 		expect(draft.colour).toBe('red')
 		expect(draft.name).toBe('')
 		expect(draft.id).toBe('')
@@ -178,6 +182,7 @@ describe('Combo key, conditions and effect round-trip', () => {
 		name: 'Fireball',
 		colour: 'red',
 		actionCost: 1,
+		tags: ['fire'],
 		action: [{ kind: 'damage', amount: 10 }],
 		combo: {
 			key: 'strike',
@@ -225,6 +230,7 @@ describe('Combo key, conditions and effect round-trip', () => {
 			name: 'Ember',
 			colour: 'red',
 			actionCost: 1,
+			tags: ['melee'],
 			action: [{ kind: 'damage', amount: 2 }],
 			combo: { key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 },
 		}
@@ -461,6 +467,7 @@ describe('Action effect list (chance cards ticket 16)', () => {
 		name: 'Bracing Strike',
 		colour: 'blue',
 		actionCost: 2,
+		tags: ['melee'],
 		action: [{ kind: 'defend', amount: 3 }, { kind: 'damage', amount: 5 }, { kind: 'draw', amount: 1 }],
 	}
 
@@ -516,6 +523,7 @@ describe('loading never silently drops content (chance cards ticket 16)', () => 
 			name: 'Odd',
 			colour: 'red',
 			actionCost: 1,
+			tags: ['melee'],
 			action: [{ kind: 'defend', amount: 2 }, { kind: 'mystery', amount: 1 }, { kind: 'damage', amount: 4 }],
 		} as unknown as CanonicalCard
 		const draft = canonicalCardToDraft(card)
@@ -528,7 +536,7 @@ describe('loading never silently drops content (chance cards ticket 16)', () => 
 
 	it('holds a combo effect of a kind the editor cannot show, with an error on the combo effect', () => {
 		const card = {
-			id: 'twin_ember', name: 'Twin Ember', colour: 'red', actionCost: 1,
+			id: 'twin_ember', name: 'Twin Ember', colour: 'red', actionCost: 1, tags: ['melee'],
 			action: [{ kind: 'damage', amount: 3 }],
 			combo: { key: 'strike', effect: { kind: 'mystery', amount: 1 }, expiresAfterTurn: 1 },
 		} as unknown as CanonicalCard
@@ -547,6 +555,7 @@ describe('Lose HP (chance cards ticket 17)', () => {
 		name: 'Blood Pact',
 		colour: 'red',
 		actionCost: 0,
+		tags: ['melee'],
 		action: [{ kind: 'loseHp', amount: 3 }, { kind: 'draw', amount: 2 }],
 	}
 
@@ -570,6 +579,7 @@ describe('Disarm', () => {
 		name: 'Disarm',
 		colour: 'blue',
 		actionCost: 1,
+		tags: ['melee'],
 		action: [{ kind: 'disarm', duration: 1 }],
 	}
 
@@ -630,6 +640,7 @@ describe('Roll items (chance cards ticket 17)', () => {
 		name: 'Reckless Blow',
 		colour: 'red',
 		actionCost: 1,
+		tags: ['melee'],
 		action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], failure: [{ kind: 'loseHp', amount: 3 }] }],
 	}
 	const gambitGuard: CanonicalCard = {
@@ -637,6 +648,7 @@ describe('Roll items (chance cards ticket 17)', () => {
 		name: 'Gambit Guard',
 		colour: 'blue',
 		actionCost: 1,
+		tags: ['melee'],
 		action: [
 			{ kind: 'defend', amount: 4 },
 			{ kind: 'roll', sides: 4, hitsOn: 3, success: [{ kind: 'defend', amount: 4 }, { kind: 'draw', amount: 1 }] },
@@ -692,6 +704,7 @@ describe('Roll validation mirrors validateContent at list-index paths (chance ca
 			name: 'Chance',
 			colour: 'red',
 			actionCost: 1,
+			tags: ['melee'],
 			action: [
 				{ kind: 'defend', amount: 3 },
 				{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], failure: [{ kind: 'loseHp', amount: 3 }] },
@@ -769,6 +782,7 @@ describe('Roll validation mirrors validateContent at list-index paths (chance ca
 			name: 'Nested',
 			colour: 'red',
 			actionCost: 1,
+			tags: ['melee'],
 			action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 2 }, { kind: 'roll', sides: 4, hitsOn: 2, success: [{ kind: 'draw', amount: 1 }] }] }],
 		} as CanonicalCard
 		const draft = canonicalCardToDraft(card)
@@ -788,7 +802,7 @@ describe('Roll and Lose HP are not combo effects (chance cards ticket 17)', () =
 
 	it('holds a loaded Roll combo effect unchanged, with the error on it', () => {
 		const roll: CanonicalRoll = { kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 6 }] }
-		const inCombo: CanonicalCard = { id: 'x', name: 'X', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 1 }], combo: { key: 'strike', effect: roll, expiresAfterTurn: 1 } }
+		const inCombo: CanonicalCard = { id: 'x', name: 'X', colour: 'red', actionCost: 1, tags: ['melee'], action: [{ kind: 'damage', amount: 1 }], combo: { key: 'strike', effect: roll, expiresAfterTurn: 1 } }
 		expect(validateDraft(canonicalCardToDraft(inCombo))).toEqual([{ field: 'combo.effect', message }])
 		expect(draftToCanonicalCard(canonicalCardToDraft(inCombo)).card).toEqual(inCombo)
 	})
@@ -837,5 +851,61 @@ describe('rollOddsHint (chance cards ticket 17)', () => {
 	it('is empty while the die or Hit number is invalid', () => {
 		expect(rollOddsHint(4, 5)).toBe('')
 		expect(rollOddsHint(7, 4)).toBe('')
+	})
+})
+
+describe('Card tags and damage types', () => {
+	const slash: CanonicalCard = { id: 'slash', name: 'Slash', colour: 'red', actionCost: 1, tags: ['melee'], action: [{ kind: 'damage', amount: 5 }] }
+	const guard: CanonicalCard = { id: 'guard', name: 'Guard', colour: 'blue', actionCost: 1, action: [{ kind: 'defend', amount: 5 }] }
+
+	it('round-trips authored tags through the draft', () => {
+		const draft = canonicalCardToDraft(slash)
+		expect(draft.tags).toEqual(['melee'])
+		expect(draftToCanonicalCard(draft).card).toEqual(slash)
+		expect(validateDraft(draft)).toEqual([])
+	})
+
+	it('saves no tags field when the card has no tags', () => {
+		expect(draftToCanonicalCard(canonicalCardToDraft(guard)).card).toEqual(guard)
+	})
+
+	it('offers the damage types as their own group', () => {
+		expect(DAMAGE_TYPE_OPTIONS).toEqual(['fire', 'melee', 'ranged'])
+	})
+
+	it('derives the damage tag from damage effects anywhere on the card, never from authored tags', () => {
+		expect(derivedTags(canonicalCardToDraft(slash))).toEqual(['damage'])
+		expect(derivedTags(canonicalCardToDraft({ ...slash, tags: ['fire'], action: [{ kind: 'poison', amount: 2, duration: 2 }] }))).toEqual([])
+		const rolled = canonicalCardToDraft({ ...slash, action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'heal', amount: 1 }], failure: [{ kind: 'damageAll', amount: 2 }] }] })
+		expect(derivedTags(rolled)).toEqual(['damage'])
+		const combo = canonicalCardToDraft({ ...slash, action: [{ kind: 'defend', amount: 2 }], combo: { key: 'strike', effect: { kind: 'damage', amount: 4 }, expiresAfterTurn: 1 } })
+		expect(derivedTags(combo)).toEqual(['damage'])
+		combo.comboEnabled = false
+		expect(derivedTags(combo)).toEqual([])
+	})
+
+	it('toggles a tag on and off, keeping the closed-list order', () => {
+		const draft = canonicalCardToDraft(slash)
+		setTag(draft, 'fire', true)
+		expect(draft.tags).toEqual(['fire', 'melee'])
+		setTag(draft, 'melee', false)
+		expect(draft.tags).toEqual(['fire'])
+	})
+
+	it('flags a damage card without a damage type on the tags field', () => {
+		const draft = canonicalCardToDraft({ ...slash, tags: undefined })
+		expect(validateDraft(draft)).toEqual([{ field: 'tags', message: 'A card that deals damage needs a damage type: fire, melee or ranged' }])
+	})
+
+	it('needs no damage type on a card without damage', () => {
+		expect(validateDraft(canonicalCardToDraft(guard))).toEqual([])
+	})
+
+	it('flags an unknown or authored derived tag loaded from the file', () => {
+		const draft = canonicalCardToDraft({ ...slash, tags: ['melee', 'ice', 'damage'] as CanonicalCard['tags'] })
+		expect(validateDraft(draft).filter((e) => e.field === 'tags').map((e) => e.message)).toEqual([
+			'Unknown tag "ice". Tags: fire, melee, ranged',
+			'The damage tag is derived from the effects; untick it',
+		])
 	})
 })
