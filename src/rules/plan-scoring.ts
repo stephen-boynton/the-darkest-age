@@ -1,8 +1,8 @@
 import type { ScoringWeights } from './ai-profiles.js';
 import { hitChance } from './roll.js';
-import { STATUS_BEHAVIOURS, incomingDamage, vulnerableTag } from './statuses.js';
-import { cardTags, hasTag } from './tags.js';
-import type { BattleState, CardDefinition, Combatant, ComboKey, ComboScope, ComboSlot, Effect, Status } from './types.js';
+import { STATUS_BEHAVIOURS, incomingDamage, outgoingDamage, vulnerableTag } from './statuses.js';
+import { cardTags } from './tags.js';
+import type { BattleState, CardDefinition, Combatant, ComboKey, ComboScope, ComboSlot, Effect, RulesConfig, Status } from './types.js';
 import { computeValidActions } from './valid-actions.js';
 
 /** A plan's end-of-turn score: `outcome` orders first (2 won, 1 not lost, 0 lost), then the weighted `value`. */
@@ -18,8 +18,8 @@ export interface ScoringContext {
   cards: ReadonlyMap<string, CardDefinition>;
   comboScope: ComboScope;
   weights: ScoringWeights;
-  /** The rules config's percentage per Vulnerable stack, for the damage allies expect to take. */
-  vulnerablePercentPerStack: number;
+  /** The battle's rules config, for the damage allies expect to take (Vulnerable's percentage per stack). */
+  config: RulesConfig;
 }
 
 /**
@@ -151,22 +151,20 @@ function enemyThreat(state: BattleState, ally: Combatant, context: ScoringContex
   return threat;
 }
 
-function expectedTurnDamage(enemy: Combatant, target: Combatant, { cards, vulnerablePercentPerStack }: ScoringContext): number {
+function expectedTurnDamage(enemy: Combatant, target: Combatant, { cards, config }: ScoringContext): number {
   // Disarm lasts through its holder's next turn, when it can play none of its damage cards.
   if (enemy.statuses.disarm) return 0;
   const pool = [...enemy.deck, ...enemy.discard, ...enemy.hand];
   if (pool.length === 0) return 0;
-  const strength = enemy.statuses.strength?.amount ?? 0;
   let damage = 0, cost = 0;
   for (const cardId of pool) {
     const card = cards.get(cardId);
     if (!card) continue;
     cost += card.actionCost;
-    // Strength boosts only melee hits.
-    const bonus = hasTag(card, 'melee') ? strength : 0;
+    const tags = cardTags(card);
     for (const effect of card.action) {
       if (effect.kind === 'damage' || effect.kind === 'damageAll') {
-        damage += incomingDamage(target, Math.max(effect.amount + bonus, 0), cardTags(card), vulnerablePercentPerStack, STATUS_BEHAVIOURS);
+        damage += incomingDamage(target, outgoingDamage(enemy, effect.amount, tags, STATUS_BEHAVIOURS), tags, config, STATUS_BEHAVIOURS);
       }
     }
   }

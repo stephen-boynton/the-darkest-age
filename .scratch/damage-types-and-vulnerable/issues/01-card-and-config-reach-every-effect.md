@@ -9,6 +9,6 @@ Status behaviour lookup also goes through a single resolver instead of indexing 
 
 Spec: `../spec.md`.
 
-- [ ] Every path that resolves card effects (action, Roll branch, Combo version, expired unpaired action) has access to the source card and `RulesConfig`.
-- [ ] Every status-table lookup goes through one resolver function.
-- [ ] No behaviour change: the full test suite passes unchanged, and replays stay deterministic.
+- [x] Every path that resolves card effects (action, Roll branch, Combo version, expired unpaired action) has access to the source card and `RulesConfig`.
+- [x] Every status-table lookup goes through one resolver function.
+- [x] No behaviour change: the full test suite passes unchanged, and replays stay deterministic.

@@ -27,13 +27,13 @@ The percentage per stack comes from `RulesConfig.vulnerablePercentPerStack`, def
 
 Spec: `../spec.md` (the Testing Decisions list the full `resolve` cases).
 
-- [ ] Vulnerable applies with the right stacks and duration. Reapplying adds stacks and keeps the longer duration. It counts down at the owner's turn end and expires.
-- [ ] Fire Vulnerable 2 makes a fire hit deal +50%, rounded half up (3 → 5 at +50%, 3 → 4 at +25%). It doesn't amplify a melee-only card.
-- [ ] Fire and melee Vulnerable on one target add up for a card with both tags. Vulnerable to `damage` amplifies every hit.
-- [ ] `damageAll` amplifies only the vulnerable targets.
-- [ ] Combo versions, Roll branches and unpaired actions are amplified.
-- [ ] Poison and HP loss are never amplified.
-- [ ] The order is Strength first, then the multiplier, then trait immunity and block.
-- [ ] A non-default `vulnerablePercentPerStack` in `RulesConfig` changes the result.
-- [ ] A taunted combatant's `vulnerable` effect is forced onto the taunter.
-- [ ] Content validation rejects an unknown tag and a non-positive or non-integer amount or duration.
+- [x] Vulnerable applies with the right stacks and duration. Reapplying adds stacks and keeps the longer duration. It counts down at the owner's turn end and expires.
+- [x] Fire Vulnerable 2 makes a fire hit deal +50%, rounded half up (3 → 5 at +50%, 3 → 4 at +25%). It doesn't amplify a melee-only card.
+- [x] Fire and melee Vulnerable on one target add up for a card with both tags. Vulnerable to `damage` amplifies every hit.
+- [x] `damageAll` amplifies only the vulnerable targets.
+- [x] Combo versions, Roll branches and unpaired actions are amplified.
+- [x] Poison and HP loss are never amplified.
+- [x] The order is Strength first, then the multiplier, then trait immunity and block.
+- [x] A non-default `vulnerablePercentPerStack` in `RulesConfig` changes the result.
+- [x] A taunted combatant's `vulnerable` effect is forced onto the taunter.
+- [x] Content validation rejects an unknown tag and a non-positive or non-integer amount or duration.

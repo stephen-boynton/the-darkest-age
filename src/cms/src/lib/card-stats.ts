@@ -1,6 +1,7 @@
 // Raw stat text for a canonical card, for the CMS hover panel and card table.
 // Deliberately terse and uses raw effect kind names; this is not the game's
 // generated rules wording.
+import { tagLabel } from '../../../rules/tags.js';
 import type { CanonicalCard, CanonicalCondition, CanonicalEffect } from './canonical-card';
 
 export interface CardStatLines {
@@ -19,7 +20,7 @@ function effectText(effect: CanonicalEffect): string {
 		case 'frail':
 			return `${effect.kind} ${effect.amount} (${effect.duration}t)`;
 		case 'vulnerable':
-			return `vulnerable ${effect.tag === 'damage' ? 'all damage' : effect.tag} ${effect.amount} (${effect.duration}t)`;
+			return `vulnerable ${tagLabel(effect.tag)} ${effect.amount} (${effect.duration}t)`;
 		case 'roll': {
 			const success = effect.success.map(effectText).join(', ');
 			const failure = effect.failure?.length ? ` | else: ${effect.failure.map(effectText).join(', ')}` : '';

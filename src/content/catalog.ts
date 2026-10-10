@@ -5,7 +5,7 @@ import { ADDED_ENEMY_AI_PROFILE, ADDED_ENEMY_CLASS, modeSpecs, type ModeSeat } f
 import { validateClass, type CanonicalClass } from './classes.js';
 import { retiredDeckTypeError } from './decks.js';
 import { DIE_SIDES, isDieSides, isValidHitsOn } from '../rules/roll.js';
-import { CARD_TAGS, DAMAGE_TYPES, DERIVED_TAGS, cardTags, type CardTag } from '../rules/tags.js';
+import { DAMAGE_TYPE_LIST, DERIVED_TAGS, isCardTag, lacksDamageType, type CardTag } from '../rules/tags.js';
 import { COMBO_KEYS, type AiProfileId, type CardDefinition, type ComboDefinition, type ComboKey, type Controller, type Effect, type Mode, type StagingCondition } from '../rules/types.js';
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
@@ -74,7 +74,7 @@ function validateEffect(effect: RawEffect, cardId: string, placement: EffectPlac
   }
   if (effect.kind === 'vulnerable') {
     // Any known tag, the derived damage tag included: Vulnerable to damage amplifies every damage hit.
-    if (!(CARD_TAGS as readonly unknown[]).includes(effect.tag)) throw new Error(`Card ${cardId} has a vulnerable effect with an unknown tag: ${String(effect.tag)}`);
+    if (!isCardTag(effect.tag)) throw new Error(`Card ${cardId} has a vulnerable effect with an unknown tag: ${String(effect.tag)}`);
     if (requireNumber(effect.amount, `${cardId} vulnerable amount`) < 1) throw new Error(`Card ${cardId} has a vulnerable effect whose amount is not at least 1`);
     if (requireNumber(effect.duration, `${cardId} vulnerable duration`) < 1) throw new Error(`Card ${cardId} has a vulnerable effect whose duration is not at least 1`);
     return;
@@ -164,7 +164,7 @@ function validateCombo(combo: NonNullable<RawCard['combo']>, cardId: string): Co
 function validateTags(tags: unknown, cardId: string): CardTag[] {
   if (!Array.isArray(tags)) throw new Error(`Card ${cardId} tags are not a list of tags`);
   for (const tag of tags) {
-    if (!(CARD_TAGS as readonly unknown[]).includes(tag)) throw new Error(`Card ${cardId} has an unknown tag: ${String(tag)}`);
+    if (!isCardTag(tag)) throw new Error(`Card ${cardId} has an unknown tag: ${String(tag)}`);
     if (DERIVED_TAGS.includes(tag as CardTag)) throw new Error(`Card ${cardId} authors the ${String(tag)} tag, but ${String(tag)} is derived from effects; remove it`);
   }
   if (new Set(tags).size !== tags.length) throw new Error(`Card ${cardId} lists a tag more than once`);
@@ -199,10 +199,7 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
     ...(typeof card.art_family === 'string' ? { art_family: card.art_family } : {}),
     ...(typeof card.art_tier === 'number' ? { art_tier: card.art_tier } : {})
   } as CardDefinition;
-  const derived = cardTags(definition);
-  if (derived.has('damage') && !DAMAGE_TYPES.some(type => derived.has(type))) {
-    throw new Error(`Card ${cardId} deals damage but has no damage type (${DAMAGE_TYPES.slice(0, -1).join(', ')} or ${DAMAGE_TYPES.at(-1)}); tag it with one`);
-  }
+  if (lacksDamageType(definition)) throw new Error(`Card ${cardId} deals damage but has no damage type (${DAMAGE_TYPE_LIST}); tag it with one`);
   return definition;
 }
 

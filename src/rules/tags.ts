@@ -21,6 +21,28 @@ export function cardTags(card: CardDefinition): ReadonlySet<CardTag> {
   return tags;
 }
 
+/** Whether a value is one of the closed list of card tags. */
+export function isCardTag(value: unknown): value is CardTag {
+  return (CARD_TAGS as readonly unknown[]).includes(value);
+}
+
+/** The damage types as prose: "fire, melee or ranged". */
+export const DAMAGE_TYPE_LIST = `${DAMAGE_TYPES.slice(0, -1).join(', ')} or ${DAMAGE_TYPES.at(-1)}`;
+
+/** Why a card that deals damage but carries no damage type is rejected (ADR 0016). */
+export const MISSING_DAMAGE_TYPE = `A card that deals damage needs a damage type: ${DAMAGE_TYPE_LIST}`;
+
+/** Whether a card deals damage (the derived `damage` tag) but carries no damage type (ADR 0016). */
+export function lacksDamageType(card: CardDefinition): boolean {
+  const tags = cardTags(card);
+  return tags.has('damage') && !DAMAGE_TYPES.some(type => tags.has(type));
+}
+
+/** A tag as player-facing text: the derived `damage` tag reads "all damage", since it is on every damage card. */
+export function tagLabel(tag: string): string {
+  return tag === 'damage' ? 'all damage' : tag;
+}
+
 export function hasTag(card: CardDefinition, tag: CardTag): boolean {
   return cardTags(card).has(tag);
 }

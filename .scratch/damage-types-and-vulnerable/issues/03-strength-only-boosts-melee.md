@@ -9,8 +9,8 @@ No shipped deck should change balance. Strength comes only from Warden cards, an
 
 Spec: `../spec.md`.
 
-- [ ] A `resolve` test: Strength adds to a melee card's hit.
-- [ ] A `resolve` test: Strength doesn't add to a fire-only or ranged-only card's hit.
-- [ ] A card tagged both `fire` and `melee` still gets Strength.
-- [ ] The planner's expected incoming damage ignores enemy Strength for non-melee cards.
-- [ ] The existing Strength, Warden and planner tests still pass, updated only where they relied on Strength boosting untagged cards.
+- [x] A `resolve` test: Strength adds to a melee card's hit.
+- [x] A `resolve` test: Strength doesn't add to a fire-only or ranged-only card's hit.
+- [x] A card tagged both `fire` and `melee` still gets Strength.
+- [x] The planner's expected incoming damage ignores enemy Strength for non-melee cards.
+- [x] The existing Strength, Warden and planner tests still pass, updated only where they relied on Strength boosting untagged cards.

@@ -5,8 +5,8 @@ import { nextRandom, shuffle } from './rng.js';
 import { rollFace } from './roll.js';
 import { cardTags, hasTag } from './tags.js';
 import { negateDamageByTrait } from './traits.js';
-import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, incomingDamage, runStatusHooks, vulnerableKey, type StatusBehaviours } from './statuses.js';
-import { defaultComboScope, defaultVulnerablePercentPerStack } from './types.js';
+import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, incomingDamage, runStatusHooks, vulnerableKey, type StatusBehaviours, type VulnerableKey } from './statuses.js';
+import { defaultComboScope } from './types.js';
 import type { BattleEvent, BattleState, CardDefinition, CardRow, Combatant, ComboKey, ComboScope, ComboSlot, Effect, Intent, RejectReason, RollEffect, RollOutcome, RulesConfig, StagingCondition } from './types.js';
 
 /**
@@ -400,7 +400,7 @@ function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: n
  */
 function hitAmount(actor: Combatant, target: Combatant, amount: number, behaviours: StatusBehaviours, source: EffectSource): number {
   const tags = cardTags(source.card);
-  return incomingDamage(target, outgoingDamage(actor, amount, tags, behaviours), tags, defaultVulnerablePercentPerStack(source.config), behaviours);
+  return incomingDamage(target, outgoingDamage(actor, amount, tags, behaviours), tags, source.config, behaviours);
 }
 
 /** Applies damage through the target's block first; emits the hp loss and blocked amounts. */
@@ -424,7 +424,7 @@ function loseHp(state: BattleState, source: Combatant, amount: number, events: B
 }
 
 /** Stacks a status onto a combatant under its status key, clamping the total amount at ±99; the longer duration wins. */
-function applyStatus(target: Combatant, key: string, amount: number, duration: number): void {
+function applyStatus(target: Combatant, key: 'poison' | 'strength' | 'frail' | 'disarm' | VulnerableKey, amount: number, duration: number): void {
   const existing = target.statuses[key];
   const total = Math.max(-99, Math.min(99, (existing?.amount ?? 0) + amount));
   target.statuses[key] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration) };
