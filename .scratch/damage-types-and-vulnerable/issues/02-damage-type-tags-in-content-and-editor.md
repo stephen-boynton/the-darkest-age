@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Blocked by: None (can start immediately)
 
 # 02: Damage-type tags in content and the card editor

@@ -5,7 +5,7 @@ import { ADDED_ENEMY_AI_PROFILE, ADDED_ENEMY_CLASS, modeSpecs, type ModeSeat } f
 import { validateClass, type CanonicalClass } from './classes.js';
 import { retiredDeckTypeError } from './decks.js';
 import { DIE_SIDES, isDieSides, isValidHitsOn } from '../rules/roll.js';
-import { CARD_TAGS, DERIVED_TAGS, type CardTag } from '../rules/tags.js';
+import { CARD_TAGS, DAMAGE_TYPES, DERIVED_TAGS, cardTags, type CardTag } from '../rules/tags.js';
 import { COMBO_KEYS, type AiProfileId, type CardDefinition, type ComboDefinition, type ComboKey, type Controller, type Effect, type Mode, type StagingCondition } from '../rules/types.js';
 
 /** Plainly-typed raw content shapes, as they appear in the JSON data files. */
@@ -187,7 +187,7 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
   if (card.combo !== undefined && !combo) throw new Error(`Card ${cardId} combo is not an object`);
   const tags = card.tags === undefined ? undefined : validateTags(card.tags, cardId);
   ids.add(cardId);
-  return {
+  const definition = {
     id: cardId,
     name: card.name,
     colour: card.colour,
@@ -199,6 +199,11 @@ function validateCard(card: RawCard, ids: Set<string>): CardDefinition {
     ...(typeof card.art_family === 'string' ? { art_family: card.art_family } : {}),
     ...(typeof card.art_tier === 'number' ? { art_tier: card.art_tier } : {})
   } as CardDefinition;
+  const derived = cardTags(definition);
+  if (derived.has('damage') && !DAMAGE_TYPES.some(type => derived.has(type))) {
+    throw new Error(`Card ${cardId} deals damage but has no damage type (${DAMAGE_TYPES.slice(0, -1).join(', ')} or ${DAMAGE_TYPES.at(-1)}); tag it with one`);
+  }
+  return definition;
 }
 
 const MODE_SEAT_FIELDS: ReadonlySet<string> = new Set(['id', 'name', 'team', 'controller', 'classId', 'aiProfile']);

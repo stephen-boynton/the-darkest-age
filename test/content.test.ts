@@ -14,7 +14,7 @@ const ART_DIR = join(REPO_ROOT, 'src', 'art');
 
 const validContent = (): RawContent => ({
   cards: [
-    { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 6 }] },
+    { id: 'attack', name: 'Attack', colour: 'red', actionCost: 1, tags: ['melee'], action: [{ kind: 'damage', amount: 6 }] },
     { id: 'defend', name: 'Defend', colour: 'blue', actionCost: 1, action: [{ kind: 'defend', amount: 5 }] }
   ],
   decks: { starter: { name: 'Starter', description: 'Attack and defend.', cards: ['attack', 'defend'] } },
@@ -207,7 +207,7 @@ test('invalid effect definitions fail', () => {
 /** Valid content plus one card (fireball) whose combo version is `combo` (and any extra card fields). */
 const withComboCard = (combo: Record<string, unknown>, extra: Record<string, unknown> = {}): RawContent => {
   const content = validContent();
-  content.cards.push({ id: 'fireball', name: 'Fireball', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 10 }], combo, ...extra } as RawContent['cards'][number]);
+  content.cards.push({ id: 'fireball', name: 'Fireball', colour: 'red', actionCost: 1, tags: ['fire'], action: [{ kind: 'damage', amount: 10 }], combo, ...extra } as RawContent['cards'][number]);
   return content;
 };
 const gated = (conditions: unknown, rest: Record<string, unknown> = {}) =>
@@ -369,11 +369,30 @@ test('an authored damage tag fails: it is derived from the effects', () => {
 });
 
 test('an unknown tag, or tags that are not a list, fail naming the card', () => {
-  for (const tags of [['frost'], 'damage', [3]]) {
+  for (const tags of [['ice'], 'damage', [3]]) {
     const content = validContent();
     content.cards[0]!.tags = tags;
     assert.throws(() => validateContent(content), /attack.*tag/i, JSON.stringify(tags));
   }
+});
+
+test('each damage type (fire, melee, ranged) is an accepted tag', () => {
+  for (const tag of ['fire', 'melee', 'ranged']) {
+    const content = validContent();
+    content.cards[0]!.tags = [tag];
+    assert.deepEqual(validateContent(content).cards[0]!.tags, [tag]);
+  }
+});
+
+test('a card that deals damage but carries no damage type fails naming the card', () => {
+  const content = validContent();
+  delete content.cards[0]!.tags;
+  assert.throws(() => validateContent(content), /Card attack deals damage but has no damage type \(fire, melee or ranged\)/);
+});
+
+test('a card with no damage needs no damage type', () => {
+  const content = validContent();
+  assert.equal(validateContent(content).cards[1]!.tags, undefined);
 });
 
 const roll = (fields: Record<string, unknown> = {}) => ({ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 12 }], ...fields });

@@ -16,6 +16,7 @@ const bracing: CanonicalCard = {
 	name: 'Bracing Strike',
 	colour: 'blue',
 	actionCost: 2,
+	tags: ['melee'],
 	action: [{ kind: 'defend', amount: 3 }, { kind: 'damage', amount: 5 }, { kind: 'draw', amount: 1 }],
 }
 
@@ -68,6 +69,7 @@ describe('CardForm Action effect list', () => {
 			name: 'Twin Ember',
 			colour: 'red',
 			actionCost: 1,
+			tags: ['fire'],
 			action: [{ kind: 'damage', amount: 3 }],
 			combo: { key: 'strike', effect: held, expiresAfterTurn: 1 },
 		})
@@ -162,5 +164,43 @@ describe('CardForm Roll authoring', () => {
 		})
 		expect(options('Combo effect type')).not.toContain('lose_hp')
 		expect(options('Combo effect type')).not.toContain('roll')
+	})
+})
+
+// Damage types (ADR 0016): a designer ticks a card's tags in the form.
+describe('CardForm tags', () => {
+	const checkbox = (name: string) => within(screen.getByTestId('card-tags')).getByRole('checkbox', { name }) as HTMLInputElement
+
+	it('groups the damage types under a Damage type heading, ticked as loaded', () => {
+		renderForm(bracing)
+		const group = within(screen.getByRole('group', { name: 'Damage type' }))
+		expect(group.getAllByRole('checkbox').map((box) => (box as HTMLInputElement).name)).toEqual(['fire', 'melee', 'ranged'])
+		expect(checkbox('melee').checked).toBe(true)
+		expect(checkbox('fire').checked).toBe(false)
+	})
+
+	it('ticks and unticks tags into the saved card', async () => {
+		const { draft } = renderForm(bracing)
+		await fireEvent.click(checkbox('fire'))
+		expect(draftToCanonicalCard(draft).card.tags).toEqual(['fire', 'melee'])
+		await fireEvent.click(checkbox('melee'))
+		expect(draftToCanonicalCard(draft).card.tags).toEqual(['fire'])
+	})
+
+	it('shows the derived damage tag read-only while the effects deal damage', async () => {
+		renderForm(bracing)
+		const derived = within(screen.getByTestId('card-tags')).getByRole('checkbox', { name: /damage \(from effects\)/ }) as HTMLInputElement
+		expect(derived.checked).toBe(true)
+		expect(derived.disabled).toBe(true)
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove effect 2' }))
+		expect(within(screen.getByTestId('card-tags')).queryByRole('checkbox', { name: /damage \(from effects\)/ })).toBeNull()
+	})
+
+	it('shows the missing damage type error under the tags', async () => {
+		renderForm(bracing)
+		expect(screen.queryByTestId('tags-error')).toBeNull()
+		await fireEvent.click(checkbox('melee'))
+		await tick()
+		expect(screen.getByTestId('tags-error').textContent).toBe('A card that deals damage needs a damage type: fire, melee or ranged')
 	})
 })
