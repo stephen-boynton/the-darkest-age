@@ -26,6 +26,7 @@
 		type RollDraft,
 		type ComboModeDraft,
 		PARAM_FIELDS,
+		VULNERABLE_TAG_OPTIONS,
 	} from '../card-draft';
 	import { DIE_SIDES } from '../../../../rules/roll.js';
 	import type { ArtTuple } from '../api';
@@ -268,6 +269,15 @@
 						<option value="">(default: self)</option>
 						<option value="self">self</option>
 						<option value="enemy">enemy</option>
+					</select>
+				{:else if field === 'tag'}
+					<select id={`${idPrefix}-${field}`} class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={effect.params[field]}>
+						{#each VULNERABLE_TAG_OPTIONS as option (option.value)}
+							<option value={option.value}>{option.label}</option>
+						{/each}
+						{#if !VULNERABLE_TAG_OPTIONS.some((option) => option.value === effect.params[field])}
+							<option value={effect.params[field]}>{effect.params[field]}</option>
+						{/if}
 					</select>
 				{:else if field === 'status_type'}
 					<input id={`${idPrefix}-${field}`} type="text" class="mt-1 w-full rounded border border-gray-600 bg-gray-800 px-2 py-1 text-sm" bind:value={effect.params[field]} />

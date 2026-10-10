@@ -20,6 +20,16 @@ describe('cardStatLines', () => {
 		expect(cardStatLines(card).lines).toEqual(['taunt (2t)', 'tauntAll (1t)']);
 	});
 
+	it('shows vulnerable with its tag, stacks and duration, and the damage tag as all damage', () => {
+		const card: CanonicalCard = {
+			...base,
+			action: [{ kind: 'vulnerable', tag: 'fire', amount: 2, duration: 2 }],
+			combo: { key: 'strike', effect: { kind: 'vulnerable', tag: 'damage', amount: 1, duration: 3 }, expiresAfterTurn: 1 },
+		};
+		expect(cardStatLines(card).lines).toEqual(['vulnerable fire 2 (2t)', 'combo (strike): vulnerable all damage 1 (3t) · expires after turn 1']);
+		expect(effectSummary(card)).toBe('vulnerable fire 2 (2t) · combo: vulnerable all damage 1 (3t)');
+	});
+
 	it('flags exhaust in the header', () => {
 		const card: CanonicalCard = { ...base, exhaust: true, action: [{ kind: 'draw', amount: 2 }] };
 		expect(cardStatLines(card).header).toBe('red · cost 2 · exhaust');

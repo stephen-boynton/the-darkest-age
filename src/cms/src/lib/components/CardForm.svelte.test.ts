@@ -204,3 +204,42 @@ describe('CardForm tags', () => {
 		expect(screen.getByTestId('tags-error').textContent).toBe('A card that deals damage needs a damage type: fire, melee or ranged')
 	})
 })
+
+// Damage types (ADR 0016): a designer authors a Vulnerable effect in the form.
+describe('CardForm Vulnerable effect', () => {
+	const kindle: CanonicalCard = {
+		id: 'kindle', name: 'Kindle', colour: 'red', actionCost: 1, tags: ['fire'],
+		action: [{ kind: 'vulnerable', tag: 'fire', amount: 2, duration: 2 }],
+	}
+	const tagMenu = () => screen.getByLabelText('tag') as HTMLSelectElement
+	const options = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.value)
+
+	it('shows a loaded vulnerable effect with a tag menu: damage types first, then All damage', () => {
+		renderForm(kindle)
+		expect(effectTypes()).toEqual(['vulnerable'])
+		expect(tagMenu().value).toBe('fire')
+		expect([...tagMenu().options].map((o) => [o.value, o.text])).toEqual([['fire', 'fire'], ['melee', 'melee'], ['ranged', 'ranged'], ['damage', 'All damage']])
+		expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe('2')
+		expect((screen.getByLabelText('duration') as HTMLInputElement).value).toBe('2')
+	})
+
+	it('saves the picked tag, and shows a bad amount under its field', async () => {
+		const { draft } = renderForm(kindle)
+		await fireEvent.change(tagMenu(), { target: { value: 'damage' } })
+		expect(draftToCanonicalCard(draft).card.action).toEqual([{ kind: 'vulnerable', tag: 'damage', amount: 2, duration: 2 }])
+		await fireEvent.input(screen.getByLabelText('amount'), { target: { value: '0' } })
+		await tick()
+		expect(within(screen.getByLabelText('amount').parentElement!).getByText("'amount' must be positive")).toBeTruthy()
+	})
+
+	it('is offered in the action, Roll branch and combo effect menus', () => {
+		renderForm({
+			...kindle,
+			action: [{ kind: 'roll', sides: 6, hitsOn: 4, success: [{ kind: 'damage', amount: 3 }] }],
+			combo: { key: 'strike', effect: { kind: 'damage', amount: 4 }, expiresAfterTurn: 1 },
+		})
+		expect(options('Effect 1 type')).toContain('vulnerable')
+		expect(options('Success 1 type')).toContain('vulnerable')
+		expect(options('Combo effect type')).toContain('vulnerable')
+	})
+})

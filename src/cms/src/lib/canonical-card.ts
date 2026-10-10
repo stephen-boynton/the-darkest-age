@@ -24,6 +24,7 @@ export const SUPPORTED_EFFECT_KINDS = [
 	'disarm',
 	'taunt',
 	'tauntAll',
+	'vulnerable',
 	'roll',
 ] as const;
 
@@ -42,6 +43,7 @@ export type CanonicalEffect =
 	| { kind: 'disarm'; duration: number }
 	| { kind: 'taunt'; duration: number }
 	| { kind: 'tauntAll'; duration: number }
+	| { kind: 'vulnerable'; tag: CardTag; amount: number; duration: number }
 	| CanonicalRoll;
 
 /** A Roll: one die roll; `success` fires on a face ≥ `hitsOn`, else `failure` (or nothing when absent). Only in an action list. */
@@ -249,6 +251,15 @@ function validateCanonicalEffect(effect: unknown, path: string, placement: Effec
 		if (Object.hasOwn(effect, 'amount')) errors.push(`${path} is ${kind}, which takes only a duration; remove its amount`);
 		const duration = effect.duration;
 		if (typeof duration !== 'number' || !Number.isInteger(duration) || duration < 1) errors.push(`${path}.duration must be an integer of at least 1 for ${kind}`);
+		return errors;
+	}
+	if (kind === 'vulnerable') {
+		// Any known tag, the derived damage tag included (mirrors src/content/catalog.ts).
+		if (!(CARD_TAGS as readonly unknown[]).includes(effect.tag)) errors.push(`${path}.tag must be one of: ${CARD_TAGS.join(', ')}`);
+		for (const field of ['amount', 'duration'] as const) {
+			const value = effect[field];
+			if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) errors.push(`${path}.${field} must be an integer of at least 1 for vulnerable`);
+		}
 		return errors;
 	}
 	const amount = effect.amount;

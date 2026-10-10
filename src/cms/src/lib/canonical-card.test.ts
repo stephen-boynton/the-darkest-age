@@ -126,6 +126,15 @@ describe('validateCanonicalCard', () => {
 		expect(validateCanonicalCard({ ...validCard, tags: ['fire', 'damage'] })).toEqual([expect.stringMatching(/damage tag is derived/)]);
 		expect(validateCanonicalCard({ ...validCard, tags: 'fire' } as unknown)).toEqual([expect.stringMatching(/tags must be a list/)]);
 	});
+
+	it('accepts a vulnerable effect on any tag, all damage included, and rejects a bad tag, amount or duration', () => {
+		const vulnerable = (effect: object) => validateCanonicalCard({ ...validCard, action: [{ kind: 'vulnerable', tag: 'fire', amount: 2, duration: 2, ...effect }] } as unknown);
+		expect(vulnerable({})).toEqual([]);
+		expect(vulnerable({ tag: 'damage' })).toEqual([]);
+		expect(vulnerable({ tag: 'frost' })).toEqual([expect.stringMatching(/action\[0\]\.tag must be one of: damage, fire, melee, ranged/)]);
+		expect(vulnerable({ amount: 0 })).toEqual([expect.stringMatching(/action\[0\]\.amount must be an integer of at least 1/)]);
+		expect(vulnerable({ duration: 1.5 })).toEqual([expect.stringMatching(/action\[0\]\.duration must be an integer of at least 1/)]);
+	});
 });
 
 describe('validateCanonicalCard mirrors the content catalog for combo cards', () => {

@@ -38,10 +38,11 @@ export const PARAM_FIELDS: Record<EffectType, string[]> = {
 	disarm: ['duration'],
 	taunt: ['duration'],
 	taunt_all: ['duration'],
+	vulnerable: ['tag', 'amount', 'duration'],
 };
 
 /** Effect types the canonical card contract can express. */
-export const CANONICAL_EFFECT_TYPES: EffectType[] = ['attack', 'attack_all', 'defend', 'defend_other', 'apply_status', 'heal_team', 'shield_team', 'draw', 'lose_hp', 'disarm', 'taunt', 'taunt_all'];
+export const CANONICAL_EFFECT_TYPES: EffectType[] = ['attack', 'attack_all', 'defend', 'defend_other', 'apply_status', 'heal_team', 'shield_team', 'draw', 'lose_hp', 'disarm', 'taunt', 'taunt_all', 'vulnerable'];
 
 /** Effect types a Roll branch item may be: every plain effect (a branch never holds a Roll). */
 export const BRANCH_EFFECT_TYPES: EffectType[] = ALL_EFFECT_TYPES;
@@ -60,6 +61,12 @@ export const DAMAGE_TYPE_OPTIONS: readonly CardTag[] = DAMAGE_TYPES;
 
 /** Authored tags that are not damage types, offered as plain tag checkboxes. */
 export const OTHER_TAG_OPTIONS: readonly CardTag[] = CARD_TAGS.filter((tag) => !DERIVED_TAGS.includes(tag) && !DAMAGE_TYPE_OPTIONS.includes(tag));
+
+/** The Vulnerable tag menu: the damage types first, then the derived damage tag as "All damage". */
+export const VULNERABLE_TAG_OPTIONS: readonly { value: CardTag; label: string }[] = [
+	...DAMAGE_TYPE_OPTIONS.map((tag) => ({ value: tag, label: tag })),
+	{ value: 'damage', label: 'All damage' },
+];
 
 export interface ConditionDraft {
 	type: Condition['type'];
@@ -227,6 +234,10 @@ function effectToCanonical(
 			return { kind: 'taunt', duration: (params as { duration: number }).duration };
 		case 'taunt_all':
 			return { kind: 'tauntAll', duration: (params as { duration: number }).duration };
+		case 'vulnerable': {
+			const p = params as { tag: CardTag; amount: number; duration: number };
+			return { kind: 'vulnerable', tag: p.tag, amount: p.amount, duration: p.duration };
+		}
 		case 'apply_status': {
 			const p = params as { status_type: string; magnitude: number; duration: number };
 			if (!(SUPPORTED_STATUS_KINDS as readonly string[]).includes(p.status_type)) {
@@ -296,6 +307,8 @@ function canonicalEffectToEditor(effect: CanonicalEffect): EffectDraft | null {
 			return { effectType: 'taunt', params: { duration: effect.duration } };
 		case 'tauntAll':
 			return { effectType: 'taunt_all', params: { duration: effect.duration } };
+		case 'vulnerable':
+			return { effectType: 'vulnerable', params: { tag: effect.tag, amount: effect.amount, duration: effect.duration } };
 		case 'poison':
 		case 'strength':
 		case 'frail':
@@ -551,9 +564,15 @@ export function actionItemTypeOptions(draft: CardDraft, index: number): ActionIt
 	return otherRoll ? [...ALL_EFFECT_TYPES] : [...ALL_EFFECT_TYPES, 'roll'];
 }
 
-/** Starting params for a newly picked effect type: 1 for numbers, empty for status and target. */
+/** Starting value for a newly picked effect's param: the first damage type for a tag, empty for status and target, else 1. */
+function defaultParam(field: string): string | number {
+	if (field === 'tag') return DAMAGE_TYPE_OPTIONS[0]!;
+	return field === 'target' || field === 'status_type' ? '' : 1;
+}
+
+/** Starting params for a newly picked effect type. */
 export function defaultParams(effectType: EffectType): Record<string, string | number> {
-	return Object.fromEntries(PARAM_FIELDS[effectType].map((field) => [field, field === 'target' || field === 'status_type' ? '' : 1]));
+	return Object.fromEntries(PARAM_FIELDS[effectType].map((field) => [field, defaultParam(field)]));
 }
 
 /** Replaces the Action list item at `index` with a new Roll or a plain effect of `type` with starting params. */
