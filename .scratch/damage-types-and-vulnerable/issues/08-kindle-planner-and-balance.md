@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Blocked by: 03, 04, 05
 
 # 08: Kindle, turn planner and balance run
