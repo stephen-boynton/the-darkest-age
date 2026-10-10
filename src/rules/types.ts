@@ -45,6 +45,8 @@ export type Effect =
   | { kind: 'taunt'; duration: number }
   /** Taunts every living enemy of the source for `duration` of their turns. */
   | { kind: 'tauntAll'; duration: number }
+  /** Makes one enemy Vulnerable to `tag` for its next `duration` turns: `amount` stacks, each amplifying hits from cards with that tag. */
+  | { kind: 'vulnerable'; tag: CardTag; amount: number; duration: number }
   | { kind: 'shieldTeam'; amount: number }
   /** Grants block, scaled by the source's statuses, to one chosen living ally other than the source. */
   | { kind: 'defendOther'; amount: number }
@@ -93,6 +95,7 @@ export interface Combatant {
   /** Whether a one-shot trait has fired this battle; present exactly when `trait` is. */
   traitSpent?: boolean;
   deck: string[]; hand: string[]; discard: string[]; exhaust: string[];
+  /** Statuses keyed by kind, except Vulnerable, which holds one entry per tag (statuses.ts `vulnerableKey`). */
   statuses: Record<string, Status>;
   /** Whether the combatant applied a defend effect during their current own turn (shieldTeam and defendOther do not count). */
   defended: boolean;
@@ -128,7 +131,7 @@ export type RejectReason = 'battle_over' | 'out_of_turn' | 'invalid_card_index' 
 export type BattleOpening = { kind: 'initiative' } | { kind: 'teamFirst'; team: number } | { kind: 'surprise'; team: number };
 /**
  * Rules configuration; absent fields fall back to their defaults (comboScope: 'team', initiativeDie: 20, opening: a plain
- * initiative roll, the built-in AI profiles). `aiProfiles` overrides entries of `AI_PROFILES` by id.
+ * initiative roll, the built-in AI profiles, vulnerablePercentPerStack: 25). `aiProfiles` overrides entries of `AI_PROFILES` by id.
  */
 export interface RulesConfig {
   comboScope?: ComboScope;
@@ -137,10 +140,16 @@ export interface RulesConfig {
   /** Round 1's order (absent means a plain initiative roll). Read only when the battle is built: its result lives in `BattleState.initiative`. */
   opening?: BattleOpening;
   aiProfiles?: Readonly<Partial<Record<AiProfileId, AiProfile>>>;
+  /** How much more damage, in percent, each Vulnerable stack makes a matching hit deal. */
+  vulnerablePercentPerStack?: number;
 }
 /** Resolves a config's comboScope to its default ('team'). */
 export function defaultComboScope(config: RulesConfig | undefined): ComboScope {
   return config?.comboScope ?? 'team';
+}
+/** Resolves a config's vulnerablePercentPerStack to its default (25). */
+export function defaultVulnerablePercentPerStack(config: RulesConfig | undefined): number {
+  return config?.vulnerablePercentPerStack ?? 25;
 }
 /** `targetIndices` lists, per row, the valid targets of playing the card that way: empty when the row takes none or is unavailable. */
 export interface ValidAction { cardIndex: number; availableRows: CardRow[]; unavailableReasons: Partial<Record<CardRow, RejectReason>>; targetIndices: Record<CardRow, number[]>; }
