@@ -7,13 +7,17 @@
 		BRANCH_EFFECT_TYPES,
 		canAddRoll,
 		canonicalCardToDraft,
+		DAMAGE_TYPE_OPTIONS,
 		defaultParams,
+		derivedTags,
 		errorsForField,
 		moveActionEffect,
 		removeActionEffect,
 		removeBranchEffect,
+		OTHER_TAG_OPTIONS,
 		rollOddsHint,
 		setActionItemType,
+		setTag,
 		COMBO_EFFECT_TYPES,
 		COMBO_KEY_OPTIONS,
 		type ActionItemType,
@@ -26,6 +30,7 @@
 	import { DIE_SIDES } from '../../../../rules/roll.js';
 	import type { ArtTuple } from '../api';
 	import type { EffectType } from '../types';
+	import type { CardTag } from '../../../../rules/tags.js';
 	import { slugify } from '../slug';
 	import { SUPPORTED_COLOURS, type CanonicalCard } from '../canonical-card';
 	import { CONDITION_TYPES } from '../types';
@@ -169,6 +174,35 @@
 		</label>
 	</fieldset>
 
+	<!-- Tags (ADR 0010, ADR 0016): authored ones tick; derived ones show read-only -->
+	<fieldset class="space-y-2 rounded-lg border border-gray-700 p-4" data-testid="card-tags">
+		<legend class="px-1 text-xs font-semibold uppercase tracking-wide text-gray-400">Tags</legend>
+		<fieldset>
+			<legend class="text-xs font-semibold text-gray-400">Damage type</legend>
+			<div class="mt-1 flex flex-wrap gap-4">
+				{#each DAMAGE_TYPE_OPTIONS as tag}
+					{@render TagCheckbox(tag)}
+				{/each}
+			</div>
+		</fieldset>
+		{#if OTHER_TAG_OPTIONS.length}
+			<div class="flex flex-wrap gap-4">
+				{#each OTHER_TAG_OPTIONS as tag}
+					{@render TagCheckbox(tag)}
+				{/each}
+			</div>
+		{/if}
+		{#each derivedTags(draft) as tag}
+			<label class="flex items-center gap-2 text-sm text-gray-400">
+				<input type="checkbox" checked disabled />
+				{tag} (from effects)
+			</label>
+		{/each}
+		{#if errorList('tags').length}
+			<p class="text-xs text-red-400" data-testid="tags-error">{errorList('tags').join('; ')}</p>
+		{/if}
+	</fieldset>
+
 	<!-- Every card has effects; a combo version is optional -->
 	<fieldset class="rounded-lg border border-gray-700 p-4">
 		<legend class="px-1 text-xs font-semibold uppercase tracking-wide text-gray-400">Play</legend>
@@ -206,6 +240,13 @@
 	One plain effect's type select and params. `prefix` is its error path (e.g. action.effects[1]); `idPrefix` keeps element ids unique.
 	`types` is this menu's filtered option list; `onTypeChange` overrides the default (swap the effect type in place).
 -->
+{#snippet TagCheckbox(tag: CardTag)}
+	<label class="flex items-center gap-2 text-sm">
+		<input type="checkbox" name={tag} checked={draft.tags.includes(tag)} onchange={(event) => setTag(draft, tag, (event.target as HTMLInputElement).checked)} />
+		{tag}
+	</label>
+{/snippet}
+
 {#snippet EffectFields(effect: EffectDraft, prefix: string, idPrefix: string, typeLabel: string, types: readonly string[], onTypeChange?: (type: string) => void)}
 	<div class="grid grid-cols-2 gap-3">
 		<div>

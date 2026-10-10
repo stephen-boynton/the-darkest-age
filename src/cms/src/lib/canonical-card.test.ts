@@ -26,6 +26,7 @@ const validCard: CanonicalCard = {
 	name: 'Fire Bolt',
 	colour: 'red',
 	actionCost: 1,
+	tags: ['fire'],
 	action: [{ kind: 'damage', amount: 6 }],
 };
 
@@ -40,6 +41,7 @@ describe('validateCanonicalCard', () => {
 			name: 'Ember',
 			colour: 'red',
 			actionCost: 1,
+			tags: ['fire'],
 			action: [{ kind: 'damage', amount: 4 }],
 			combo: { key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1 },
 		};
@@ -108,11 +110,27 @@ describe('validateCanonicalCard', () => {
 		expect(errors.join(' ')).toMatch(/mauve/);
 		expect(errors.join(' ')).toMatch(/red/);
 	});
+
+	it('accepts authored tags, and needs no tags on a card without damage', () => {
+		expect(validateCanonicalCard({ ...validCard, tags: ['fire', 'melee', 'ranged'] })).toEqual([]);
+		expect(validateCanonicalCard({ ...validCard, tags: undefined, action: [{ kind: 'heal', amount: 2 }] })).toEqual([]);
+	});
+
+	it('rejects a damage card without a damage type, mirroring the content catalog', () => {
+		expect(validateCanonicalCard({ ...validCard, tags: undefined })).toEqual([expect.stringMatching(/deals damage.*damage type.*fire, melee or ranged/)]);
+	});
+
+	it('rejects unknown, duplicated or derived tags', () => {
+		expect(validateCanonicalCard({ ...validCard, tags: ['fire', 'ice'] } as unknown)).toEqual([expect.stringMatching(/Unknown tag "ice"/)]);
+		expect(validateCanonicalCard({ ...validCard, tags: ['fire', 'fire'] })).toEqual([expect.stringMatching(/more than once/)]);
+		expect(validateCanonicalCard({ ...validCard, tags: ['fire', 'damage'] })).toEqual([expect.stringMatching(/damage tag is derived/)]);
+		expect(validateCanonicalCard({ ...validCard, tags: 'fire' } as unknown)).toEqual([expect.stringMatching(/tags must be a list/)]);
+	});
 });
 
 describe('validateCanonicalCard mirrors the content catalog for combo cards', () => {
 	const fireball = (combo: unknown, extra: Record<string, unknown> = {}) =>
-		({ id: 'fireball', name: 'Fireball', colour: 'red', actionCost: 1, action: [{ kind: 'damage', amount: 10 }], combo, ...extra }) as unknown;
+		({ id: 'fireball', name: 'Fireball', colour: 'red', actionCost: 1, tags: ['fire'], action: [{ kind: 'damage', amount: 10 }], combo, ...extra }) as unknown;
 	const strike = (rest: Record<string, unknown>) => ({ key: 'strike', effect: { kind: 'damage', amount: 8 }, expiresAfterTurn: 1, ...rest });
 	const gated = (conditions: unknown) => fireball(strike({ conditions, effect: { kind: 'damageAll', amount: 8 } }));
 

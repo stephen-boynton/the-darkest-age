@@ -20,6 +20,7 @@ import {
 } from './canonical-card.js';
 import type { ComboKey } from '../../../rules/types.js';
 import { DIE_SIDES, hitChance, isDieSides, isValidHitsOn } from '../../../rules/roll.js';
+import { CARD_TAGS, DAMAGE_TYPES, DERIVED_TAGS, type CardTag } from '../../../rules/tags.js';
 import { COMBO_KEYS } from '../../../rules/types.js';
 import { ALL_EFFECT_TYPES, type Condition, type EffectParams, type EffectType, type FieldError, validateEffectParams } from './types.js';
 
@@ -53,6 +54,12 @@ export const COMBO_KEY_OPTIONS: readonly string[] = COMBO_KEYS;
 
 /** Condition types the canonical card contract can express (the rules engine checks these). */
 export const CANONICAL_CONDITION_TYPES: Condition['type'][] = ['self_hp_below', 'did_not_defend_last_turn'];
+
+/** The damage types, offered as their own "Damage type" group of tag checkboxes (ADR 0016). */
+export const DAMAGE_TYPE_OPTIONS: readonly CardTag[] = DAMAGE_TYPES;
+
+/** Authored tags that are not damage types, offered as plain tag checkboxes. */
+export const OTHER_TAG_OPTIONS: readonly CardTag[] = CARD_TAGS.filter((tag) => !DERIVED_TAGS.includes(tag) && !DAMAGE_TYPE_OPTIONS.includes(tag));
 
 export interface ConditionDraft {
 	type: Condition['type'];
@@ -121,6 +128,8 @@ export interface CardDraft {
 	/** Energy cost: playing the card and staging its combo version both cost this. */
 	cost: number;
 	exhaust: boolean;
+	/** Authored tags, kept as loaded (unknown ones raise a field error) in closed-list order once toggled. */
+	tags: string[];
 	artFamily: string;
 	artTier: number;
 	/** Whether the card carries a combo version. */
@@ -145,6 +154,7 @@ export function newRoll(): RollDraft {
 	return { kind: 'roll', sides: 6, hitsOn: 4, success: [{ effectType: 'attack', params: { damage: 6 } }], failure: [], failureEnabled: false };
 }
 
+/** A new card: a melee Deal 1, so it starts with the damage type its attack needs. */
 export function blankCard(firstFamily = ''): CardDraft {
 	return {
 		id: '',
@@ -153,6 +163,7 @@ export function blankCard(firstFamily = ''): CardDraft {
 		colour: 'red',
 		cost: 1,
 		exhaust: false,
+		tags: ['melee'],
 		artFamily: firstFamily,
 		artTier: 1,
 		comboEnabled: false,
@@ -383,6 +394,7 @@ export function draftToCanonicalCard(draft: CardDraft): { card: CanonicalCard; e
 		name: draft.name.trim(),
 		colour: draft.colour,
 		actionCost: draft.cost,
+		...(draft.tags.length > 0 ? { tags: [...draft.tags] as CardTag[] } : {}),
 		action: actionToCanonical(draft.action.effects, errors),
 	};
 	if (draft.exhaust) card.exhaust = true;
@@ -437,6 +449,7 @@ export function canonicalCardToDraft(card: CanonicalCard): CardDraft {
 	draft.idEdited = true; // loaded cards keep their id unless explicitly changed
 	draft.colour = card.colour;
 	draft.exhaust = card.exhaust === true;
+	draft.tags = [...(card.tags ?? [])];
 	draft.artFamily = card.art_family ?? '';
 	draft.artTier = card.art_tier ?? 1;
 	draft.cost = card.actionCost ?? 1;
@@ -451,6 +464,49 @@ export function canonicalCardToDraft(card: CanonicalCard): CardDraft {
 		else draft.combo.heldEffect = card.combo.effect;
 	}
 	return draft;
+}
+
+// ---------------------------------------------------------------------------
+// Tags
+// ---------------------------------------------------------------------------
+
+const dealsDamage = (effect: EffectDraft) => effect.effectType === 'attack' || effect.effectType === 'attack_all';
+
+/** Tags derived from the draft's effects (shown read-only): `damage` when any action, Roll branch or enabled combo effect deals damage. */
+export function derivedTags(draft: CardDraft): CardTag[] {
+	const effects = draft.action.effects.flatMap((item): (EffectDraft | CanonicalEffect)[] => {
+		if (item.kind === 'roll') return [...item.success, ...(item.failureEnabled ? item.failure : [])];
+		if (item.kind === 'unsupported') return [item.effect];
+		return [item];
+	});
+	if (draft.comboEnabled) effects.push(draft.combo.heldEffect ?? draft.combo);
+	const damage = effects.some((effect) => ('effectType' in effect ? dealsDamage(effect) : effect.kind === 'damage' || effect.kind === 'damageAll'));
+	return damage ? ['damage'] : [];
+}
+
+/** Ticks or unticks an authored tag, keeping known tags in closed-list order. */
+export function setTag(draft: CardDraft, tag: CardTag, on: boolean): void {
+	const next = new Set(draft.tags);
+	if (on) next.add(tag);
+	else next.delete(tag);
+	const known = CARD_TAGS.filter((t) => next.has(t));
+	draft.tags = [...known, ...[...next].filter((t) => !(CARD_TAGS as readonly string[]).includes(t))];
+}
+
+/** Mirrors validateContent's tag rules as field errors on `tags`: known, not derived, and a damage type on a card that deals damage. */
+function tagErrors(draft: CardDraft): FieldError[] {
+	const errors: FieldError[] = [];
+	for (const tag of draft.tags) {
+		if (!(CARD_TAGS as readonly string[]).includes(tag)) {
+			errors.push({ field: 'tags', message: `Unknown tag "${tag}". Tags: ${[...DAMAGE_TYPE_OPTIONS, ...OTHER_TAG_OPTIONS].join(', ')}` });
+		} else if (DERIVED_TAGS.includes(tag as CardTag)) {
+			errors.push({ field: 'tags', message: `The ${tag} tag is derived from the effects; untick it` });
+		}
+	}
+	if (derivedTags(draft).includes('damage') && !DAMAGE_TYPE_OPTIONS.some((type) => draft.tags.includes(type))) {
+		errors.push({ field: 'tags', message: `A card that deals damage needs a damage type: ${DAMAGE_TYPE_OPTIONS.slice(0, -1).join(', ')} or ${DAMAGE_TYPE_OPTIONS.at(-1)}` });
+	}
+	return errors;
 }
 
 // ---------------------------------------------------------------------------
@@ -604,6 +660,7 @@ export function validateDraft(draft: CardDraft): FieldError[] {
 	}
 
 	errors.push(...costErrors(draft.cost));
+	errors.push(...tagErrors(draft));
 	errors.push(...validateActionMode(draft.action));
 	if (draft.comboEnabled) errors.push(...validateComboMode(draft.combo));
 
