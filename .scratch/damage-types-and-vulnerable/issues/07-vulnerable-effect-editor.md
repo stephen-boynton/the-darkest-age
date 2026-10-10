@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 Blocked by: 02, 04
 
 # 07: Vulnerable effect editor in the CMS
