@@ -183,6 +183,25 @@
 		]
 	},
 	{
+		"id": "kindle",
+		"name": "Kindle",
+		"colour": "red",
+		"actionCost": 1,
+		"tags": [
+			"fire"
+		],
+		"art_family": "Fire_Card",
+		"art_tier": 2,
+		"action": [
+			{
+				"kind": "vulnerable",
+				"tag": "fire",
+				"amount": 2,
+				"duration": 2
+			}
+		]
+	},
+	{
 		"id": "wild_swing",
 		"name": "Wild Swing",
 		"colour": "red",

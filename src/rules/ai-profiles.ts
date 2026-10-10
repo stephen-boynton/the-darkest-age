@@ -15,7 +15,7 @@ export interface ScoringWeights {
   alliesLost: number;
   /** Per point of the planner's team's block that will still stand, and be hit, when the enemies act. */
   blockStanding: number;
-  /** Per point of statuses' expected remaining value: poison left to tick on enemies, strength and frail on allies. */
+  /** Per point of statuses' expected remaining value: poison and Vulnerable left on enemies, strength and frail on allies. */
   statusValue: number;
   /** Discount on the planner's own staged combo slots' expected value (the combo version if an ally may pair, else the normal action). */
   stagedSynergy: number;

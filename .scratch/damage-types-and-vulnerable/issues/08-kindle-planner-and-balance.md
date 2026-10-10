@@ -22,3 +22,25 @@ Spec: `../spec.md`.
 - [ ] The planner's expected incoming damage reflects Vulnerable on the defender.
 - [ ] The balance smoke run passes, and the Pyrotechnik preset result is recorded on this ticket.
 - [ ] CONTEXT.md matches the implemented behaviour.
+
+## Comments
+
+**Balance run (ticket 08).** 500 seeds, each played twice with seats swapped, turn cap 60. "Before" is the same build with the old Pyrotechnik deck (three Aflame, no Kindle).
+
+`npm run balance coop-queen-and-spiders` (Warden + Pyrotechnik vs Spider Queen + 2 Baby Spiders):
+
+| Profile | Team 0 win rate before | after | Pyrotechnik damage / round before | after | Kindle action plays / draw |
+| --- | --- | --- | --- | --- | --- |
+| rules | 78.3% (75.6–80.7) | 75.0% (72.2–77.6) | 8.76 | 9.18 | 0.67 |
+| planner | 94.6% (93.0–95.8) | 94.8% (93.2–96.0) | 8.17 | 9.05 | 0.55 |
+
+A one-off 1v1 request (Pyrotechnik vs Spider Queen, not a shipped preset) to isolate the class:
+
+| Profile | Pyrotechnik win rate before | after | Pyrotechnik damage / round before | after |
+| --- | --- | --- | --- | --- |
+| rules | 1.4% | 1.0% | 3.86 | 4.14 |
+| planner | 1.6% | 2.6% | 4.27 | 6.08 |
+
+What it shows: the planner ramps with Kindle. Pyrotechnik's damage per round rises about 11% in coop and about 42% in the 1v1. The rules profile gains less, because it plays Kindle wherever it falls in hand order. Win rates barely move. The coop preset is already lopsided toward the players, and a lone Pyrotechnik loses to the Queen in about 2.3 rounds, before a ramp can pay off. Retuning is out of scope for this ticket.
+
+Smoke run: every preset whose deck exists passes: no rejections, no stalls, byte-identical replays, Warden mirror in band, Taunt played. The `chance-warden` and `disarm-warden` presets still fail. Their decks (`warden_chance`, `warden_disarm`) are missing from `decks.json`, both here and on `main`. That is the presets/content drift that predates this work.
