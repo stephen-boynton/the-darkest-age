@@ -161,7 +161,7 @@ test('combatant panels carry name, hp, block, energy, statuses, and deck/discard
 		index: 0, id: 'hero', name: 'Hero', isOwn: true,
 		className: 'Starter', energyName: 'Energy', smallImageUrl: null, placeholder: classPlaceholder({ id: 'starter', name: 'Starter' }),
 		hp: 22, maxHp: 30, block: 4, energy: 2, maxEnergy: 3,
-		statuses: [{ name: 'poison', amount: 3 }], trait: null,
+		statuses: [{ name: 'poison', amount: 3, turns: 2, label: 'poison 3' }], trait: null,
 		deckCount: 7, discardCount: 2,
 		region: { kind: 'own-cluster', slot: 0 }
 	});
@@ -179,7 +179,47 @@ test('a taunt status on a panel names its taunter; other statuses carry no taunt
 		]
 	});
 	const goblin = computeCombatantPanels(view, 0, classes)[1]!;
-	assert.deepEqual(goblin.statuses, [{ name: 'taunt', amount: 0, taunter: 'Hero' }, { name: 'poison', amount: 1 }]);
+	assert.deepEqual(goblin.statuses, [{ name: 'taunt', amount: 0, turns: 2, label: 'taunted by Hero', taunter: 'Hero' }, { name: 'poison', amount: 1, turns: 1, label: 'poison 1' }]);
+});
+
+test('a Vulnerable status chip names its tag and stacks, with its remaining turns', () => {
+	const view = makeView(0, {
+		combatants: [
+			combatant({ id: 'hero', name: 'Hero' }),
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, statuses: { 'vulnerable:fire': { amount: 2, duration: 2 }, 'vulnerable:melee': { amount: 1, duration: 1 } } })
+		]
+	});
+	const goblin = computeCombatantPanels(view, 0, classes)[1]!;
+	assert.deepEqual(goblin.statuses.map(({ label, turns }) => ({ label, turns })), [
+		{ label: 'Fire Vulnerable 2 (2 turns)', turns: 2 },
+		{ label: 'Melee Vulnerable 1 (1 turn)', turns: 1 }
+	]);
+});
+
+test('Vulnerable to the damage tag reads as vulnerable to all damage', () => {
+	const view = makeView(0, {
+		combatants: [
+			combatant({ id: 'hero', name: 'Hero' }),
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, statuses: { 'vulnerable:damage': { amount: 3, duration: 1 } } })
+		]
+	});
+	const [status] = computeCombatantPanels(view, 0, classes)[1]!.statuses;
+	assert.equal(status!.label, 'Vulnerable to all damage 3 (1 turn)');
+	assert.equal(status!.turns, 1);
+	assert.equal(status!.tooltip, 'Takes +75% damage');
+});
+
+test('a Vulnerable tooltip gives the bonus from the configured percentage per stack', () => {
+	const view = makeView(0, {
+		combatants: [
+			combatant({ id: 'hero', name: 'Hero' }),
+			combatant({ id: 'goblin', name: 'Goblin', team: 1, statuses: { 'vulnerable:fire': { amount: 2, duration: 2 } } })
+		]
+	});
+	assert.equal(computeCombatantPanels(view, 0, classes)[1]!.statuses[0]!.tooltip, 'Takes +50% fire damage');
+	assert.equal(computeCombatantPanels(view, 0, classes, 40)[1]!.statuses[0]!.tooltip, 'Takes +80% fire damage');
+	const model = computeBattleViewModel({ view, turnMsRemaining: null, seat: 0, lastPlayedCards: NO_LAST_PLAYED_CARDS, lastRolls: NO_LAST_ROLLS, cards, classes, validActions: [], handInteraction: NO_HAND_INTERACTION, vulnerablePercentPerStack: 10 });
+	assert.equal(model.panels[1]!.statuses[0]!.tooltip, 'Takes +20% fire damage');
 });
 
 test('a panel resolves its class by classId: name, energy name, small image URL, and placeholder', () => {
@@ -648,7 +688,7 @@ test('each status a card uses gets one glossary line, in the order it first appe
 		'Frail: a frail combatant gains that much less block from each block effect, and gives an ally that much less; team shields are unaffected.'
 	]);
 	const strengthAction = comboCard({ key: 'strike', effect: { kind: 'damage', amount: 10 }, expiresAfterTurn: 1 }, { action: [{ kind: 'strength', amount: 5, duration: 2 }] });
-	assert.equal(describeCardDetails(strengthAction).split('\n').at(-1), 'Strength: a combatant with strength deals that much extra damage with each hit.');
+	assert.equal(describeCardDetails(strengthAction).split('\n').at(-1), 'Strength: a combatant with strength deals that much extra damage with each hit from a melee card.');
 });
 
 const TAUNT_GLOSSARY = 'Taunt: a taunted combatant\'s enemy-aimed effects must target whoever taunted it, and it can\'t play cards that damage all enemies, until it wears off at the end of its own turns. It ends early if the taunter dies.';
@@ -660,6 +700,20 @@ test('Taunt and Taunt all both end a card with the one Taunt glossary line', () 
 	assert.equal(describeCardDetails(both).split('\n').filter(line => line.startsWith('Taunt:')).length, 1);
 	const all = actionCard([{ kind: 'tauntAll', duration: 3 }], { actionCost: 1 });
 	assert.equal(describeCardDetails(all), `Action (1 energy): Taunt all enemies for 3 turns.\n${TAUNT_GLOSSARY}`);
+});
+
+const VULNERABLE_GLOSSARY = 'Vulnerable: a vulnerable combatant takes extra damage from hits by cards with that tag, more for each stack, until it wears off at the end of its own turns. Vulnerable to all damage applies to every hit.';
+
+test('a Vulnerable card reads "Make the target vulnerable to <tag> (<amount>) for <duration> turns", with the Vulnerable glossary line', () => {
+	const kindle = actionCard([{ kind: 'vulnerable', tag: 'fire', amount: 2, duration: 2 }], { actionCost: 1 });
+	assert.equal(describeCardDetails(kindle), `Action (1 energy): Make the target vulnerable to fire (2) for 2 turns.\n${VULNERABLE_GLOSSARY}`);
+	assert.deepEqual(describeEffectLines(kindle), ['Fire vulnerable 2 for 2 turns']);
+});
+
+test('a one-turn Vulnerable reads "turn", and Vulnerable to damage reads as all damage', () => {
+	const expose = actionCard([{ kind: 'vulnerable', tag: 'damage', amount: 1, duration: 1 }], { actionCost: 1 });
+	assert.equal(describeCardDetails(expose).split('\n')[0], 'Action (1 energy): Make the target vulnerable to all damage (1) for 1 turn.');
+	assert.deepEqual(describeEffectLines(expose), ['Vulnerable to all damage 1 for 1 turn']);
 });
 
 // --- Chance card face ---

@@ -50,7 +50,8 @@ const screen = createBattleScreen({
     animator.reset();
     dispatch({ type: 'left' });
   },
-  onReturnToLobby: () => dispatch({ type: 'return_to_lobby' })
+  onReturnToLobby: () => dispatch({ type: 'return_to_lobby' }),
+  vulnerablePercentPerStack: settings.vulnerablePercentPerStack
 });
 
 // Event-batch animator: authoritative updates containing events play their
