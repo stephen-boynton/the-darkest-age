@@ -134,6 +134,8 @@ export interface BattleScreenOptions {
 	onLeave: () => void;
 	/** The end banner's Return to lobby button was clicked. */
 	onReturnToLobby: () => void;
+	/** The `vulnerablePercentPerStack` setting, for Vulnerable status tooltips; the rules default when absent. */
+	vulnerablePercentPerStack?: number;
 }
 
 export interface BattleScreen {
@@ -161,7 +163,7 @@ const NO_TURN_TRACKER: TurnTracker = Object.freeze({ caption: '', entries: [] })
 const EVENT_LOG_LIMIT = 50;
 
 export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
-	const { stage, cards, classes, onIntent } = options;
+	const { stage, cards, classes, onIntent, vulnerablePercentPerStack } = options;
 
 	// --- mutable screen state ---
 
@@ -254,7 +256,7 @@ export function createBattleScreen(options: BattleScreenOptions): BattleScreen {
 		seat = seatIndex;
 		// A new hand invalidates hover and selection indices.
 		handInteraction = NO_HAND_INTERACTION;
-		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, lastRolls, cards, classes, validActions, handInteraction });
+		const model = computeBattleViewModel({ view, turnMsRemaining, seat, lastPlayedCards, lastRolls, cards, classes, validActions, handInteraction, vulnerablePercentPerStack });
 		current = { view, validActions, model, turnOrder: view };
 		targeting = NOT_TARGETING;
 
