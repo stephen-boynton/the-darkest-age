@@ -16,10 +16,25 @@ export interface StatusBehaviour {
   onTurnEnd?(owner: Combatant, status: Status, battle: StatusHookContext): void;
   /** Adjusts damage the owner deals with a card carrying `tags`; the total is clamped at zero after every modifier. */
   modifyOutgoingDamage?(amount: number, status: Status, tags: ReadonlySet<CardTag>): number;
+  /**
+   * Adjusts a damage hit the owner takes, given the status's key. Each modifier adds to the running total, so
+   * percentage bonuses taken from `hit.base` add up rather than compound; the total is rounded half up and
+   * clamped at zero once every modifier has run.
+   */
+  modifyIncomingDamage?(amount: number, status: Status, hit: IncomingHit, key: string): number;
   /** Adjusts block the owner gains; the total is clamped at zero after every modifier. */
   modifyBlockGain?(amount: number, status: Status): number;
   /** When the status's duration counts down: at the owner's turn start (the default) or turn end. */
   countsDown?: 'turnStart' | 'turnEnd';
+}
+/** A damage hit landing on a status's owner. */
+export interface IncomingHit {
+  /** The attacking card's tags (derived and authored). */
+  tags: ReadonlySet<CardTag>;
+  /** The hit's amount after the attacker's modifiers, before any incoming modifier. */
+  base: number;
+  /** The rules config's percentage per Vulnerable stack. */
+  vulnerablePercentPerStack: number;
 }
 /** Behaviour for each status kind; a kind with no entry has no behaviour. */
 export type StatusBehaviours = Readonly<Record<string, StatusBehaviour>>;
@@ -43,12 +58,37 @@ export const STATUS_BEHAVIOURS: StatusBehaviours = {
   // Gating lives in the play gate; counting down at turn end makes a duration count the victim's own turns.
   disarm: { countsDown: 'turnEnd' },
   // The restriction lives in valid actions, the play gate and target resolution; like disarm it counts the owner's own turns.
-  taunt: { countsDown: 'turnEnd' }
+  taunt: { countsDown: 'turnEnd' },
+  // One entry per tag (`vulnerableKey`); like disarm it counts the owner's own turns.
+  vulnerable: {
+    countsDown: 'turnEnd',
+    modifyIncomingDamage: (amount, status, hit, key) =>
+      hit.tags.has(vulnerableTag(key)!) ? amount + hit.base * hit.vulnerablePercentPerStack * status.amount / 100 : amount
+  }
 };
 
-/** The behaviour for a status key, or undefined when it has none: the single place status keys are looked up in a behaviour table. */
-export function statusBehaviour(kind: string, behaviours: StatusBehaviours): StatusBehaviour | undefined {
-  return behaviours[kind];
+/** The status key of a combatant's Vulnerable to `tag`: a combatant holds one Vulnerable per tag, each with its own stacks and duration. */
+export function vulnerableKey(tag: CardTag): string {
+  return `vulnerable:${tag}`;
+}
+
+/** The tag a status key makes its owner Vulnerable to, or undefined when the key is not a Vulnerable. */
+export function vulnerableTag(key: string): CardTag | undefined {
+  return key.startsWith('vulnerable:') ? key.slice('vulnerable:'.length) as CardTag : undefined;
+}
+
+/** The combatant's Vulnerable to `tag`, or undefined when it has none. */
+export function vulnerableStatus(combatant: Combatant, tag: CardTag): Status | undefined {
+  return combatant.statuses[vulnerableKey(tag)];
+}
+
+/**
+ * The behaviour for a status key, or undefined when it has none: the single place status keys are looked up in
+ * a behaviour table. A key `kind:qualifier` (such as `vulnerable:fire`) resolves to its kind's behaviour.
+ */
+export function statusBehaviour(key: string, behaviours: StatusBehaviours): StatusBehaviour | undefined {
+  const separator = key.indexOf(':');
+  return behaviours[separator < 0 ? key : key.slice(0, separator)];
 }
 
 /** Runs one turn hook for each of the owner's statuses, in status order, stopping once the owner dies. */
@@ -71,6 +111,21 @@ export function countDownStatuses(owner: Combatant, when: 'turnStart' | 'turnEnd
 /** Damage the owner deals from a base amount with a card carrying `tags`, after their status modifiers, clamped at zero. */
 export function outgoingDamage(owner: Combatant, amount: number, tags: ReadonlySet<CardTag>, behaviours: StatusBehaviours): number {
   return applyModifiers(owner, amount, (behaviour, total, status) => behaviour.modifyOutgoingDamage?.(total, status, tags) ?? total, behaviours);
+}
+
+/**
+ * The damage a hit deals the owner, from its amount after the attacker's modifiers: every incoming modifier of the
+ * owner's statuses (Vulnerable stacks whose tag the attacking card has), then rounded half up and clamped at zero.
+ * Trait immunity and block apply to the result.
+ */
+export function incomingDamage(owner: Combatant, amount: number, tags: ReadonlySet<CardTag>, vulnerablePercentPerStack: number, behaviours: StatusBehaviours): number {
+  const hit: IncomingHit = { tags, base: amount, vulnerablePercentPerStack };
+  let total = amount;
+  for (const [key, status] of Object.entries(owner.statuses)) {
+    total = statusBehaviour(key, behaviours)?.modifyIncomingDamage?.(total, status, hit, key) ?? total;
+  }
+  // The epsilon keeps a sum of hundredths that should land on exactly .5 from rounding down on float error.
+  return Math.max(0, Math.floor(total + 0.5 + 1e-9));
 }
 
 /** Block the owner gains from a base amount, after their status modifiers, clamped at zero. */

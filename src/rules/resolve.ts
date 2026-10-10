@@ -5,8 +5,8 @@ import { nextRandom, shuffle } from './rng.js';
 import { rollFace } from './roll.js';
 import { cardTags, hasTag } from './tags.js';
 import { negateDamageByTrait } from './traits.js';
-import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, runStatusHooks, type StatusBehaviours } from './statuses.js';
-import { defaultComboScope } from './types.js';
+import { STATUS_BEHAVIOURS, blockGain, countDownStatuses, outgoingDamage, incomingDamage, runStatusHooks, vulnerableKey, type StatusBehaviours } from './statuses.js';
+import { defaultComboScope, defaultVulnerablePercentPerStack } from './types.js';
 import type { BattleEvent, BattleState, CardDefinition, CardRow, Combatant, ComboKey, ComboScope, ComboSlot, Effect, Intent, RejectReason, RollEffect, RollOutcome, RulesConfig, StagingCondition } from './types.js';
 
 /**
@@ -360,7 +360,7 @@ function isLivingOtherAlly(state: BattleState, actor: Combatant, targetIndex: nu
  */
 export function aimOf(effects: readonly Effect[]): 'enemy' | 'ally' | undefined {
   const all = effects.flatMap(effect => effect.kind === 'roll' ? [...effect.success, ...(effect.failure ?? [])] : [effect]);
-  if (all.some(effect => effect.kind === 'damage' || effect.kind === 'poison' || effect.kind === 'disarm' || effect.kind === 'taunt')) return 'enemy';
+  if (all.some(effect => effect.kind === 'damage' || effect.kind === 'poison' || effect.kind === 'disarm' || effect.kind === 'taunt' || effect.kind === 'vulnerable')) return 'enemy';
   if (all.some(effect => effect.kind === 'defendOther')) return 'ally';
   return undefined;
 }
@@ -394,6 +394,15 @@ function resolveEnemyTarget(state: BattleState, actor: Combatant, targetIndex: n
   return livingEnemies(state, actor)[0];
 }
 
+/**
+ * A damage hit's amount before trait immunity and block: the base amount through the attacker's outgoing
+ * modifiers (clamped at zero), then the target's incoming modifiers for the source card's tags, rounded half up.
+ */
+function hitAmount(actor: Combatant, target: Combatant, amount: number, behaviours: StatusBehaviours, source: EffectSource): number {
+  const tags = cardTags(source.card);
+  return incomingDamage(target, outgoingDamage(actor, amount, tags, behaviours), tags, defaultVulnerablePercentPerStack(source.config), behaviours);
+}
+
 /** Applies damage through the target's block first; emits the hp loss and blocked amounts. */
 function dealDamage(state: BattleState, source: Combatant, target: Combatant, amount: number, events: BattleEvent[]): void {
   if (negateDamageByTrait(state, target, amount, events)) return;
@@ -414,11 +423,11 @@ function loseHp(state: BattleState, source: Combatant, amount: number, events: B
   if (source.hp <= 0) die(state, source, events);
 }
 
-/** Stacks a status onto a combatant, clamping the total amount at ±99. */
-function applyStatus(target: Combatant, kind: 'poison' | 'strength' | 'frail' | 'disarm', amount: number, duration: number): void {
-  const existing = target.statuses[kind];
+/** Stacks a status onto a combatant under its status key, clamping the total amount at ±99; the longer duration wins. */
+function applyStatus(target: Combatant, key: string, amount: number, duration: number): void {
+  const existing = target.statuses[key];
   const total = Math.max(-99, Math.min(99, (existing?.amount ?? 0) + amount));
-  target.statuses[kind] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration) };
+  target.statuses[key] = { amount: total, duration: Math.max(existing?.duration ?? 0, duration) };
 }
 
 /** Taunts `target` on behalf of the combatant at `sourceIndex`: the longer duration wins and the newer taunter becomes the source. */
@@ -466,12 +475,12 @@ function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targe
     case 'damage': {
       const target = resolveEnemyTarget(state, actor, targetIndex);
       if (!target) break;
-      dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, cardTags(source.card), behaviours), events);
+      dealDamage(state, actor, target, hitAmount(actor, target, effect.amount, behaviours, source), events);
       break;
     }
     case 'damageAll':
       for (const target of livingEnemies(state, actor)) {
-        dealDamage(state, actor, target, outgoingDamage(actor, effect.amount, cardTags(source.card), behaviours), events);
+        dealDamage(state, actor, target, hitAmount(actor, target, effect.amount, behaviours, source), events);
       }
       break;
     case 'defend': {
@@ -508,6 +517,11 @@ function applyEffect(state: BattleState, actor: Combatant, effect: Effect, targe
     case 'disarm': {
       const target = resolveEnemyTarget(state, actor, targetIndex);
       if (target) applyStatus(target, 'disarm', 0, effect.duration);
+      break;
+    }
+    case 'vulnerable': {
+      const target = resolveEnemyTarget(state, actor, targetIndex);
+      if (target) applyStatus(target, vulnerableKey(effect.tag), effect.amount, effect.duration);
       break;
     }
     case 'taunt': {

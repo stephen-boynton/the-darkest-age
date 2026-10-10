@@ -5,7 +5,7 @@ export * from './initiative.js';
 export * from './content.js';
 export * from './resolve.js';
 export { checkBattleCompletion } from './defeat.js';
-export { STATUS_BEHAVIOURS, type StatusBehaviour, type StatusBehaviours, type StatusHookContext } from './statuses.js';
+export { STATUS_BEHAVIOURS, incomingDamage, vulnerableKey, vulnerableStatus, vulnerableTag, type IncomingHit, type StatusBehaviour, type StatusBehaviours, type StatusHookContext } from './statuses.js';
 export * from './valid-actions.js';
 export * from './ai-profiles.js';
 export * from './enemy-policy.js';
