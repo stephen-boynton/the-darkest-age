@@ -139,15 +139,24 @@
 		"name": "Contaminate",
 		"colour": "green",
 		"actionCost": 1,
-		"art_family": "Poison_Card",
-		"art_tier": 3,
 		"action": [
 			{
 				"kind": "poison",
-				"amount": 1,
-				"duration": 1
+				"amount": 2,
+				"duration": 2
 			}
-		]
+		],
+		"art_family": "Poison_Card",
+		"art_tier": 3,
+		"combo": {
+			"key": "strike",
+			"effect": {
+				"kind": "poison",
+				"amount": 4,
+				"duration": 2
+			},
+			"expiresAfterTurn": 1
+		}
 	},
 	{
 		"id": "shield_the_fallen",
@@ -171,16 +180,25 @@
 		"tags": [
 			"fire"
 		],
-		"exhaust": true,
-		"art_family": "Fire_Card",
-		"art_tier": 5,
 		"action": [
 			{
 				"kind": "poison",
 				"amount": 3,
 				"duration": 3
 			}
-		]
+		],
+		"exhaust": true,
+		"art_family": "Fire_Card",
+		"art_tier": 5,
+		"combo": {
+			"key": "strike",
+			"effect": {
+				"kind": "poison",
+				"amount": 5,
+				"duration": 3
+			},
+			"expiresAfterTurn": 1
+		}
 	},
 	{
 		"id": "kindle",
@@ -190,16 +208,16 @@
 		"tags": [
 			"fire"
 		],
-		"art_family": "Fire_Card",
-		"art_tier": 2,
 		"action": [
 			{
 				"kind": "vulnerable",
 				"tag": "fire",
-				"amount": 2,
+				"amount": 4,
 				"duration": 2
 			}
-		]
+		],
+		"art_family": "Fire_Card",
+		"art_tier": 2
 	},
 	{
 		"id": "wild_swing",
@@ -374,8 +392,6 @@
 		"tags": [
 			"melee"
 		],
-		"art_family": "Attack_Card",
-		"art_tier": 1,
 		"action": [
 			{
 				"kind": "poison",
@@ -386,7 +402,17 @@
 				"kind": "damage",
 				"amount": 8
 			}
-		]
+		],
+		"art_family": "Attack_Card",
+		"art_tier": 1,
+		"combo": {
+			"key": "strike",
+			"effect": {
+				"kind": "damage",
+				"amount": 10
+			},
+			"expiresAfterTurn": 1
+		}
 	},
 	{
 		"id": "slash",
@@ -554,5 +580,28 @@
 			},
 			"expiresAfterTurn": 1
 		}
+	},
+	{
+		"id": "immolate",
+		"name": "Immolate",
+		"colour": "red",
+		"actionCost": 3,
+		"tags": [
+			"fire"
+		],
+		"action": [
+			{
+				"kind": "damage",
+				"amount": 10
+			},
+			{
+				"kind": "vulnerable",
+				"tag": "fire",
+				"amount": 4,
+				"duration": 1
+			}
+		],
+		"art_family": "Attack_Card",
+		"art_tier": 1
 	}
 ]

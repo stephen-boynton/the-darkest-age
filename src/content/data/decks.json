@@ -51,11 +51,15 @@
 			"defend",
 			"fireball",
 			"kindle",
+			"kindle",
 			"aflame",
 			"aflame",
 			"reckless_blow",
 			"blister",
-			"blister"
+			"blister",
+			"blister",
+			"blister",
+			"immolate"
 		]
 	},
 	"spider_queen": {
