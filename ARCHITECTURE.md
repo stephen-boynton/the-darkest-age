@@ -281,7 +281,7 @@ Current tests are in `test/` (Node test runner) and cover, among others:
 - `test/card-image.test.ts` — card art loading under jsdom: authored face URL, card back from the start without metadata, one-shot degrade to the card back on a load failure, no retry when the card back fails (battle-screen-konva-rendering ticket 03)
 - `test/battle-view-model.test.ts` — battle screen view-model on plain data, importing nothing from the battle screen: turn state and end-turn availability, combatant panels/regions, combo strip, last-played-card tracking and center play slots, and hand cards (costs, playability, disabled reasons, hover/selection transitions), targeting transitions (enter, direct submit, valid/invalid target), drag eligibility, valid drops and drop resolution (panel, untargeted own panel, synergy strip, invalid), aim-line snapping, and emitted visual-effect requests (log entries; full, partially blocked, and fully blocked damage floats; effect floats), and played damage folded into the panels (HP and block lowered and clamped, same reference when unaffected); shared view fixtures live in `test/battle-view-fixtures.ts`
 - `test/battle-screen.test.ts` — battle screen wiring against a fake `BattleStage`, no DOM: turn header, panels, center play area, combo strip, and hand drawn on the stage, center play slots redrawn as `CardPlayed` events play, hit panels redrawn as `DamageDealt` events play (per-hit and cumulative HP and block, clamped, redrawn before the float, replaced by the next commit), header ticking, hand row play (single-target submit, multi-target targeting, unplayable ignored) and hover, the aim line (click targeting and drag, snapping, fallback, clearing) and battle-over notice, stage click-to-target and click-to-cancel, drag-to-play on panels and the synergy strip, end-turn enablement and intent, event log with its 50-entry cap, stage floats cleared on commit, animation locking (ticket 06)
-- `test/dev-scripts.test.ts` — pins the documented `pnpm dev:lan` script shape: server + LAN-exposed dev client (LAN playtest ticket 07)
+- `test/dev-scripts.test.ts` — pins the documented `pnpm dev` script shape: server + LAN-exposed dev client (LAN playtest ticket 07)
 - `test/room-runtime.test.ts`, `test/session-room-binding.test.ts`, `test/ownership-signals.test.ts` — the Room lobby through the room runtime with fake sockets, a fake clock, and a signal collector: browsing and the room list, seats, Host passing, ready and start, deck selection and authority, refusals, resume re-seating, battle end and rematch, abandon, and signal sets and ordering (shared fakes in `test/lobby-fixtures.ts`)
 - `test/lobby-flow.test.ts` — the lobby flow reducer on plain message fixtures: every screen transition and projected view field
 - `test/connection-client.test.ts` — the connection client over fake sockets: establish vs resume from `sessionStorage`, identity-failure and name-change credential replacement, reconnect backoff, and message routing
@@ -332,11 +332,10 @@ pnpm lint                         # ESLint
 pnpm balance <preset|file.json>   # balance run across worker threads
                                   # (--seeds, --from, --workers, --out, --name;
                                   # --stdin and --json-progress for the CMS)
-pnpm dev                          # dev server + dev client together
+pnpm dev                          # dev server + LAN-exposed dev client together
+                                  # (LAN playtest stack, see docs/lan-playtest.md)
 pnpm dev:server                   # Start the WebSocket server
 pnpm dev:client                   # Start the Vite client
-pnpm dev:lan                      # LAN playtest stack: server + LAN-exposed
-                                  # client (see docs/lan-playtest.md)
 ```
 
 The card editor (see `src/cms/README.md`) is developed from its own

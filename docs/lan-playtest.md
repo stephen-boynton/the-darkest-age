@@ -17,7 +17,7 @@ workflow is ADR 0004, `docs/adr/0004-integrated-check-workflow.md`).
 ## One command to start the stack
 
 ```sh
-pnpm dev:lan
+pnpm dev
 ```
 
 This starts, together:
@@ -96,7 +96,7 @@ below; it feeds the follow-on connection-and-ownership-hardening spec.
 
 | Step | What to do | Pass criterion |
 | --- | --- | --- |
-| 1 | Start `pnpm dev:lan` from a clean checkout | Both banners print; no startup failure output |
+| 1 | Start `pnpm dev` from a clean checkout | Both banners print; no startup failure output |
 | 2 | Note the effective bind address and port from the server banner | e.g. `0.0.0.0:8787`, advertised `ws://<lan-ip>:8787` |
 | 3 | On the **second device**, open the health check in a browser: `http://<lan-ip>:5173/health` (proxied to the server) | HTTP 200 JSON body with `"ready": true` |
 | 4 | On the **second device**, open the shared lobby URL and enter a name | The lobby shows the room list; connection diagnostics do not report a failure |

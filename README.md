@@ -70,11 +70,11 @@ player, so you can test a multi-seat room from one machine.
 
 ## Two devices on one LAN
 
-`pnpm dev` is already LAN-reachable; `pnpm dev:lan` starts the same stack and
-is the command the playtest guide documents:
+`pnpm dev` is already LAN-reachable, and it is the command the playtest guide
+documents:
 
 ```sh
-pnpm dev:lan
+pnpm dev
 ```
 
 1. From the **host's server banner**, copy the **lan** lobby URL
